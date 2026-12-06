@@ -2134,3 +2134,43 @@ export interface GopBridgeResponse {
   config: BridgeConfig
   debt_tranches: DebtTranche[]
 }
+
+// --- Notification Delivery (OH-26) -------------------------------------------
+
+export type NotificationChannel = 'email' | 'slack' | 'sms'
+export type NotificationEventType =
+  | 'daily_digest'
+  | 'night_audit_flagged'
+  | 'ap_bill_approval'
+  | 'dscr_breach'
+  | 'mapping_exception'
+
+export interface NotificationRoute {
+  route_id: number
+  property_id: string | null
+  channel: NotificationChannel
+  event_type: NotificationEventType
+  recipient: string
+  recipient_name: string | null
+  is_active: boolean
+  created_by: string
+  created_at: string
+}
+
+export interface NotificationDelivery {
+  delivery_id: number
+  route_id: number | null
+  property_id: string | null
+  channel: NotificationChannel
+  event_type: string
+  recipient: string
+  subject: string
+  body_preview: string
+  disclosure_redacted: boolean
+  status: 'sent' | 'mock_sent' | 'failed' | 'suppressed'
+  provider: string
+  provider_message_id: string | null
+  error_message: string | null
+  triggered_by: string
+  created_at: string
+}

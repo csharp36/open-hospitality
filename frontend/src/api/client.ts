@@ -104,6 +104,10 @@ import type {
   BridgeConfig,
   DebtTranche,
   GopBridgeResponse,
+  NotificationChannel,
+  NotificationDelivery,
+  NotificationEventType,
+  NotificationRoute,
   PacketFormat,
   PacketSection,
   PortfolioRollupResponse,
@@ -1943,4 +1947,59 @@ export async function deactivateDebtTranche(trancheId: number): Promise<DebtTran
   if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
   if (!res.ok) await raiseApiError(res)
   return res.json() as Promise<DebtTranche>
+}
+
+// --- Notification Delivery (OH-26) -------------------------------------------
+
+export function getNotificationRoutes(propertyId?: string): Promise<NotificationRoute[]> {
+  const query: Record<string, string> = {}
+  if (propertyId) query.property_id = propertyId
+  return getJson('/api/notifications/routes', query)
+}
+
+export async function createNotificationRoute(body: {
+  property_id: string | null
+  channel: NotificationChannel
+  event_type: NotificationEventType
+  recipient: string
+  recipient_name?: string | null
+}): Promise<NotificationRoute> {
+  const res = await fetch('/api/notifications/routes', {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<NotificationRoute>
+}
+
+export async function deactivateNotificationRoute(routeId: number): Promise<NotificationRoute> {
+  const res = await fetch(`/api/notifications/routes/${routeId}`, {
+    method: 'DELETE',
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<NotificationRoute>
+}
+
+export function getNotificationDeliveries(propertyId?: string): Promise<NotificationDelivery[]> {
+  const query: Record<string, string> = {}
+  if (propertyId) query.property_id = propertyId
+  return getJson('/api/notifications/deliveries', query)
+}
+
+export async function dispatchDailyDigest(body: {
+  property_id: string
+  business_date: string
+}): Promise<{ dispatched_count: number; deliveries: NotificationDelivery[] }> {
+  const res = await fetch('/api/notifications/dispatch/digest', {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<{ dispatched_count: number; deliveries: NotificationDelivery[] }>
 }

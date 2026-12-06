@@ -305,7 +305,7 @@ roadmap:
     summary: >
       Per-property recipients and channels for alerts, digests, and approvals,
       honoring the same disclosure rules as the API.
-    status: planned
+    status: shipped  # 2026-12-06; migration v1a0notify, transport port + LocalMockTransport + SlackWebhookTransport, disclosure-safe digest, /api/notifications, and /notifications UI
     tags: [integrations, notifications]
 
   - id: OH-27

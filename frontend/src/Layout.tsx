@@ -137,6 +137,7 @@ const SECTIONS: NavSection[] = [
       { to: '/budgets', label: 'Budgets', icon: StatementIcon },
       { to: '/arap', label: 'AR / AP', icon: WalletIcon },
       { to: '/bank', label: 'Bank Reconciliation', icon: BanknoteIcon },
+      { to: '/notifications', label: 'Notifications', icon: SyncIcon },
     ],
   },
 ]
