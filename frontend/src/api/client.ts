@@ -4,6 +4,12 @@
 
 import type {
   AdrRoomBasis,
+  ApAgingResponse,
+  ApBill,
+  ApVendor,
+  ArAccount,
+  ArAgingResponse,
+  ArInvoice,
   AuthorizeUrl,
   BankAccount,
   BankConnection,
@@ -1602,4 +1608,203 @@ export async function archiveBudgetVersion(versionId: number): Promise<BudgetVer
   if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
   if (!res.ok) await raiseApiError(res)
   return res.json() as Promise<BudgetVersionDetail>
+}
+
+// --- Receivables & Payables (OH-29) ------------------------------------------
+
+export function getArAccounts(propertyId: string): Promise<{ property_id: string; accounts: ArAccount[] }> {
+  return getJson('/api/arap/ar/accounts', { property_id: propertyId })
+}
+
+export async function createArAccount(body: {
+  property_id: string
+  account_name: string
+  account_code?: string | null
+  payment_terms_days?: number
+  notes?: string | null
+}): Promise<ArAccount> {
+  const res = await fetch('/api/arap/ar/accounts', {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<ArAccount>
+}
+
+export function getArInvoices(
+  propertyId: string,
+  status?: string,
+): Promise<{ property_id: string; invoices: ArInvoice[] }> {
+  const query: Record<string, string> = { property_id: propertyId }
+  if (status && status !== 'all') query.status = status
+  return getJson('/api/arap/ar/invoices', query)
+}
+
+export async function createArInvoice(body: {
+  property_id: string
+  ar_account_id: number
+  invoice_number: string
+  invoice_date: string
+  due_date?: string | null
+  amount: string
+  memo?: string | null
+}): Promise<ArInvoice> {
+  const res = await fetch('/api/arap/ar/invoices', {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<ArInvoice>
+}
+
+export async function applyArReceipt(
+  invoiceId: number,
+  body: {
+    receipt_date: string
+    amount: string
+    cash_account_code?: string
+    reference?: string | null
+  },
+): Promise<{ ar_receipt_id: number; invoice_status: string; journal_entry_id: number | null }> {
+  const res = await fetch(`/api/arap/ar/invoices/${invoiceId}/receipts`, {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<{
+    ar_receipt_id: number
+    invoice_status: string
+    journal_entry_id: number | null
+  }>
+}
+
+export async function syncArFromPms(
+  propertyId: string,
+): Promise<{ property_id: string; business_date: string | null; synced_count: number; skipped_count: number }> {
+  const res = await fetch('/api/arap/ar/sync-from-pms', {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ property_id: propertyId }),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<{
+    property_id: string
+    business_date: string | null
+    synced_count: number
+    skipped_count: number
+  }>
+}
+
+export function getArAging(propertyId: string, asOf?: string): Promise<ArAgingResponse> {
+  const query: Record<string, string> = { property_id: propertyId }
+  if (asOf) query.as_of = asOf
+  return getJson('/api/arap/ar/aging', query)
+}
+
+export function getApVendors(propertyId?: string): Promise<{ vendors: ApVendor[] }> {
+  const query: Record<string, string> = {}
+  if (propertyId) query.property_id = propertyId
+  return getJson('/api/arap/ap/vendors', query)
+}
+
+export async function createApVendor(body: {
+  property_id?: string | null
+  name: string
+  default_account_code?: string | null
+  payment_terms_days?: number
+  is_1099?: boolean
+  notes?: string | null
+}): Promise<ApVendor> {
+  const res = await fetch('/api/arap/ap/vendors', {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<ApVendor>
+}
+
+export function getApBills(
+  propertyId: string,
+  status?: string,
+): Promise<{ property_id: string; bills: ApBill[] }> {
+  const query: Record<string, string> = { property_id: propertyId }
+  if (status && status !== 'all') query.status = status
+  return getJson('/api/arap/ap/bills', query)
+}
+
+export async function createApBill(body: {
+  property_id: string
+  vendor_id: number
+  invoice_number: string
+  bill_date: string
+  due_date?: string | null
+  lines: Array<{ account_code: string; description: string; amount: string }>
+  memo?: string | null
+}): Promise<ApBill> {
+  const res = await fetch('/api/arap/ap/bills', {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<ApBill>
+}
+
+export async function approveApBill(billId: number): Promise<ApBill> {
+  const res = await fetch(`/api/arap/ap/bills/${billId}/approve`, {
+    method: 'POST',
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<ApBill>
+}
+
+export async function voidApBill(billId: number): Promise<ApBill> {
+  const res = await fetch(`/api/arap/ap/bills/${billId}/void`, {
+    method: 'POST',
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<ApBill>
+}
+
+export async function recordApPayment(
+  billId: number,
+  body: {
+    payment_date: string
+    amount: string
+    cash_account_code?: string
+    reference?: string | null
+  },
+): Promise<{ ap_payment_id: number; bill_status: string; journal_entry_id: number | null }> {
+  const res = await fetch(`/api/arap/ap/bills/${billId}/payments`, {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<{
+    ap_payment_id: number
+    bill_status: string
+    journal_entry_id: number | null
+  }>
+}
+
+export function getApAging(propertyId: string, asOf?: string): Promise<ApAgingResponse> {
+  const query: Record<string, string> = { property_id: propertyId }
+  if (asOf) query.as_of = asOf
+  return getJson('/api/arap/ap/aging', query)
 }

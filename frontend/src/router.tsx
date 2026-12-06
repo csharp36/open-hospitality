@@ -36,6 +36,7 @@ import GlPage from './pages/GlPage'
 import BankPage from './pages/BankPage'
 import DailyReportsPage from './pages/DailyReportsPage'
 import BudgetPage from './pages/BudgetPage'
+import ArApPage from './pages/ArApPage'
 import RouteErrorCard from './components/RouteErrorCard'
 import { CallbackPage, RootShell } from './RootShell'
 
@@ -311,6 +312,12 @@ const budgetsRoute = createRoute({
   component: BudgetPage,
 })
 
+const arapRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/arap',
+  component: ArApPage,
+})
+
 const childRoutes = [
   callbackRoute,
   entryRoute,
@@ -330,6 +337,7 @@ const childRoutes = [
   nightAuditRoute,
   dailyReportsRoute,
   budgetsRoute,
+  arapRoute,
   performanceRoute,
   payrollRoute,
   payrollDashboardRoute,

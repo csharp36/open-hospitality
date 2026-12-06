@@ -334,7 +334,7 @@ roadmap:
       Mirror the PMS city ledger with aging and receipts, and record vendor
       bills coded to USALI lines with approvals and due dates; capture and
       payment rails through a connected provider.
-    status: planned
+    status: shipped  # 2026-12-06; migration t1a0arap, /api/arap, double-entry GL posting, and /arap UI (OCR & payment rails remain external per build-vs-integrate)
     tags: [gl, ap, ar]
 
   - id: OH-30

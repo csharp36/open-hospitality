@@ -1816,3 +1816,98 @@ export interface BudgetVarianceResponse {
   statistics: BudgetVarianceRow[]
   labor_hours: BudgetVarianceRow[]
 }
+
+// --- Receivables & Payables (OH-29) ------------------------------------------
+
+export interface AgingBuckets {
+  current: string
+  '1_30': string
+  '31_60': string
+  '61_90': string
+  '90_plus': string
+  total: string
+}
+
+export interface ArAccount {
+  ar_account_id: number
+  property_id: string
+  account_name: string
+  account_code: string | null
+  payment_terms_days: number
+  is_active: boolean
+  notes: string | null
+  created_at: string
+}
+
+export interface ArInvoice {
+  ar_invoice_id: number
+  property_id: string
+  ar_account_id: number
+  account_name: string
+  invoice_number: string
+  invoice_date: string
+  due_date: string
+  amount: string
+  paid_amount: string
+  balance_due: string
+  status: 'open' | 'partial' | 'paid' | 'void'
+  source: 'manual' | 'pms_aging'
+  memo: string | null
+  created_by: string
+  created_at: string
+}
+
+export interface ArAgingResponse {
+  property_id: string
+  as_of: string
+  totals: AgingBuckets
+  accounts: Array<AgingBuckets & { ar_account_id: number; account_name: string }>
+}
+
+export interface ApVendor {
+  vendor_id: number
+  property_id: string | null
+  name: string
+  default_account_code: string | null
+  payment_terms_days: number
+  is_1099: boolean
+  is_active: boolean
+  notes: string | null
+  created_at: string
+}
+
+export interface ApBillLine {
+  bill_line_id: number
+  account_code: string
+  description: string
+  amount: string
+}
+
+export interface ApBill {
+  bill_id: number
+  property_id: string
+  vendor_id: number
+  vendor_name: string
+  invoice_number: string
+  bill_date: string
+  due_date: string
+  total_amount: string
+  paid_amount: string
+  balance_due: string
+  status: 'draft' | 'approved' | 'partial' | 'paid' | 'void'
+  memo: string | null
+  journal_entry_id: number | null
+  reversal_entry_id: number | null
+  created_by: string
+  approved_by: string | null
+  approved_at: string | null
+  created_at: string
+  lines: ApBillLine[]
+}
+
+export interface ApAgingResponse {
+  property_id: string
+  as_of: string
+  totals: AgingBuckets
+  vendors: Array<AgingBuckets & { vendor_id: number; vendor_name: string }>
+}
