@@ -78,6 +78,10 @@ def test_tables_registered():
         "property_intake_address",
         "email_intake_event",
         "org_mapping_override",
+        "bank_connection",
+        "bank_account",
+        "bank_transaction",
+        "bank_match",
     }
 
 

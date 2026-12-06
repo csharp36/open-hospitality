@@ -34,8 +34,11 @@ from usali.integrations_api import router as integrations_router
 from usali.keycloak_admin import KeycloakAdmin, KeycloakAdminClient
 from usali.face_enrollment import router as face_enrollment_router
 from usali.face_match import FaceEmbedder
+from usali.bank_api import router as bank_router
+from usali.bank_provider import BankFeedProvider
 from usali.gl_api import router as gl_router
 from usali.mapping_api import router as mapping_router
+from usali.plaid_adapter import PlaidAdapter
 from usali.kiosk import admin_router as kiosk_admin_router
 from usali.kiosk import kiosk_router
 from usali.notifications import Notifier, notifier_from_settings
@@ -308,6 +311,7 @@ def create_app(
         Callable[[str, str, dict[str, Any], str | None], None] | None
     ) = None,
     exchange_qbo_code: Callable[[str], str] | None = None,
+    bank_provider: BankFeedProvider | None = None,
 ) -> FastAPI:
     settings = get_settings()
     # There is NO provider-name fail-fast here any more (OH-17). Two used to
@@ -422,6 +426,15 @@ def create_app(
         payroll_provider_factory or integrations.resolve_payroll
     )
     app.state.get_crm_feed = crm_feed_factory or integrations.resolve_crm_feed
+    app.state.bank_provider = (
+        bank_provider
+        if bank_provider is not None
+        else PlaidAdapter(
+            base_url=settings.plaid_base_url,
+            client_id=settings.plaid_client_id,
+            secret=settings.plaid_secret,
+        )
+    )
     # The CONNECT-TIME verification call (D-OH17.8), and the one seam here
     # that is not a resolution: one live provider call made before a
     # credential is stored, so a key that cannot authenticate never becomes a
@@ -469,6 +482,10 @@ def create_app(
     # The mapping editor surface (OH-20 / ADR-013). Reads ride operator gates;
     # override mutations and open-period re-apply narrow to org_admin.
     app.include_router(mapping_router, dependencies=operator_gates)
+    # Bank feeds and reconciliation (OH-28 / ADR-012). Reads ride operator
+    # gates; connection management narrows to org_admin, sync/match to
+    # org_admin | accountant.
+    app.include_router(bank_router, dependencies=operator_gates)
     # The Intuit OAuth callback, and it is included with NO dependencies on
     # purpose (D-OH17.11): it arrives as a top-level browser navigation with
     # no bearer token and no active-org header, so both gates above would

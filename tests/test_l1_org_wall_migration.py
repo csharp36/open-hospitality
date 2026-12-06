@@ -202,6 +202,11 @@ def test_l1_round_trips_on_an_empty_database():
                 # p2a0mapovr (OH-20 / ADR-013): per-org overlay on the shared
                 # usali_mapping_dictionary global base.
                 "ix_org_mapping_override_org_id",
+                # q1a0bankrec (OH-28 / ADR-012): bank feeds and reconciliation.
+                "ix_bank_connection_org_id",
+                "ix_bank_account_org_id",
+                "ix_bank_transaction_org_id",
+                "ix_bank_match_org_id",
             }
             assert set(_l1._ORG_TABLES) | {"property"} <= org_id_tables()
 

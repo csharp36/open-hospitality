@@ -2514,3 +2514,152 @@ class EmailIntakeEvent(OrgScoped, Base):
     attachments: Mapped[list[dict[str, object]]] = mapped_column(
         JSONB, default=list, server_default=text("'[]'::jsonb")
     )
+
+
+# --- Bank feeds and reconciliation (OH-28 / ADR-012) -------------------------
+
+BANK_PROVIDERS: tuple[str, ...] = ("plaid",)
+BANK_TXN_STATUSES: tuple[str, ...] = ("unmatched", "matched", "excluded")
+BANK_MATCH_KINDS: tuple[str, ...] = (
+    "pms_settlement", "payroll_debit", "journal_entry", "manual",
+)
+BANK_MATCH_CONFIDENCES: tuple[str, ...] = ("exact", "manual")
+
+
+class BankConnection(OrgScoped, Base):
+    """One revocable, read-only bank aggregator connection (ADR-012).
+
+    Holds ONLY an aggregator access token encrypted at rest per ADR-005 — never
+    online-banking credentials, account numbers, or routing numbers.
+    """
+
+    __tablename__ = "bank_connection"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "provider", "external_item_id",
+            name="uq_bank_connection_org_item",
+        ),
+        CheckConstraint(
+            "provider IN ('plaid')",
+            name="ck_bank_connection_provider",
+        ),
+    )
+
+    connection_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    provider: Mapped[str] = mapped_column(String(20))
+    institution_name: Mapped[str] = mapped_column(String(120))
+    external_item_id: Mapped[str] = mapped_column(String(120))
+    access_token: Mapped[str] = mapped_column(EncryptedString)
+    sync_cursor: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    connected_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    connected_by: Mapped[str] = mapped_column(String(200))
+    last_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class BankAccount(OrgScoped, Base):
+    """One business operating account returned by a connected bank aggregator.
+
+    Carries only last-4 `mask` and opaque `external_account_id` — never an
+    account or routing number (ADR-012 §1). Links to a property and GL account
+    (e.g. 1100 Cash) for reconciliation.
+    """
+
+    __tablename__ = "bank_account"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "connection_id", "external_account_id",
+            name="uq_bank_account_org_ext",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "property_id"], ["property.org_id", "property.property_id"],
+            name="fk_bank_account_property_org",
+        ),
+    )
+
+    bank_account_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    connection_id: Mapped[int] = mapped_column(
+        ForeignKey("bank_connection.connection_id", ondelete="CASCADE", name="fk_bank_account_connection")
+    )
+    external_account_id: Mapped[str] = mapped_column(String(120))
+    name: Mapped[str] = mapped_column(String(120))
+    mask: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    subtype: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    property_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    gl_account_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    current_balance: Mapped[Decimal] = mapped_column(
+        Numeric(15, 4), default=Decimal("0"), server_default=text("0")
+    )
+    balance_as_of: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class BankTransaction(OrgScoped, Base):
+    """One synced bank transaction. Signed amount: positive = inflow/deposit,
+    negative = outflow/withdrawal (canonical OH sign convention, independent of
+    Plaid's inverted wire sign). Idempotent on `(org_id, bank_account_id,
+    external_txn_id)`."""
+
+    __tablename__ = "bank_transaction"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "bank_account_id", "external_txn_id",
+            name="uq_bank_transaction_org_ext",
+        ),
+        CheckConstraint(
+            "status IN ('unmatched', 'matched', 'excluded')",
+            name="ck_bank_transaction_status",
+        ),
+    )
+
+    bank_txn_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    bank_account_id: Mapped[int] = mapped_column(
+        ForeignKey("bank_account.bank_account_id", ondelete="CASCADE", name="fk_bank_transaction_account")
+    )
+    external_txn_id: Mapped[str] = mapped_column(String(120))
+    posted_date: Mapped[date] = mapped_column(Date)
+    authorized_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(15, 4))
+    name: Mapped[str] = mapped_column(String(200))
+    merchant_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    category: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    pending: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    status: Mapped[str] = mapped_column(
+        String(20), default="unmatched", server_default=text("'unmatched'")
+    )
+    excluded_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+
+
+class BankMatch(OrgScoped, Base):
+    """Links one reconciled `bank_transaction` to its book-side target."""
+
+    __tablename__ = "bank_match"
+    __table_args__ = (
+        UniqueConstraint("org_id", "bank_txn_id", name="uq_bank_match_org_txn"),
+        CheckConstraint(
+            "match_kind IN ('pms_settlement', 'payroll_debit', 'journal_entry', 'manual')",
+            name="ck_bank_match_kind",
+        ),
+        CheckConstraint(
+            "confidence IN ('exact', 'manual')",
+            name="ck_bank_match_confidence",
+        ),
+    )
+
+    match_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    bank_txn_id: Mapped[int] = mapped_column(
+        ForeignKey("bank_transaction.bank_txn_id", ondelete="CASCADE", name="fk_bank_match_txn")
+    )
+    match_kind: Mapped[str] = mapped_column(String(30))
+    target_ref: Mapped[str] = mapped_column(String(200))
+    matched_amount: Mapped[Decimal] = mapped_column(Numeric(15, 4))
+    confidence: Mapped[str] = mapped_column(String(20))
+    matched_by: Mapped[str] = mapped_column(String(200))
+    matched_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    notes: Mapped[str | None] = mapped_column(String(300), nullable=True)

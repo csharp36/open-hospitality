@@ -963,6 +963,19 @@ def tripleseat_mock_cmd(
     uvicorn.run(create_mock_tripleseat(), host=host, port=port)
 
 
+@app.command("plaid-mock")
+def plaid_mock_cmd(
+    host: str = typer.Option("127.0.0.1", help="Bind address (localhost only; mock server)"),
+    port: int = typer.Option(9500, help="Port"),
+) -> None:
+    """Run the local Plaid Transactions mock (dev only; synthetic data only)."""
+    import uvicorn
+
+    from usali.plaid_mock import create_plaid_mock_app
+
+    uvicorn.run(create_plaid_mock_app(), host=host, port=port)
+
+
 def main() -> None:
     app()
 

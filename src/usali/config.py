@@ -43,6 +43,7 @@ _CREDENTIAL_URL_FIELDS = (
     "adp_base_url",
     "delphi_base_url",
     "tripleseat_base_url",
+    "plaid_base_url",
     "kc_admin_base_url",
 )
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -104,6 +105,13 @@ class Settings(BaseSettings):
     delphi_subscription_key: str = "mock"
     tripleseat_base_url: str = "http://127.0.0.1:9401"
     tripleseat_api_key: str = "mock"
+
+    # Bank aggregator (OH-28 / ADR-012). Defaults target the local mock
+    # (`usali plaid-mock`, port 9500). Go-live points at Plaid sandbox/prod
+    # with real client_id/secret via USALI_PLAID_* env.
+    plaid_base_url: str = "http://127.0.0.1:9500"
+    plaid_client_id: str = "mock"
+    plaid_secret: str = "mock"
 
     # A labor-variance line is flagged when |actual - estimate| exceeds this
     # percentage of the estimate (Pillar C3). A flag on the statement, not a
