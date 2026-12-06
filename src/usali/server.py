@@ -36,6 +36,7 @@ from usali.face_enrollment import router as face_enrollment_router
 from usali.face_match import FaceEmbedder
 from usali.bank_api import router as bank_router
 from usali.bank_provider import BankFeedProvider
+from usali.budget_api import router as budget_router
 from usali.daily_reports_api import router as daily_reports_router
 from usali.gl_api import router as gl_router
 from usali.mapping_api import router as mapping_router
@@ -473,6 +474,7 @@ def create_app(
     app.include_router(intake_address_router, dependencies=operator_gates)
     app.include_router(night_audit_router, dependencies=operator_gates)
     app.include_router(daily_reports_router, dependencies=operator_gates)
+    app.include_router(budget_router, dependencies=operator_gates)
     app.include_router(checklist_router, dependencies=operator_gates)
     # The per-tenant connect surface (OH-17). EVERY route inside narrows to
     # org_admin through its own `require_integration_admin` — the read too,

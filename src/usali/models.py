@@ -2777,3 +2777,121 @@ class NightAuditReportReview(OrgScoped, Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+# --- Budgets and variance reporting (OH-8) -----------------------------------
+
+BUDGET_VERSION_STATUSES: tuple[str, ...] = ("draft", "active", "archived")
+BUDGET_LINE_KINDS: tuple[str, ...] = ("account", "statistic", "labor_hours")
+BUDGET_STATISTIC_CODES: tuple[str, ...] = (
+    "ROOMS_AVAILABLE",
+    "ROOMS_OCCUPIED",
+    "OCCUPANCY_PCT",
+    "ADR",
+    "REVPAR",
+)
+
+
+class BudgetVersion(OrgScoped, Base):
+    """One versioned annual budget for a property and fiscal year (OH-8).
+
+    Multiple versions (original, Q2 reforecast, draft) may coexist per
+    `(org_id, property_id, fiscal_year)`; the partial unique index
+    `uq_budget_version_one_baseline` enforces at most ONE reporting baseline
+    (`is_baseline = true`) per `(org_id, property_id, fiscal_year)`.
+    """
+
+    __tablename__ = "budget_version"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "budget_version_id",
+            name="uq_budget_version_org_id_version_id",
+        ),
+        UniqueConstraint(
+            "org_id", "property_id", "fiscal_year", "name",
+            name="uq_budget_version_prop_year_name",
+        ),
+        CheckConstraint(
+            "fiscal_year BETWEEN 2000 AND 2100",
+            name="ck_budget_version_fiscal_year",
+        ),
+        CheckConstraint(
+            "status IN ('draft', 'active', 'archived')",
+            name="ck_budget_version_status",
+        ),
+        CheckConstraint(
+            "NOT is_baseline OR status = 'active'",
+            name="ck_budget_version_baseline_active",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "property_id"], ["property.org_id", "property.property_id"],
+            name="fk_budget_version_property_org",
+        ),
+        Index(
+            "uq_budget_version_one_baseline",
+            "org_id", "property_id", "fiscal_year",
+            unique=True,
+            postgresql_where=text("is_baseline"),
+        ),
+        Index("ix_budget_version_prop_year", "property_id", "fiscal_year"),
+    )
+
+    budget_version_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    property_id: Mapped[str] = mapped_column(String(50))
+    fiscal_year: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(
+        String(20), default="draft", server_default=text("'draft'")
+    )
+    is_baseline: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_by: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    activated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class BudgetLine(OrgScoped, Base):
+    """One budgeted period cell inside a `budget_version`.
+
+    Keyed by `(line_kind, line_code, period_num)` where `period_num` is 1..12
+    (aligning with `fiscal.py`'s `YYYY-P01..P12` for both calendar-month and
+    4-4-5 fiscal calendars). Money lines attach to `gl_account.account_code`
+    (`line_kind = 'account'`); statistics and labor hours use `'statistic'`
+    and `'labor_hours'`.
+    """
+
+    __tablename__ = "budget_line"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "budget_version_id", "line_kind", "line_code", "period_num",
+            name="uq_budget_line_key",
+        ),
+        CheckConstraint(
+            "line_kind IN ('account', 'statistic', 'labor_hours')",
+            name="ck_budget_line_kind",
+        ),
+        CheckConstraint(
+            "period_num BETWEEN 1 AND 12",
+            name="ck_budget_line_period_num",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "budget_version_id"],
+            ["budget_version.org_id", "budget_version.budget_version_id"],
+            ondelete="CASCADE",
+            name="fk_budget_line_version_org",
+        ),
+        Index("ix_budget_line_version", "budget_version_id"),
+    )
+
+    budget_line_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    budget_version_id: Mapped[int] = mapped_column(BigInteger)
+    line_kind: Mapped[str] = mapped_column(String(20))
+    line_code: Mapped[str] = mapped_column(String(80))
+    period_num: Mapped[int] = mapped_column(Integer)
+    amount: Mapped[Decimal] = mapped_column(Numeric(15, 4))

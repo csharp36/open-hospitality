@@ -210,6 +210,9 @@ def test_l1_round_trips_on_an_empty_database():
                 # r1a0dailyrep (OH-24): night-audit report repository & sign-off.
                 "ix_night_audit_report_org_id",
                 "ix_night_audit_report_review_org_id",
+                # s1a0budget (OH-8): versioned budgets & period lines.
+                "ix_budget_version_org_id",
+                "ix_budget_line_org_id",
             }
             assert set(_l1._ORG_TABLES) | {"property"} <= org_id_tables()
 

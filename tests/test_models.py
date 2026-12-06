@@ -84,6 +84,8 @@ def test_tables_registered():
         "bank_match",
         "night_audit_report",
         "night_audit_report_review",
+        "budget_version",
+        "budget_line",
     }
 
 
