@@ -40,6 +40,7 @@ from usali.bank_provider import BankFeedProvider
 from usali.budget_api import router as budget_router
 from usali.daily_reports_api import router as daily_reports_router
 from usali.packet_api import router as packet_router
+from usali.portfolio_api import router as portfolio_router
 from usali.gl_api import router as gl_router
 from usali.mapping_api import router as mapping_router
 from usali.plaid_adapter import PlaidAdapter
@@ -479,6 +480,7 @@ def create_app(
     app.include_router(budget_router, dependencies=operator_gates)
     app.include_router(arap_router, dependencies=operator_gates)
     app.include_router(packet_router, dependencies=operator_gates)
+    app.include_router(portfolio_router, dependencies=operator_gates)
     app.include_router(checklist_router, dependencies=operator_gates)
     # The per-tenant connect surface (OH-17). EVERY route inside narrows to
     # org_admin through its own `require_integration_admin` — the read too,
