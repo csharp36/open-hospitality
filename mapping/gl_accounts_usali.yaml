@@ -34,10 +34,15 @@
   name: "Accounts Receivable Clearing"
   account_type: asset
   usali_major_category: "Settlements"
+  system_role: ar_clearing
 - account_code: "1210"
   name: "Guest Ledger Clearing"
   account_type: asset
   system_role: guest_ledger_clearing
+- account_code: "2000"
+  name: "Accounts Payable"
+  account_type: liability
+  system_role: accounts_payable
 - account_code: "2100"
   name: "Sales & Occupancy Tax Payable"
   account_type: liability

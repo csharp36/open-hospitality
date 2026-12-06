@@ -86,6 +86,13 @@ def test_tables_registered():
         "night_audit_report_review",
         "budget_version",
         "budget_line",
+        "ar_account",
+        "ar_invoice",
+        "ar_receipt",
+        "ap_vendor",
+        "ap_bill",
+        "ap_bill_line",
+        "ap_payment",
     }
 
 

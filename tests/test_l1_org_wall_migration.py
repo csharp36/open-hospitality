@@ -213,6 +213,14 @@ def test_l1_round_trips_on_an_empty_database():
                 # s1a0budget (OH-8): versioned budgets & period lines.
                 "ix_budget_version_org_id",
                 "ix_budget_line_org_id",
+                # t1a0arap (OH-29): basic receivables & payables.
+                "ix_ar_account_org_id",
+                "ix_ar_invoice_org_id",
+                "ix_ar_receipt_org_id",
+                "ix_ap_vendor_org_id",
+                "ix_ap_bill_org_id",
+                "ix_ap_bill_line_org_id",
+                "ix_ap_payment_org_id",
             }
             assert set(_l1._ORG_TABLES) | {"property"} <= org_id_tables()
 

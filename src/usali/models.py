@@ -2895,3 +2895,293 @@ class BudgetLine(OrgScoped, Base):
     line_code: Mapped[str] = mapped_column(String(80))
     period_num: Mapped[int] = mapped_column(Integer)
     amount: Mapped[Decimal] = mapped_column(Numeric(15, 4))
+
+
+# --- Receivables and payables (OH-29) ----------------------------------------
+
+AR_INVOICE_STATUSES: tuple[str, ...] = ("open", "partial", "paid", "void")
+AR_INVOICE_SOURCES: tuple[str, ...] = ("manual", "pms_aging")
+AP_BILL_STATUSES: tuple[str, ...] = ("draft", "approved", "partial", "paid", "void")
+
+
+class ArAccount(OrgScoped, Base):
+    """One direct-bill / city-ledger customer account at a property (OH-29)."""
+
+    __tablename__ = "ar_account"
+    __table_args__ = (
+        UniqueConstraint("org_id", "ar_account_id", name="uq_ar_account_org_id_id"),
+        UniqueConstraint(
+            "org_id", "property_id", "account_name",
+            name="uq_ar_account_org_prop_name",
+        ),
+        CheckConstraint("payment_terms_days >= 0", name="ck_ar_account_terms_nonneg"),
+        ForeignKeyConstraint(
+            ["org_id", "property_id"], ["property.org_id", "property.property_id"],
+            name="fk_ar_account_property_org",
+        ),
+        Index("ix_ar_account_property", "property_id"),
+    )
+
+    ar_account_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    property_id: Mapped[str] = mapped_column(String(50))
+    account_name: Mapped[str] = mapped_column(String(150))
+    account_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    payment_terms_days: Mapped[int] = mapped_column(Integer, default=30, server_default=text("30"))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class ArInvoice(OrgScoped, Base):
+    """One city-ledger AR invoice mirrored from the PMS or entered manually (OH-29)."""
+
+    __tablename__ = "ar_invoice"
+    __table_args__ = (
+        UniqueConstraint("org_id", "ar_invoice_id", name="uq_ar_invoice_org_id_id"),
+        UniqueConstraint(
+            "org_id", "property_id", "ar_account_id", "invoice_number",
+            name="uq_ar_invoice_org_prop_acct_num",
+        ),
+        CheckConstraint("amount > 0", name="ck_ar_invoice_amount_positive"),
+        CheckConstraint(
+            "status IN ('open', 'partial', 'paid', 'void')",
+            name="ck_ar_invoice_status",
+        ),
+        CheckConstraint(
+            "source IN ('manual', 'pms_aging')",
+            name="ck_ar_invoice_source",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "property_id"], ["property.org_id", "property.property_id"],
+            name="fk_ar_invoice_property_org",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "ar_account_id"], ["ar_account.org_id", "ar_account.ar_account_id"],
+            name="fk_ar_invoice_account_org",
+        ),
+        Index("ix_ar_invoice_prop_due", "property_id", "due_date"),
+    )
+
+    ar_invoice_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    property_id: Mapped[str] = mapped_column(String(50))
+    ar_account_id: Mapped[int] = mapped_column(BigInteger)
+    invoice_number: Mapped[str] = mapped_column(String(60))
+    invoice_date: Mapped[date] = mapped_column(Date)
+    due_date: Mapped[date] = mapped_column(Date)
+    amount: Mapped[Decimal] = mapped_column(Numeric(15, 4))
+    status: Mapped[str] = mapped_column(
+        String(20), default="open", server_default=text("'open'")
+    )
+    source: Mapped[str] = mapped_column(
+        String(20), default="manual", server_default=text("'manual'")
+    )
+    memo: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_by: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class ArReceipt(OrgScoped, Base):
+    """Append-only cash receipt applied against an `ar_invoice` (OH-29).
+
+    `UPDATE` and `DELETE` are revoked from `usali_app` so receipt history and
+    GL linkage remain immutable.
+    """
+
+    __tablename__ = "ar_receipt"
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_ar_receipt_amount_positive"),
+        ForeignKeyConstraint(
+            ["org_id", "property_id"], ["property.org_id", "property.property_id"],
+            name="fk_ar_receipt_property_org",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "ar_invoice_id"], ["ar_invoice.org_id", "ar_invoice.ar_invoice_id"],
+            name="fk_ar_receipt_invoice_org",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "journal_entry_id"], ["journal_entry.org_id", "journal_entry.entry_id"],
+            name="fk_ar_receipt_je_org",
+        ),
+        Index("ix_ar_receipt_invoice", "ar_invoice_id"),
+    )
+
+    ar_receipt_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    property_id: Mapped[str] = mapped_column(String(50))
+    ar_invoice_id: Mapped[int] = mapped_column(BigInteger)
+    receipt_date: Mapped[date] = mapped_column(Date)
+    amount: Mapped[Decimal] = mapped_column(Numeric(15, 4))
+    cash_account_code: Mapped[str] = mapped_column(
+        String(20), default="1000", server_default=text("'1000'")
+    )
+    bank_txn_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("bank_transaction.bank_txn_id", ondelete="SET NULL", name="fk_ar_receipt_bank_txn"),
+        nullable=True,
+    )
+    journal_entry_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    recorded_by: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class ApVendor(OrgScoped, Base):
+    """Vendor master for USALI-coded payables (OH-29).
+
+    Deliberately stores NO vendor bank/ACH account details — payment execution
+    rails stay external per `docs/reference/build-vs-integrate.md`.
+    """
+
+    __tablename__ = "ap_vendor"
+    __table_args__ = (
+        UniqueConstraint("org_id", "vendor_id", name="uq_ap_vendor_org_id_id"),
+        UniqueConstraint("org_id", "name", name="uq_ap_vendor_org_name"),
+        CheckConstraint("payment_terms_days >= 0", name="ck_ap_vendor_terms_nonneg"),
+        ForeignKeyConstraint(
+            ["org_id", "property_id"], ["property.org_id", "property.property_id"],
+            name="fk_ap_vendor_property_org",
+        ),
+    )
+
+    vendor_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    property_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    name: Mapped[str] = mapped_column(String(150))
+    default_account_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    payment_terms_days: Mapped[int] = mapped_column(Integer, default=30, server_default=text("30"))
+    is_1099: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class ApBill(OrgScoped, Base):
+    """One vendor bill header coded to USALI GL accounts (OH-29)."""
+
+    __tablename__ = "ap_bill"
+    __table_args__ = (
+        UniqueConstraint("org_id", "bill_id", name="uq_ap_bill_org_id_id"),
+        UniqueConstraint(
+            "org_id", "property_id", "vendor_id", "invoice_number",
+            name="uq_ap_bill_org_prop_vendor_num",
+        ),
+        CheckConstraint("total_amount > 0", name="ck_ap_bill_amount_positive"),
+        CheckConstraint(
+            "status IN ('draft', 'approved', 'partial', 'paid', 'void')",
+            name="ck_ap_bill_status",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "property_id"], ["property.org_id", "property.property_id"],
+            name="fk_ap_bill_property_org",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "vendor_id"], ["ap_vendor.org_id", "ap_vendor.vendor_id"],
+            name="fk_ap_bill_vendor_org",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "journal_entry_id"], ["journal_entry.org_id", "journal_entry.entry_id"],
+            name="fk_ap_bill_je_org",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "reversal_entry_id"], ["journal_entry.org_id", "journal_entry.entry_id"],
+            name="fk_ap_bill_reversal_je_org",
+        ),
+        Index("ix_ap_bill_prop_due", "property_id", "due_date"),
+    )
+
+    bill_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    property_id: Mapped[str] = mapped_column(String(50))
+    vendor_id: Mapped[int] = mapped_column(BigInteger)
+    invoice_number: Mapped[str] = mapped_column(String(60))
+    bill_date: Mapped[date] = mapped_column(Date)
+    due_date: Mapped[date] = mapped_column(Date)
+    total_amount: Mapped[Decimal] = mapped_column(Numeric(15, 4))
+    status: Mapped[str] = mapped_column(
+        String(20), default="draft", server_default=text("'draft'")
+    )
+    memo: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    journal_entry_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    reversal_entry_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_by: Mapped[str] = mapped_column(String(120))
+    approved_by: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class ApBillLine(OrgScoped, Base):
+    """One USALI/GL expense coding line on an `ap_bill` (OH-29)."""
+
+    __tablename__ = "ap_bill_line"
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_ap_bill_line_amount_positive"),
+        ForeignKeyConstraint(
+            ["org_id", "bill_id"], ["ap_bill.org_id", "ap_bill.bill_id"],
+            ondelete="CASCADE",
+            name="fk_ap_bill_line_bill_org",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "account_code"], ["gl_account.org_id", "gl_account.account_code"],
+            name="fk_ap_bill_line_account_org",
+        ),
+        Index("ix_ap_bill_line_bill", "bill_id"),
+    )
+
+    bill_line_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    bill_id: Mapped[int] = mapped_column(BigInteger)
+    account_code: Mapped[str] = mapped_column(String(20))
+    description: Mapped[str] = mapped_column(String(255))
+    amount: Mapped[Decimal] = mapped_column(Numeric(15, 4))
+
+
+class ApPayment(OrgScoped, Base):
+    """Append-only payment recorded against an approved `ap_bill` (OH-29).
+
+    `UPDATE` and `DELETE` are revoked from `usali_app` so payment history and
+    GL linkage remain immutable.
+    """
+
+    __tablename__ = "ap_payment"
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="ck_ap_payment_amount_positive"),
+        ForeignKeyConstraint(
+            ["org_id", "property_id"], ["property.org_id", "property.property_id"],
+            name="fk_ap_payment_property_org",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "bill_id"], ["ap_bill.org_id", "ap_bill.bill_id"],
+            name="fk_ap_payment_bill_org",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "journal_entry_id"], ["journal_entry.org_id", "journal_entry.entry_id"],
+            name="fk_ap_payment_je_org",
+        ),
+        Index("ix_ap_payment_bill", "bill_id"),
+    )
+
+    ap_payment_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    property_id: Mapped[str] = mapped_column(String(50))
+    bill_id: Mapped[int] = mapped_column(BigInteger)
+    payment_date: Mapped[date] = mapped_column(Date)
+    amount: Mapped[Decimal] = mapped_column(Numeric(15, 4))
+    cash_account_code: Mapped[str] = mapped_column(
+        String(20), default="1000", server_default=text("'1000'")
+    )
+    bank_txn_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("bank_transaction.bank_txn_id", ondelete="SET NULL", name="fk_ap_payment_bank_txn"),
+        nullable=True,
+    )
+    journal_entry_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    recorded_by: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

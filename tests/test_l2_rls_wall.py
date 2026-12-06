@@ -98,6 +98,7 @@ _p2 = _load_migration("p2a0mapovr", "migrations/versions/p2a0mapovr_org_mapping_
 _q1 = _load_migration("q1a0bankrec", "migrations/versions/q1a0bankrec_bank_feeds_and_reconciliation.py")
 _r1 = _load_migration("r1a0dailyrep", "migrations/versions/r1a0dailyrep_night_audit_report_repository.py")
 _s1 = _load_migration("s1a0budget", "migrations/versions/s1a0budget_budget_versions_and_lines.py")
+_t1 = _load_migration("t1a0arap", "migrations/versions/t1a0arap_receivables_and_payables.py")
 
 _VERSIONS_DIR = Path(__file__).resolve().parents[1] / "migrations" / "versions"
 _ORG_WALL_DECL = re.compile(
@@ -123,6 +124,7 @@ _STACKED_ORG_WALL = {
     "q1a0bankrec": _q1,
     "r1a0dailyrep": _r1,
     "s1a0budget": _s1,
+    "t1a0arap": _t1,
 }
 
 
@@ -512,6 +514,13 @@ def test_the_rls_inventory_is_complete_and_forced(db_engine):
         "night_audit_report_review",
         "budget_version",
         "budget_line",
+        "ar_account",
+        "ar_invoice",
+        "ar_receipt",
+        "ap_vendor",
+        "ap_bill",
+        "ap_bill_line",
+        "ap_payment",
     }
     with db_engine.connect() as conn:
         policied = {
