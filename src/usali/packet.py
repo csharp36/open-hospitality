@@ -167,6 +167,9 @@ def _assemble_statistics(
             "adr_room_basis": basis,
         }
 
+    prof = performance.operating_profitability(
+        session, property_id, from_date, to_date, metrics=m
+    )
     return {
         "available": True,
         "adr_room_basis": m.adr_room_basis,
@@ -179,6 +182,11 @@ def _assemble_statistics(
         "adr": _fmt_dec(m.adr),
         "revpar": _fmt_dec(m.revpar),
         "trevpar": _fmt_dec(m.trevpar),
+        "goppar": _fmt_dec(prof.goppar),
+        "gop_margin_pct": _fmt_pct_ratio(prof.gop_margin),
+        "non_labor_cpor": _fmt_dec(prof.non_labor_cpor),
+        "total_cpor": _fmt_dec(prof.total_cpor),
+        "gop_suppressed": prof.gop_suppressed,
     }
 
 

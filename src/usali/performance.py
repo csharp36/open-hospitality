@@ -1,25 +1,32 @@
-"""Core performance statistics (issue #9): occupancy, ADR, RevPAR, TRevPAR, and
-labor productivity, recomputed from primitives over a date range or a fiscal
-period, with prior-period/prior-year comparisons and operator trend bases.
+"""Core performance statistics (issue #9 / OH-7): occupancy, ADR, RevPAR, TRevPAR,
+GOPPAR, non-labor & total CPOR, and labor productivity, recomputed from primitives
+over a date range or a fiscal period, with prior-period/prior-year comparisons and
+operator trend bases.
 
-Pure functions over the promoted fact tables. Room/revenue metrics carry no
-per-employee money and are ungated; labor-COST metrics compose with the
-reporting._discloses per-day guard (never a fresh SUM) so a caller-controlled
-window cannot be a differencing oracle. Denominators come from
-inventory.rooms_available (fail-loud). #26 adds the expense side (GOPPAR/CPOR).
+Pure functions over the promoted fact and general-ledger tables. Room/revenue and
+non-labor operating expense metrics carry no per-employee money and are ungated;
+labor-COST and labor-inclusive profitability metrics (GOP, GOPPAR, total CPOR)
+compose with the reporting._discloses per-day guard (never a fresh SUM) so a
+caller-controlled window cannot be a differencing oracle. Denominators come from
+inventory.rooms_available (fail-loud).
 """
 
 import statistics
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
+from typing import Literal
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from usali.inventory import InventoryNotConfigured, rooms_available, total_rooms_on
 from usali.models import (
+    GlAccount,
     IngestionCoverage,
+    JournalEntry,
+    JournalLine,
+    Property,
     UsaliFinancialFact,
     UsaliSegmentFact,
     UsaliStatisticFact,
@@ -246,6 +253,273 @@ def labor_productivity(
         cost_per_occupied_room=None if labor_cost is None else _ratio(labor_cost, sold),
         cost_suppressed=suppressed,
     )
+
+
+# USALI schedules strictly below Gross Operating Profit (GOP):
+# Schedule 10 = Management Fees; Schedule 11 = Non-Operating Income & Expenses.
+# These belong in the GOP-to-net-income bridge (OH-10), never in GOPPAR or operating CPOR.
+_BELOW_GOP_SCHEDULES: frozenset[int] = frozenset({10, 11})
+_NON_OPERATING_MAJOR = "Non-Operating"
+_LABOR_SCHEDULE_ID = 14
+
+
+def _is_below_gop(acct: GlAccount) -> bool:
+    if acct.usali_major_category == _NON_OPERATING_MAJOR:
+        return True
+    return acct.usali_schedule_id in _BELOW_GOP_SCHEDULES
+
+
+def _is_labor_expense_account(acct: GlAccount) -> bool:
+    return (
+        acct.system_role == "labor_wages_expense"
+        or acct.usali_schedule_id == _LABOR_SCHEDULE_ID
+    )
+
+
+@dataclass(frozen=True)
+class OperatingExpenseLine:
+    """One non-labor above-GOP operating expense GL account in the window."""
+
+    account_code: str
+    account_name: str
+    usali_major_category: str | None
+    usali_schedule_id: int | None
+    amount: Decimal
+    cpor: Decimal | None
+
+
+@dataclass(frozen=True)
+class OperatingProfitability:
+    """GOPPAR, GOP / GOP margin, non-labor CPOR, and total CPOR over `[start, end]`.
+
+    Honors both ADR-010 (withhold rather than invent zeros when no operating
+    expenses have posted to the GL) and the per-day `_discloses` guard
+    (withhold labor-inclusive totals/GOP/GOPPAR when labor cost is suppressed
+    for a solo priced employee, while keeping non-labor operating expenses
+    visible because they carry zero per-employee money).
+    """
+
+    revenue_basis: Literal["gl", "pms_statistics", "none"]
+    operating_revenue: Decimal | None
+    has_operating_expenses: bool
+    has_non_labor_expenses: bool
+    non_labor_operating_expenses: Decimal | None
+    labor_operating_expenses: Decimal | None
+    total_operating_expenses: Decimal | None
+    gop: Decimal | None
+    gop_margin: Decimal | None
+    goppar: Decimal | None
+    non_labor_cpor: Decimal | None
+    total_cpor: Decimal | None
+    gop_suppressed: bool
+    expense_breakdown: list[OperatingExpenseLine]
+
+
+def operating_profitability(
+    session: Session,
+    property_id: str,
+    start: date,
+    end: date,
+    *,
+    metrics: CoreMetrics,
+    labor: LaborProductivity | None = None,
+) -> OperatingProfitability:
+    """Compute GOPPAR, GOP, non-labor CPOR, and total CPOR from posted GL lines."""
+    prop = session.get(Property, property_id)
+    acct_stmt = select(GlAccount).where(GlAccount.is_active.is_(True))
+    if prop is not None:
+        acct_stmt = acct_stmt.where(GlAccount.org_id == prop.org_id)
+    accounts: dict[str, GlAccount] = {
+        a.account_code: a for a in session.scalars(acct_stmt).all()
+    }
+
+    rows = session.execute(
+        select(
+            JournalLine.account_code,
+            JournalLine.posting,
+            func.coalesce(func.sum(JournalLine.amount), Decimal("0")),
+        )
+        .join(JournalEntry, JournalLine.entry_id == JournalEntry.entry_id)
+        .where(
+            JournalEntry.property_id == property_id,
+            JournalEntry.business_date >= start,
+            JournalEntry.business_date <= end,
+        )
+        .group_by(JournalLine.account_code, JournalLine.posting)
+    ).all()
+
+    dr_by_code: dict[str, Decimal] = {}
+    cr_by_code: dict[str, Decimal] = {}
+    for code, posting, raw_amt in rows:
+        amt = Decimal(str(raw_amt))
+        if posting == "Debit":
+            dr_by_code[code] = dr_by_code.get(code, Decimal("0")) + amt
+        else:
+            cr_by_code[code] = cr_by_code.get(code, Decimal("0")) + amt
+
+    posted_codes = set(dr_by_code) | set(cr_by_code)
+
+    gl_income_total = Decimal("0")
+    has_gl_income = False
+    labor_gl_total = Decimal("0")
+    has_labor_gl = False
+    non_labor_total = Decimal("0")
+    has_non_labor = False
+    breakdown: list[OperatingExpenseLine] = []
+
+    for code in sorted(posted_codes):
+        acct = accounts.get(code)
+        if acct is None or _is_below_gop(acct):
+            continue
+        dr = dr_by_code.get(code, Decimal("0"))
+        cr = cr_by_code.get(code, Decimal("0"))
+        if acct.account_type == "income":
+            has_gl_income = True
+            gl_income_total += cr - dr
+        elif acct.account_type == "expense":
+            net_exp = dr - cr
+            if _is_labor_expense_account(acct):
+                has_labor_gl = True
+                labor_gl_total += net_exp
+            else:
+                has_non_labor = True
+                non_labor_total += net_exp
+                breakdown.append(
+                    OperatingExpenseLine(
+                        account_code=acct.account_code,
+                        account_name=acct.name,
+                        usali_major_category=acct.usali_major_category,
+                        usali_schedule_id=acct.usali_schedule_id,
+                        amount=net_exp.quantize(_Q4),
+                        cpor=_ratio(net_exp, metrics.rooms_sold),
+                    )
+                )
+
+    has_operating_expenses = has_labor_gl or has_non_labor
+
+    # Revenue side: authoritative posted GL operating revenue when present,
+    # otherwise fall back transparently to PMS TOTAL_REVENUE statistic.
+    revenue_basis: Literal["gl", "pms_statistics", "none"]
+    operating_revenue: Decimal | None
+    if has_gl_income:
+        revenue_basis = "gl"
+        operating_revenue = gl_income_total.quantize(_Q4)
+    elif metrics.total_revenue > 0:
+        revenue_basis = "pms_statistics"
+        operating_revenue = metrics.total_revenue.quantize(_Q4)
+    else:
+        revenue_basis = "none"
+        operating_revenue = None
+
+    # Disclosure safety: if labor expense posted to the GL in this window AND
+    # any contributing day in the window fails `_discloses` (solo priced employee),
+    # withhold all labor-inclusive aggregates so subtracting non-labor or
+    # differencing windows can never recover an individual's pay rate.
+    gop_suppressed = False
+    if has_labor_gl:
+        lp = labor if labor is not None else labor_productivity(session, property_id, start, end)
+        if lp.cost_suppressed:
+            gop_suppressed = True
+
+    non_labor_out = non_labor_total.quantize(_Q4) if has_non_labor else None
+    non_labor_cpor = (
+        None if non_labor_out is None else _ratio(non_labor_out, metrics.rooms_sold)
+    )
+
+    if not has_operating_expenses or gop_suppressed:
+        labor_out = None
+        total_exp_out = None
+        total_cpor = None
+        gop = None
+        gop_margin = None
+        goppar = None
+    else:
+        labor_out = labor_gl_total.quantize(_Q4) if has_labor_gl else Decimal("0.0000")
+        total_exp = (non_labor_total if has_non_labor else Decimal("0")) + (
+            labor_gl_total if has_labor_gl else Decimal("0")
+        )
+        total_exp_out = total_exp.quantize(_Q4)
+        total_cpor = _ratio(total_exp, metrics.rooms_sold)
+        if operating_revenue is None:
+            gop = None
+            gop_margin = None
+            goppar = None
+        else:
+            gop = (operating_revenue - total_exp).quantize(_Q4)
+            gop_margin = (
+                _ratio(gop, operating_revenue) if operating_revenue > 0 else None
+            )
+            goppar = _ratio(gop, metrics.rooms_available)
+
+    return OperatingProfitability(
+        revenue_basis=revenue_basis,
+        operating_revenue=operating_revenue,
+        has_operating_expenses=has_operating_expenses,
+        has_non_labor_expenses=has_non_labor,
+        non_labor_operating_expenses=non_labor_out,
+        labor_operating_expenses=labor_out,
+        total_operating_expenses=total_exp_out,
+        gop=gop,
+        gop_margin=gop_margin,
+        goppar=goppar,
+        non_labor_cpor=non_labor_cpor,
+        total_cpor=total_cpor,
+        gop_suppressed=gop_suppressed,
+        expense_breakdown=breakdown,
+    )
+
+
+_PROFITABILITY_DELTA_METRICS: tuple[str, ...] = ("goppar", "non_labor_cpor", "total_cpor")
+
+
+def profitability_deltas(
+    session: Session,
+    property_id: str,
+    *,
+    current: OperatingProfitability,
+    prior_period: CoreMetrics | None,
+    prior_year: CoreMetrics | None,
+) -> tuple[dict[str, Decimal | None], dict[str, Decimal | None]]:
+    """Compute signed % deltas for `goppar`, `non_labor_cpor`, and `total_cpor`
+    against the resolved prior-period and prior-year windows (withholding cleanly
+    whenever either side is absent or suppressed)."""
+    pp_prof = (
+        None
+        if prior_period is None
+        else operating_profitability(
+            session,
+            property_id,
+            prior_period.start,
+            prior_period.end,
+            metrics=prior_period,
+        )
+    )
+    py_prof = (
+        None
+        if prior_year is None
+        else operating_profitability(
+            session,
+            property_id,
+            prior_year.start,
+            prior_year.end,
+            metrics=prior_year,
+        )
+    )
+    pp_deltas = {
+        name: _delta_pct(
+            getattr(current, name),
+            None if pp_prof is None else getattr(pp_prof, name),
+        )
+        for name in _PROFITABILITY_DELTA_METRICS
+    }
+    py_deltas = {
+        name: _delta_pct(
+            getattr(current, name),
+            None if py_prof is None else getattr(py_prof, name),
+        )
+        for name in _PROFITABILITY_DELTA_METRICS
+    }
+    return pp_deltas, py_deltas
 
 
 @dataclass(frozen=True)

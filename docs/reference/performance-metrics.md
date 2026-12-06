@@ -40,12 +40,12 @@ Issue #9 recomputes the core operating statistics from primitives over a date
 range or a fiscal period, adds prior-period/prior-year comparisons and operator
 trend bases, and cross-checks the result against the PMS's own ingested KPIs.
 
-Implemented in `src/usali/performance.py`. Room/revenue metrics carry no
-per-employee money and are ungated; labor-cost metrics compose with the same
-per-day disclosure guard the SOS uses, so a caller-controlled window cannot be a
-differencing oracle. All denominators come from `inventory.rooms_available`
-(fail-loud). GOPPAR and general (non-labor) CPOR wait on expense ingestion (#26);
-the weekly narrative recap waits on #14.
+Implemented in `src/usali/performance.py`. Room/revenue and non-labor operating
+expense metrics carry no per-employee money and are ungated; labor-cost and
+labor-inclusive profitability metrics (GOP, GOPPAR, total CPOR) compose with the
+same per-day disclosure guard the SOS uses, so a caller-controlled window cannot
+be a differencing oracle. All denominators come from `inventory.rooms_available`
+(fail-loud). The weekly narrative recap waits on #14.
 
 ## Core metrics and their formulas
 
@@ -193,7 +193,28 @@ malformed or out-of-range `period` key is 422.
 The room-revenue drill-through is
 `GET /api/performance/room-revenue/transactions?property=&from=&to=`.
 
+## Operating profitability (GOPPAR & CPOR)
+
+Over `[start, end]` (`operating_profitability`), derived from posted General Ledger
+entries on active accounts excluding below-GOP schedules (USALI Schedule 10
+Management Fees and Schedule 11 / `Non-Operating`):
+
+    GOP            = operating_revenue − total_operating_expenses
+    GOP margin     = GOP ÷ operating_revenue
+    GOPPAR         = GOP ÷ rooms_available
+    non_labor_cpor = non_labor_operating_expenses ÷ rooms_sold
+    total_cpor     = total_operating_expenses ÷ rooms_sold
+
+- **No invented zeros (ADR-010):** when zero operating-expense GL lines posted in
+  the window, `gop`, `gop_margin`, `goppar`, `total_operating_expenses`, and
+  `total_cpor` are `None` (withheld honestly).
+- **Disclosure safety:** when labor GL expense (`system_role = labor_wages_expense`
+  or Schedule 14) posted in the window and any contributing day fails `_discloses`,
+  `gop_suppressed` is `True` and all labor-inclusive aggregates (`gop`, `goppar`,
+  `gop_margin`, `labor_operating_expenses`, `total_operating_expenses`,
+  `total_cpor`) are withheld; `non_labor_operating_expenses`, `non_labor_cpor`,
+  and the per-account `expense_breakdown` remain visible.
+
 ## Deferrals
 
-- **GOPPAR** and general (non-labor) **CPOR** → issue #26 (expense ingestion).
 - **Weekly narrative recap** → issue #14.

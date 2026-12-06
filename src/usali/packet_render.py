@@ -55,7 +55,7 @@ def _sos_rows(sos: dict[str, Any]) -> list[list[str]]:
 def _stats_rows(stats: dict[str, Any]) -> list[list[str]]:
     if not stats.get("available"):
         return [["Metric", "Value"], ["Status", str(stats.get("reason", "Unavailable"))]]
-    return [
+    rows = [
         ["Metric", "Value"],
         ["Rooms Available", str(stats.get("rooms_available") or "—")],
         ["Rooms Sold", str(stats.get("rooms_sold") or "—")],
@@ -66,6 +66,15 @@ def _stats_rows(stats: dict[str, Any]) -> list[list[str]]:
         ["Room Revenue ($)", str(stats.get("room_revenue") or "0.00")],
         ["Total Revenue ($)", str(stats.get("total_revenue") or "0.00")],
     ]
+    if stats.get("goppar") is not None:
+        rows.append(["GOPPAR ($)", str(stats["goppar"])])
+    if stats.get("gop_margin_pct") is not None:
+        rows.append(["GOP Margin %", f"{stats['gop_margin_pct']}%"])
+    if stats.get("non_labor_cpor") is not None:
+        rows.append(["Non-Labor CPOR ($)", str(stats["non_labor_cpor"])])
+    if stats.get("total_cpor") is not None:
+        rows.append(["Total CPOR ($)", str(stats["total_cpor"])])
+    return rows
 
 
 def _variance_rows(var: dict[str, Any]) -> list[list[str]]:

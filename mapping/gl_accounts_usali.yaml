@@ -71,6 +71,31 @@
   account_type: expense
   usali_schedule_id: 14
   system_role: labor_wages_expense
+- account_code: "5100"
+  name: "Rooms Operating Expenses"
+  account_type: expense
+  usali_schedule_id: 1
+  usali_major_category: "Operated Departments"
+- account_code: "5200"
+  name: "Administrative & General"
+  account_type: expense
+  usali_schedule_id: 5
+  usali_major_category: "Undistributed Operating Expenses"
+- account_code: "5300"
+  name: "Sales & Marketing"
+  account_type: expense
+  usali_schedule_id: 7
+  usali_major_category: "Undistributed Operating Expenses"
+- account_code: "5400"
+  name: "Property Operations & Maintenance"
+  account_type: expense
+  usali_schedule_id: 8
+  usali_major_category: "Undistributed Operating Expenses"
+- account_code: "5500"
+  name: "Utilities — Energy, Water & Waste"
+  account_type: expense
+  usali_schedule_id: 9
+  usali_major_category: "Undistributed Operating Expenses"
 - account_code: "6000"
   name: "Write-Offs & Bad Debt"
   account_type: expense

@@ -70,6 +70,7 @@ from usali.performance import (
     Comparison,
     CoreMetrics,
     LaborProductivity,
+    OperatingProfitability,
     ReconLine,
     RollingStat,
     TrendPair,
@@ -77,6 +78,8 @@ from usali.performance import (
     compare,
     complete_days,
     labor_productivity,
+    operating_profitability,
+    profitability_deltas,
     reconciliation,
     trends,
 )
@@ -958,6 +961,32 @@ class LaborProductivityModel(BaseModel):
     cost_suppressed: bool
 
 
+class OperatingExpenseLineModel(BaseModel):
+    account_code: str
+    account_name: str
+    usali_major_category: str | None
+    usali_schedule_id: int | None
+    amount: str
+    cpor: str | None
+
+
+class OperatingProfitabilityModel(BaseModel):
+    revenue_basis: str
+    operating_revenue: str | None
+    has_operating_expenses: bool
+    has_non_labor_expenses: bool
+    non_labor_operating_expenses: str | None
+    labor_operating_expenses: str | None
+    total_operating_expenses: str | None
+    gop: str | None
+    gop_margin: str | None
+    goppar: str | None
+    non_labor_cpor: str | None
+    total_cpor: str | None
+    gop_suppressed: bool
+    expense_breakdown: list[OperatingExpenseLineModel]
+
+
 class PerformanceResponse(BaseModel):
     property_id: str
     adr_room_basis: str
@@ -972,6 +1001,7 @@ class PerformanceResponse(BaseModel):
     reconciliation: dict[str, ReconLineModel]
     trends: TrendsModel
     labor: LaborProductivityModel
+    profitability: OperatingProfitabilityModel
     days_excluded: int
 
 
@@ -1051,6 +1081,35 @@ def _labor_productivity_model(labor: LaborProductivity) -> LaborProductivityMode
     )
 
 
+def _profitability_model(p: OperatingProfitability) -> OperatingProfitabilityModel:
+    return OperatingProfitabilityModel(
+        revenue_basis=p.revenue_basis,
+        operating_revenue=_dec(p.operating_revenue),
+        has_operating_expenses=p.has_operating_expenses,
+        has_non_labor_expenses=p.has_non_labor_expenses,
+        non_labor_operating_expenses=_dec(p.non_labor_operating_expenses),
+        labor_operating_expenses=_dec(p.labor_operating_expenses),
+        total_operating_expenses=_dec(p.total_operating_expenses),
+        gop=_dec(p.gop),
+        gop_margin=_dec(p.gop_margin),
+        goppar=_dec(p.goppar),
+        non_labor_cpor=_dec(p.non_labor_cpor),
+        total_cpor=_dec(p.total_cpor),
+        gop_suppressed=p.gop_suppressed,
+        expense_breakdown=[
+            OperatingExpenseLineModel(
+                account_code=ln.account_code,
+                account_name=ln.account_name,
+                usali_major_category=ln.usali_major_category,
+                usali_schedule_id=ln.usali_schedule_id,
+                amount=str(ln.amount),
+                cpor=_dec(ln.cpor),
+            )
+            for ln in p.expense_breakdown
+        ],
+    )
+
+
 def _performance_response(
     property_id: str,
     basis: str,
@@ -1061,8 +1120,13 @@ def _performance_response(
     recon: dict[str, ReconLine],
     trend: Trends,
     labor: LaborProductivity,
+    profitability: OperatingProfitability,
+    pp_prof_deltas: dict[str, Decimal | None],
+    py_prof_deltas: dict[str, Decimal | None],
     excluded: int,
 ) -> PerformanceResponse:
+    pp_merged = {**cmp.prior_period_delta_pct, **pp_prof_deltas}
+    py_merged = {**cmp.prior_year_delta_pct, **py_prof_deltas}
     return PerformanceResponse(
         property_id=property_id,
         adr_room_basis=basis,
@@ -1072,11 +1136,12 @@ def _performance_response(
         current=_core_metrics_model(cmp.current),
         prior_period=None if cmp.prior_period is None else _core_metrics_model(cmp.prior_period),
         prior_year=None if cmp.prior_year is None else _core_metrics_model(cmp.prior_year),
-        prior_period_delta_pct={k: _dec(v) for k, v in cmp.prior_period_delta_pct.items()},
-        prior_year_delta_pct={k: _dec(v) for k, v in cmp.prior_year_delta_pct.items()},
+        prior_period_delta_pct={k: _dec(v) for k, v in pp_merged.items()},
+        prior_year_delta_pct={k: _dec(v) for k, v in py_merged.items()},
         reconciliation={k: _recon_line_model(v) for k, v in recon.items()},
         trends=_trends_model(trend),
         labor=_labor_productivity_model(labor),
+        profitability=_profitability_model(profitability),
         days_excluded=excluded,
     )
 
@@ -1136,11 +1201,33 @@ def get_performance(
         # try — it never calls rooms_available, but keeping it here holds the one
         # response-shaping block together.
         labor = labor_productivity(session, property, start, end)
+        prof = operating_profitability(
+            session, property, start, end, metrics=cmp.current, labor=labor
+        )
+        pp_prof_deltas, py_prof_deltas = profitability_deltas(
+            session,
+            property,
+            current=prof,
+            prior_period=cmp.prior_period,
+            prior_year=cmp.prior_year,
+        )
         excluded = (end - start).days + 1 - len(complete_days(session, property, start, end))
     except (InventoryNotConfigured, InventoryInconsistent, AdrBasisUnavailable) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     return _performance_response(
-        property, basis, resolved_period, start, end, cmp, recon, trend, labor, excluded
+        property,
+        basis,
+        resolved_period,
+        start,
+        end,
+        cmp,
+        recon,
+        trend,
+        labor,
+        prof,
+        pp_prof_deltas,
+        py_prof_deltas,
+        excluded,
     )
 
 
