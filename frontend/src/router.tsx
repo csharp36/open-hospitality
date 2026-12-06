@@ -33,6 +33,7 @@ import SchedulePage from './pages/SchedulePage'
 import PreviewPage from './pages/PreviewPage'
 import SignupPage from './pages/SignupPage'
 import GlPage from './pages/GlPage'
+import BankPage from './pages/BankPage'
 import RouteErrorCard from './components/RouteErrorCard'
 import { CallbackPage, RootShell } from './RootShell'
 
@@ -290,6 +291,12 @@ const signupRoute = createRoute({
   }),
 })
 
+const bankRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/bank',
+  component: BankPage,
+})
+
 const childRoutes = [
   callbackRoute,
   entryRoute,
@@ -314,6 +321,7 @@ const childRoutes = [
   tryRoute,
   signupRoute,
   glRoute,
+  bankRoute,
 ]
 
 const routeTree = rootRoute.addChildren(childRoutes)

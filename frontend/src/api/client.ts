@@ -5,6 +5,13 @@
 import type {
   AdrRoomBasis,
   AuthorizeUrl,
+  BankAccount,
+  BankConnection,
+  BankLinkToken,
+  BankMatch,
+  BankReconciliation,
+  BankSyncResponse,
+  BankTransaction,
   NightAuditState,
   NightAuditUploadResult,
   Department,
@@ -1283,4 +1290,125 @@ export async function reapplyMapping(
   if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
   if (!res.ok) await raiseApiError(res)
   return res.json() as Promise<ReapplyResponse>
+}
+
+// --- Bank feeds & reconciliation (OH-28 / ADR-012) ----------------------------
+
+export async function createBankLinkToken(): Promise<BankLinkToken> {
+  const res = await fetch('/api/bank/link-token', {
+    method: 'POST',
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<BankLinkToken>
+}
+
+export async function connectBank(body: {
+  public_token: string
+  institution_name?: string | null
+}): Promise<BankConnection> {
+  const res = await fetch('/api/bank/connections', {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<BankConnection>
+}
+
+export function getBankConnections(): Promise<{ connections: BankConnection[] }> {
+  return getJson('/api/bank/connections')
+}
+
+export async function disconnectBank(connectionId: number): Promise<void> {
+  const res = await fetch(`/api/bank/connections/${connectionId}`, {
+    method: 'DELETE',
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+}
+
+export async function linkBankAccount(
+  bankAccountId: number,
+  body: { property_id: string | null; gl_account_code: string | null },
+): Promise<BankAccount> {
+  const res = await fetch(`/api/bank/accounts/${bankAccountId}/link`, {
+    method: 'PUT',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<BankAccount>
+}
+
+export async function syncBankConnection(connectionId: number): Promise<BankSyncResponse> {
+  const res = await fetch(`/api/bank/connections/${connectionId}/sync`, {
+    method: 'POST',
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<BankSyncResponse>
+}
+
+export function getBankTransactions(params?: {
+  bank_account_id?: number
+  status?: string
+}): Promise<{ transactions: BankTransaction[] }> {
+  const query: Record<string, string> = {}
+  if (params?.bank_account_id !== undefined) query.bank_account_id = String(params.bank_account_id)
+  if (params?.status !== undefined && params.status !== 'all') query.status = params.status
+  return getJson('/api/bank/transactions', query)
+}
+
+export async function matchBankTransaction(
+  bankTxnId: number,
+  body: { match_kind: string; target_ref: string; notes?: string | null },
+): Promise<BankMatch> {
+  const res = await fetch(`/api/bank/transactions/${bankTxnId}/match`, {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<BankMatch>
+}
+
+export async function unmatchBankTransaction(bankTxnId: number): Promise<{ status: string }> {
+  const res = await fetch(`/api/bank/transactions/${bankTxnId}/unmatch`, {
+    method: 'POST',
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<{ status: string }>
+}
+
+export async function excludeBankTransaction(
+  bankTxnId: number,
+  reason: string,
+): Promise<{ status: string }> {
+  const res = await fetch(`/api/bank/transactions/${bankTxnId}/exclude`, {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ reason }),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<{ status: string }>
+}
+
+export function getBankReconciliation(
+  bankAccountId: number,
+  period: string,
+): Promise<BankReconciliation> {
+  return getJson('/api/bank/reconciliation', {
+    bank_account_id: String(bankAccountId),
+    period,
+  })
 }

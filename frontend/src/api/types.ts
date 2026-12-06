@@ -1544,3 +1544,99 @@ export interface ReapplyResponse {
   exceptions_resolved: number
   gl_reposted: number
 }
+
+// --- Bank feeds & reconciliation (OH-28 / ADR-012) ----------------------------
+// Mirrors src/usali/bank_api.py. access_token is NEVER on any wire type.
+
+export type BankTxnStatus = 'unmatched' | 'matched' | 'excluded'
+
+export interface BankLinkToken {
+  link_token: string
+  expiration: string
+  provider: string
+}
+
+export interface BankAccount {
+  bank_account_id: number
+  connection_id: number
+  name: string
+  mask: string | null
+  subtype: string | null
+  property_id: string | null
+  gl_account_code: string | null
+  current_balance: string
+  balance_as_of: string | null
+}
+
+export interface BankConnection {
+  connection_id: number
+  provider: string
+  institution_name: string
+  connected_at: string
+  connected_by: string
+  last_synced_at: string | null
+  accounts: BankAccount[]
+}
+
+export interface BankMatch {
+  match_id: number
+  match_kind: string
+  target_ref: string
+  matched_amount: string
+  confidence: string
+  matched_by: string
+  matched_at: string
+  notes: string | null
+}
+
+export interface BankCandidate {
+  match_kind: string
+  target_ref: string
+  label: string
+  business_date: string
+  amount: string
+}
+
+export interface BankTransaction {
+  bank_txn_id: number
+  bank_account_id: number
+  posted_date: string
+  authorized_date: string | null
+  amount: string
+  name: string
+  merchant_name: string | null
+  category: string | null
+  pending: boolean
+  status: BankTxnStatus
+  excluded_reason: string | null
+  match: BankMatch | null
+  candidates: BankCandidate[]
+}
+
+export interface BankSyncResponse {
+  connection_id: number
+  added: number
+  modified: number
+  removed: number
+  auto_matched: number
+  cursor: string
+}
+
+export interface BankReconciliation {
+  bank_account_id: number
+  property_id: string
+  gl_account_code: string
+  period_key: string
+  period_start: string
+  period_end: string
+  bank_balance: string
+  gl_book_balance: string
+  variance: string
+  matched_count: number
+  matched_net: string
+  unmatched_count: number
+  unmatched_net: string
+  excluded_count: number
+  pending_count: number
+  reconciled: boolean
+}

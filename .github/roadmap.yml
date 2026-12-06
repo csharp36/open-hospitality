@@ -325,7 +325,7 @@ roadmap:
       transactions daily, match them to PMS settlements, OTA payouts, payroll
       and vendor payments, and work an unmatched queue to a reconciled period.
       No statement uploads, no stored bank credentials.
-    status: planned
+    status: shipped  # ADR-012, 2026-12-06; Plaid adapter + local mock + /bank workspace shipped; live Plaid production keys require legal entity
     tags: [gl, reconciliation, integrations]
 
   - id: OH-29

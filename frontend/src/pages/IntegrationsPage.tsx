@@ -4,7 +4,7 @@
 // PROVIDERS with nothing checking it (design doc, section 3).
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { getRouteApi } from '@tanstack/react-router'
+import { getRouteApi, Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 
 import {
@@ -291,6 +291,23 @@ export default function IntegrationsPage() {
             error={item.integration === 'accounting' ? landed.current.error : undefined}
           />
         ))}
+        <Card>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-medium text-ink">Bank feeds</h2>
+              <p className="mt-1 text-sm text-ink-muted">
+                Connect read-only operating bank accounts via Plaid, revoke tokens, and reconcile
+                daily transactions against the general ledger.
+              </p>
+            </div>
+            <Link
+              to="/bank"
+              className="rounded-control border border-line bg-surface px-3 py-1.5 text-sm font-medium text-ink hover:bg-surface-sunken"
+            >
+              Manage bank connections
+            </Link>
+          </div>
+        </Card>
       </div>
     </>
   )
