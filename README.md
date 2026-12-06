@@ -73,12 +73,10 @@ report_type)` — so every source shares the same detect → parse → stage →
 promote path and a single source of truth. Any onboarding PMS picker should be
 generated from that same registry rather than a parallel list.
 
-> **Naming note:** choiceADVANTAGE appears in the code as the source
-> identifier `SKYTOUCH` (and `mapping/skytouch.yaml`) — an earlier
-> misattribution. The reports it parses are choiceADVANTAGE's audit pack;
-> SkyTouch Hotel OS is a separate product, sharing lineage but not report
-> shapes, and is not built. The identifier rename is a tracked task on the
-> [roadmap](docs/ROADMAP.md).
+> **Note:** The parsed audit pack is **choiceADVANTAGE** (Choice Hotels'
+> franchise PMS, identifier `CHOICEADVANTAGE`). SkyTouch Hotel OS is a separate
+> product sold to non-Choice hotels, sharing lineage but not report shapes, and
+> is not built.
 
 **choiceADVANTAGE** delivers a bundled **"Standard Audit Pack"** — one PDF
 auto-emailed after the nightly audit, containing many report sections. It is
@@ -93,9 +91,9 @@ and runs each through the same pipeline. The wired sections are:
   `Current` prefix.
 
 Other sections (housekeeping, in-house, vacant lists, and the like) are
-skipped. The transaction-code dictionary (`mapping/skytouch.yaml`) ships
+skipped. The transaction-code dictionary (`mapping/choiceadvantage.yaml`) ships
 seeded `needs-review`: choiceADVANTAGE codes are franchise-configurable, so
-classifications await per-property curation.
+each organization can review and override them in the Coverage mapping editor.
 
 **Where connectivity is headed.** The target is seven PMS integrations —
 **HotelKey** (including Hilton's PEP and BWH's AutoClerk Atlas),

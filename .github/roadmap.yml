@@ -249,11 +249,12 @@ roadmap:
     title: Review and correct USALI transaction-code mapping
     summary: >
       A property reviews how its own PMS transaction codes map to USALI
-      schedules and line items, and corrects a wrong or unmapped code itself —
-      necessary where codes are franchise-configurable and differ property to
-      property, as SkyTouch's do. Today mapping coverage is visible but not
-      editable.
-    status: considering
+      schedules and line items, confirms or overrides defaults per organization,
+      maps unmapped exception codes, and explicitly re-applies changes to open
+      fiscal periods without mutating closed books — necessary where codes are
+      franchise-configurable and differ property to property, as
+      choiceADVANTAGE's do.
+    status: shipped  # ADR-013, 2026-12-06; bundled with SKYTOUCH -> CHOICEADVANTAGE rename
     tags: [mapping, usali, onboarding]
 
   - id: OH-21

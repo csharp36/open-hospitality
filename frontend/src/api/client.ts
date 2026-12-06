@@ -38,13 +38,17 @@ import type {
   KioskMyWeek,
   KioskPunchState,
   KioskRosterEmployee,
+  DeleteOverrideResponse,
   DepositAccountsBody,
   DepositAccountsStatus,
+  EffectiveMapping,
   LaborStandard,
+  MappingEditorResponse,
   Me,
   Onboarded,
   OnboardEmployeeRequest,
   OooRow,
+  OverridePutBody,
   PayrollProfileStatus,
   PayrollPublicKey,
   PayRunCreateBody,
@@ -59,6 +63,7 @@ import type {
   PunchType,
   PushLedgerRow,
   PushResult,
+  ReapplyResponse,
   ScheduleAdherence,
   ScheduleProjection,
   ScheduleShift,
@@ -948,7 +953,7 @@ export async function postPreview(file: File): Promise<PreviewResponse> {
 // --- Night audit (explicit business date + roll) -----------------------------
 // The mutations' role gate is night_audit_api.require_auditor — that dependency
 // is where the allowed roles are enumerated; reads gate on property
-// readability. For a pack-based PMS (SkyTouch) ONE pack upload fills every
+// readability. For a pack-based PMS (choiceADVANTAGE) ONE pack upload fills every
 // slot it contains.
 
 export function getNightAudit(propertyId: string): Promise<NightAuditState> {
@@ -1221,4 +1226,61 @@ export async function disconnectIntegration(integration: string): Promise<void> 
 
 export function getAuthorizeUrl(): Promise<AuthorizeUrl> {
   return getJson('/api/integrations/accounting/authorize')
+}
+
+// --- Mapping editor (OH-20 / ADR-013) -----------------------------------------
+
+export function getMappings(source: string, edition = 12): Promise<MappingEditorResponse> {
+  return getJson('/api/mappings', { source, edition: String(edition) })
+}
+
+export async function putMappingOverride(
+  source: string,
+  edition: number,
+  trxCode: string,
+  body: OverridePutBody,
+): Promise<EffectiveMapping> {
+  const res = await fetch(
+    `/api/mappings/${encodeURIComponent(source)}/${edition}/overrides/${encodeURIComponent(trxCode)}`,
+    {
+      method: 'PUT',
+      headers: await authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(body),
+    },
+  )
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<EffectiveMapping>
+}
+
+export async function deleteMappingOverride(
+  source: string,
+  edition: number,
+  trxCode: string,
+): Promise<DeleteOverrideResponse> {
+  const res = await fetch(
+    `/api/mappings/${encodeURIComponent(source)}/${edition}/overrides/${encodeURIComponent(trxCode)}`,
+    {
+      method: 'DELETE',
+      headers: await authHeaders(),
+    },
+  )
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<DeleteOverrideResponse>
+}
+
+export async function reapplyMapping(
+  source: string,
+  edition: number,
+  trxCode: string,
+): Promise<ReapplyResponse> {
+  const res = await fetch(`/api/mappings/${encodeURIComponent(source)}/${edition}/reapply`, {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ pms_trx_code: trxCode }),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<ReapplyResponse>
 }

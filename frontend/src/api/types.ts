@@ -1447,3 +1447,100 @@ export interface GlPostOutcome {
   entry_id: number | null
   message: string | null
 }
+
+// --- Mapping editor (OH-20 / ADR-013) -----------------------------------------
+// Mirrors src/usali/mapping_api.py: merged global base + per-org overrides,
+// unmapped exception worklist, and explicit open-period re-apply.
+
+export type MappingOrigin = 'base' | 'override' | 'custom'
+export type MappingReviewStatus = 'reviewed' | 'needs-review' | 'unreviewed'
+
+export interface BaseMapping {
+  usali_schedule_id: number | null
+  usali_major_category: string
+  usali_sub_category: string
+  usali_line_item: string
+  gl_account_code: string | null
+  confidence: string
+  review_status: MappingReviewStatus
+  notes: string | null
+}
+
+export interface EffectiveMapping {
+  pms_source: string
+  pms_trx_code: string
+  usali_edition: number
+  usali_schedule_id: number | null
+  usali_major_category: string
+  usali_sub_category: string
+  usali_line_item: string
+  gl_account_code: string | null
+  confidence: string
+  review_status: MappingReviewStatus
+  notes: string | null
+  origin: MappingOrigin
+  base: BaseMapping | null
+  updated_at: string | null
+  updated_by: string | null
+}
+
+export interface MappingListItem {
+  mapping: EffectiveMapping
+  exception_count: number
+  staged_count: number
+}
+
+export interface UnmappedCodeItem {
+  pms_trx_code: string
+  sample_description: string | null
+  exception_count: number
+  staged_count: number
+  staged_dates: string[]
+  total_raw_amount: string
+}
+
+export interface ScheduleOption {
+  schedule_id: number
+  name: string
+}
+
+export interface GlAccountOption {
+  account_code: string
+  name: string
+  account_type: string
+}
+
+export interface MappingEditorResponse {
+  pms_source: string
+  usali_edition: number
+  entries: MappingListItem[]
+  unmapped: UnmappedCodeItem[]
+  schedules: ScheduleOption[]
+  gl_accounts: GlAccountOption[]
+  can_reapply: boolean
+}
+
+export interface OverridePutBody {
+  usali_schedule_id: number | null
+  usali_major_category: string
+  usali_sub_category: string
+  usali_line_item: string
+  gl_account_code: string | null
+  review_status: MappingReviewStatus
+  notes: string | null
+}
+
+export interface DeleteOverrideResponse {
+  reverted_to: EffectiveMapping | null
+}
+
+export interface ReapplyResponse {
+  pms_source: string
+  pms_trx_code: string
+  usali_edition: number
+  reapplied_dates: string[]
+  skipped_closed_dates: string[]
+  facts_written: number
+  exceptions_resolved: number
+  gl_reposted: number
+}

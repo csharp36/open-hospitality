@@ -80,14 +80,12 @@ source is a parser plus a mapping dictionary, not a new architecture.
 
 ### 1.4 choiceADVANTAGE, not SkyTouch
 
-The source built as "SkyTouch" parses the audit pack that **choiceADVANTAGE**
-— Choice's franchise PMS — emails nightly. SkyTouch Hotel OS is a separate
-product sold to non-Choice hotels, sharing lineage but not report shapes, and
-is *not* built. Docs (this file, the README, `roadmap.yml`) now say
-choiceADVANTAGE. The in-code identifier (`pms_source`, `mapping/skytouch.yaml`,
-the adapter module names) still says `SKYTOUCH`; renaming it is a tracked
-task, sequenced with the mapping-editor schema work (§4) since both touch the
-dictionary keying.
+The source formerly named `SKYTOUCH` in code parses the audit pack that
+**choiceADVANTAGE** — Choice's franchise PMS — emails nightly. SkyTouch Hotel
+OS is a separate product sold to non-Choice hotels, sharing lineage but not
+report shapes, and is *not* built. The in-code identifier, YAML, adapters, and
+database rows were renamed to `CHOICEADVANTAGE` alongside OH-20 (migration
+`p1a0choice`).
 
 ### 1.5 Billing stays early — a deliberate departure
 
@@ -133,7 +131,10 @@ OH-23 shipped in code).
   (OH-6, most of OH-7).
 - **Productization** — the marketing site (OH-16), the anonymous `/try`
   preview, invite-gated signup, the onboarding open-items checklist (OH-18),
-  and per-tenant integration config with the `/integrations` page (OH-17).
+  per-tenant integration config with the `/integrations` page (OH-17), and the
+  per-org USALI mapping editor with global-base overrides and explicit
+  open-period re-apply (OH-20, ADR-013, bundled with the `SKYTOUCH` →
+  `CHOICEADVANTAGE` rename).
 
 **Open, carried forward into Tier 1:**
 
@@ -149,9 +150,6 @@ OH-23 shipped in code).
   trial clock, no payment rail. D8 places it as an open item that becomes
   required at trial end — a consumer of the checklist, not a parallel
   subsystem.
-- **The mapping dictionary** is a single global table in direct conflict with
-  franchise-configurable transaction codes; the org-override schema decision
-  (§6) blocks the mapping editor (OH-20).
 
 ---
 
@@ -178,7 +176,7 @@ G3+G4 → OH-29, G5+G6+G7 → OH-30, G8 → the forecasting item in Tier 2.
 | 5 | **Subscription billing and the open-core line** | OH-19 | Turns a tenant into revenue, and forces the Apache-2.0 boundary decision that must precede the hosted bank connection (§1.5, §6). Consumes the checklist for the trial-end open item. |
 | 6 | **Bank feeds and reconciliation** via Plaid, behind a port — daily pulls, matching against PMS settlements, OTA payouts, payroll debits, vendor payments; unmatched queue; reconciliation status per account per period. | OH-28 | The feature that makes OH the books rather than a report about them, and the daily reason an owner or bookkeeper opens the product. First live test of the E5 amendment, starting with the pilot properties' own operating accounts. Depends on #3, the E5 ADR, Plaid production access (needs the legal entity), and settlement feeds from #1. |
 | 7 | **SynXis Property Hub and Visual Matrix parsers** (integrations #4 and #6). | OH-2 | Both stable, both emailed, together 7–8k US properties — the cheapest coverage per parser once #4 exists. Marriott (#5 of seven) waits for the Agilysys Stay report pack to settle, unless a Marriott owner turns up first. Needs sample packs from real properties. |
-| 8 | **Mapping editor**, after the dictionary-tenancy decision — base dictionary plus per-org overrides is the recommended shape; `MappingException` is the worklist and `CoveragePage` the read side already. Bundle the `SKYTOUCH` → `CHOICEADVANTAGE` identifier rename here, since both touch the dictionary keying. | OH-20 | Choice codes are franchise-configurable and HotelKey's will be; once OH is the ledger, a wrong mapping is a misposted entry, not a misfiled statistic. Blocked on the schema ADR (§6). |
+| 8 | **Mapping editor** — global base dictionary plus RLS-isolated `org_mapping_override` layer, explicit open-period re-apply respecting closed GL periods, interactive editor in `CoveragePage`, and the `SKYTOUCH` → `CHOICEADVANTAGE` rename. | OH-20 (shipped) | Shipped 2026-12-06 (ADR-013, migrations `p1a0choice` and `p2a0mapovr`). Tenants can confirm `needs-review` base defaults, customize or add franchise-specific codes, reset to default, and explicitly re-apply open periods while closed books remain immutable. |
 | 9 | **Receivables and payables, basic** — AR mirrors the PMS city ledger with aging and receipts applied against the bank feed; AP is a vendor master, USALI-coded bill entry and approvals, with OCR capture and bill-pay rails through a connected provider rather than built. | OH-29 | Together they are what an owner means by "my books". AR is small and completes #6's matching; AP keeps the boundary the build-vs-integrate record drew — OH owns the coding and the ledger effect, the capture and money movement are bought. Depends on #3, #6. |
 | 10 | **Budget import and variance** | OH-8 | The first column every owner, CPA, and lender reads. Budgets now attach to GL accounts, which is simpler than attaching them to report lines. |
 | 11 | **Night-audit repository with sign-off** — every received pack kept (redacted), searchable by business date, with a review record. | OH-24 | Cheap once #2 and #4 exist, and a standing owner request in this category of product. Ranked below the bank feed because that now supplies the daily reason to open OH. |
@@ -202,14 +200,10 @@ ranked here.
 
 ## 4. The rename task
 
-`SKYTOUCH` → `CHOICEADVANTAGE` touches the `pms_source` values, the adapter
-module names, `mapping/skytouch.yaml`, fixtures, and every test that names
-them — thirty-plus files. It is bundled with the mapping-editor schema work
-(Tier 1 #8) because both touch dictionary keying, and because a rename that
-lands *before* org-scoped overrides exist would have to be redone against the
-new keying anyway. Until it lands, docs say choiceADVANTAGE and code says
-`SKYTOUCH`; the detection registry is the one place the two meet, and it maps
-report headers, not marketing names, so nothing breaks in the interim.
+**Completed (2026-12-06, bundled with OH-20):** `SKYTOUCH` → `CHOICEADVANTAGE`
+landed across all 13 `pms_source` database tables (migration `p1a0choice`),
+`mapping/choiceadvantage.yaml`, the adapter modules, fixtures, frontend, and
+tests. SkyTouch Hotel OS remains recognized as a separate, unbuilt source.
 
 ---
 
@@ -242,12 +236,11 @@ the corresponding build starts:
    core and the PMS adapters are what make the open core useful; the hosted
    bank connection (aggregator contract, compliance envelope, insurance) is
    the natural paid line. Blocks Tier 1 #5 (OH-19) and must precede #6.
-2. **Mapping dictionary tenancy** — org-scoped table, or global base plus
-   per-org override layer (recommended)? Blocks Tier 1 #8 (OH-20).
-3. **SMS vendor** — required for the verified cell (D-B5) and owner alerting;
+2. **SMS vendor** — required for the verified cell (D-B5) and owner alerting;
    still unchosen. Blocks parts of OH-26.
 
-Settled: **GL posting model** ([`adr/adr-011-gl-posting-model.md`](adr/adr-011-gl-posting-model.md),
+Settled: **mapping dictionary tenancy** ([`adr/adr-013-mapping-dictionary-tenancy.md`](adr/adr-013-mapping-dictionary-tenancy.md),
+Accepted, shipped as OH-20); **GL posting model** ([`adr/adr-011-gl-posting-model.md`](adr/adr-011-gl-posting-model.md),
 Accepted, shipped as OH-27); **the Pillar E5 bank-aggregator amendment**
 ([`adr/adr-012-bank-aggregator-tokens.md`](adr/adr-012-bank-aggregator-tokens.md),
 Accepted — production use of OH-28 still requires the legal entity and pilot

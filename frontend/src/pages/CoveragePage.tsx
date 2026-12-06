@@ -29,6 +29,7 @@ import {
 } from '../components/ui'
 import { DEFAULT_EDITION, EDITIONS } from '../lib/editions'
 import { errorMessage } from '../lib/errors'
+import MappingEditorSection from './MappingEditorSection'
 
 // getRouteApi avoids the router.tsx <-> CoveragePage.tsx circular value import.
 const routeApi = getRouteApi('/coverage')
@@ -80,7 +81,7 @@ export default function CoveragePage() {
           </p>
         ) : (
           coverageQuery.data.sources.map((source) => (
-            <SourceCard key={source.pms_source} source={source} />
+            <SourceCard key={source.pms_source} source={source} edition={edition} />
           ))
         ))}
     </div>
@@ -89,7 +90,7 @@ export default function CoveragePage() {
 
 // --- Presentational cards ----------------------------------------------------
 
-function SourceCard({ source }: { source: SourceCoverage }) {
+function SourceCard({ source, edition }: { source: SourceCoverage; edition: number }) {
   // role="region" keeps the landmark the tests locate via
   // getByRole('region', { name: 'Coverage: <source>' }) — Card spreads rest
   // props onto its div, so the aria-label passes through.
@@ -98,6 +99,7 @@ function SourceCard({ source }: { source: SourceCoverage }) {
       <PageHeader title={source.pms_source} level={2} />
       <div className="space-y-5">
         <FinancialSection financial={source.financial} />
+        <MappingEditorSection source={source.pms_source} edition={edition} />
         <SegmentsSection segments={source.segments} />
         <StatisticsSection statistics={source.statistics} />
       </div>

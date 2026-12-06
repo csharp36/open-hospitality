@@ -12,9 +12,11 @@ import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 vi.mock('../api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/client')>()),
   getCoverage: vi.fn(),
+  getMappings: vi.fn(),
+  getMe: vi.fn(),
 }))
 
-import { getCoverage } from '../api/client'
+import { getCoverage, getMappings, getMe } from '../api/client'
 import { createAppRouter } from '../router'
 import { AUTHED_CONTEXT, makeCoverageReport } from '../test/fixtures'
 import { AuthContext } from '../auth/authContext'
@@ -34,6 +36,16 @@ function renderPage(initialPath = '/coverage') {
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(getCoverage).mockResolvedValue(makeCoverageReport())
+  vi.mocked(getMe).mockResolvedValue({ subject: 's', username: 'u', roles: ['org_admin'] })
+  vi.mocked(getMappings).mockResolvedValue({
+    pms_source: 'OPERA',
+    usali_edition: 12,
+    entries: [],
+    unmapped: [],
+    schedules: [],
+    gl_accounts: [],
+    can_reapply: true,
+  })
 })
 
 describe('CoveragePage', () => {
