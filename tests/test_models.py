@@ -93,6 +93,8 @@ def test_tables_registered():
         "ap_bill",
         "ap_bill_line",
         "ap_payment",
+        "property_bridge_config",
+        "property_debt_tranche",
     }
 
 

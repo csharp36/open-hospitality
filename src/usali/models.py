@@ -3185,3 +3185,100 @@ class ApPayment(OrgScoped, Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+# =============================================================================
+# GOP-TO-NET-INCOME BRIDGE & DEBT SCHEDULE (OH-10)
+# =============================================================================
+
+
+class PropertyBridgeConfig(OrgScoped, Base):
+    """Per-property below-GOP policy parameters and lender DSCR covenant (OH-10).
+
+    Used when below-GOP lines (management fees, property taxes, insurance, rent,
+    FF&E reserve, depreciation) have not yet been booked directly to the GL; any
+    posted GL activity in `[from_date, to_date]` takes precedence.
+    """
+
+    __tablename__ = "property_bridge_config"
+    __table_args__ = (
+        CheckConstraint("base_mgmt_fee_pct >= 0 AND base_mgmt_fee_pct <= 1", name="ck_bridge_base_mgmt_pct"),
+        CheckConstraint("incentive_mgmt_fee_pct >= 0 AND incentive_mgmt_fee_pct <= 1", name="ck_bridge_inc_mgmt_pct"),
+        CheckConstraint("ffe_reserve_pct >= 0 AND ffe_reserve_pct <= 1", name="ck_bridge_ffe_pct"),
+        CheckConstraint("monthly_property_tax >= 0", name="ck_bridge_prop_tax_nonneg"),
+        CheckConstraint("monthly_insurance >= 0", name="ck_bridge_insurance_nonneg"),
+        CheckConstraint("monthly_rent_fixed >= 0", name="ck_bridge_rent_nonneg"),
+        CheckConstraint("monthly_depreciation >= 0", name="ck_bridge_depr_nonneg"),
+        CheckConstraint("min_dscr_covenant IS NULL OR min_dscr_covenant > 0", name="ck_bridge_dscr_cov_pos"),
+        ForeignKeyConstraint(
+            ["org_id", "property_id"],
+            ["property.org_id", "property.property_id"],
+            name="fk_bridge_cfg_property_org",
+        ),
+    )
+
+    property_id: Mapped[str] = mapped_column(String(50), primary_key=True)
+    base_mgmt_fee_pct: Mapped[Decimal] = mapped_column(
+        Numeric(7, 4), default=Decimal("0"), server_default=text("0")
+    )
+    incentive_mgmt_fee_pct: Mapped[Decimal] = mapped_column(
+        Numeric(7, 4), default=Decimal("0"), server_default=text("0")
+    )
+    ffe_reserve_pct: Mapped[Decimal] = mapped_column(
+        Numeric(7, 4), default=Decimal("0.0400"), server_default=text("0.0400")
+    )
+    monthly_property_tax: Mapped[Decimal] = mapped_column(
+        Numeric(15, 4), default=Decimal("0"), server_default=text("0")
+    )
+    monthly_insurance: Mapped[Decimal] = mapped_column(
+        Numeric(15, 4), default=Decimal("0"), server_default=text("0")
+    )
+    monthly_rent_fixed: Mapped[Decimal] = mapped_column(
+        Numeric(15, 4), default=Decimal("0"), server_default=text("0")
+    )
+    monthly_depreciation: Mapped[Decimal] = mapped_column(
+        Numeric(15, 4), default=Decimal("0"), server_default=text("0")
+    )
+    min_dscr_covenant: Mapped[Decimal | None] = mapped_column(Numeric(7, 4), nullable=True)
+    updated_by: Mapped[str] = mapped_column(String(120))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class PropertyDebtTranche(OrgScoped, Base):
+    """Per-property debt schedule tranche driving interest & DSCR (OH-10)."""
+
+    __tablename__ = "property_debt_tranche"
+    __table_args__ = (
+        CheckConstraint("original_principal > 0", name="ck_debt_orig_principal_pos"),
+        CheckConstraint("current_balance >= 0", name="ck_debt_cur_balance_nonneg"),
+        CheckConstraint("annual_interest_rate >= 0", name="ck_debt_rate_nonneg"),
+        CheckConstraint("monthly_principal >= 0", name="ck_debt_m_principal_nonneg"),
+        CheckConstraint("monthly_interest >= 0", name="ck_debt_m_interest_nonneg"),
+        CheckConstraint("maturity_date >= start_date", name="ck_debt_dates_ordered"),
+        ForeignKeyConstraint(
+            ["org_id", "property_id"],
+            ["property.org_id", "property.property_id"],
+            name="fk_debt_tranche_property_org",
+        ),
+        Index("ix_property_debt_tranche_prop", "property_id"),
+    )
+
+    tranche_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    property_id: Mapped[str] = mapped_column(String(50))
+    lender_name: Mapped[str] = mapped_column(String(150))
+    tranche_name: Mapped[str] = mapped_column(String(120))
+    original_principal: Mapped[Decimal] = mapped_column(Numeric(15, 4))
+    current_balance: Mapped[Decimal] = mapped_column(Numeric(15, 4))
+    annual_interest_rate: Mapped[Decimal] = mapped_column(Numeric(7, 5))
+    monthly_principal: Mapped[Decimal] = mapped_column(Numeric(15, 4))
+    monthly_interest: Mapped[Decimal] = mapped_column(Numeric(15, 4))
+    start_date: Mapped[date] = mapped_column(Date)
+    maturity_date: Mapped[date] = mapped_column(Date)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_by: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

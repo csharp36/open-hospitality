@@ -100,3 +100,33 @@
   name: "Write-Offs & Bad Debt"
   account_type: expense
   usali_major_category: "Non-Operating"
+- account_code: "6100"
+  name: "Management Fees"
+  account_type: expense
+  usali_schedule_id: 10
+  usali_major_category: "Non-Operating"
+- account_code: "6200"
+  name: "Property Taxes & Insurance"
+  account_type: expense
+  usali_schedule_id: 11
+  usali_major_category: "Non-Operating"
+- account_code: "6300"
+  name: "Rent & Fixed Charges"
+  account_type: expense
+  usali_schedule_id: 11
+  usali_major_category: "Non-Operating"
+- account_code: "6400"
+  name: "FF&E Reserve"
+  account_type: expense
+  usali_schedule_id: 11
+  usali_major_category: "Non-Operating"
+- account_code: "6500"
+  name: "Interest Expense"
+  account_type: expense
+  usali_schedule_id: 11
+  usali_major_category: "Non-Operating"
+- account_code: "6600"
+  name: "Depreciation & Amortization"
+  account_type: expense
+  usali_schedule_id: 11
+  usali_major_category: "Non-Operating"

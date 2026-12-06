@@ -37,6 +37,7 @@ from usali.face_match import FaceEmbedder
 from usali.arap_api import router as arap_router
 from usali.bank_api import router as bank_router
 from usali.bank_provider import BankFeedProvider
+from usali.bridge_api import router as bridge_router
 from usali.budget_api import router as budget_router
 from usali.daily_reports_api import router as daily_reports_router
 from usali.packet_api import router as packet_router
@@ -478,6 +479,7 @@ def create_app(
     app.include_router(night_audit_router, dependencies=operator_gates)
     app.include_router(daily_reports_router, dependencies=operator_gates)
     app.include_router(budget_router, dependencies=operator_gates)
+    app.include_router(bridge_router, dependencies=operator_gates)
     app.include_router(arap_router, dependencies=operator_gates)
     app.include_router(packet_router, dependencies=operator_gates)
     app.include_router(portfolio_router, dependencies=operator_gates)
