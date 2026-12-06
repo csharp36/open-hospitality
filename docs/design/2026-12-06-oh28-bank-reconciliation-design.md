@@ -1,0 +1,13 @@
+# OH-28 — Bank feeds and reconciliation (design)
+
+Status: **APPROVED (2026-12-06)** — implements [ADR-012](../adr/adr-012-bank-aggregator-tokens.md) (Pillar E5 amendment) on top of [ADR-011](../adr/adr-011-gl-posting-model.md) (OH-27 GL core).
+
+## 1. Decisions
+
+- **D-OH28.1 (Dedicated `bank_connection` table, ADR-005 token encryption):** Multi-property orgs connect multiple operating banks. Rather than overloading `org_integration_credential`'s 1-slot-per-org PK `(org_id, integration)`, `bank_connection` is an `OrgScoped` table holding one row per aggregator Item (`access_token: EncryptedString` per ADR-005, `external_item_id`, `institution_name`, `sync_cursor`), revocable from both `/bank` and `/integrations`.
+- **D-OH28.2 (Product-scope boundary — `transactions` only):** Per ADR-012 §1, `PlaidAdapter.create_link_token` requests `products: ["transactions"]` exclusively — never `auth`, account/routing numbers, or payment initiation. Only opaque `external_account_id`, last-4 `mask`, `name`, and `subtype` are stored.
+- **D-OH28.3 (Revocation before delete):** Disconnecting a connection calls `provider.remove_item(access_token)` *before* deleting the DB row; a provider failure refuses loudly (502) so a deleted row never leaves a live grant behind.
+- **D-OH28.4 (Four `OrgScoped` tables behind `FORCE RLS`):** `bank_connection`, `bank_account`, `bank_transaction`, and `bank_match` all join `org_wall` with `ENABLE + FORCE ROW LEVEL SECURITY`, `ix_<table>_org_id`, and all 5 RLS inventory test suites. `bank_transaction` carries `UniqueConstraint("org_id", "bank_account_id", "external_txn_id")` so daily sync is strictly idempotent with zero duplicates.
+- **D-OH28.5 (Audited reads & writes):** Every `sync_transactions` pull writes an `AuditEvent` (`bank_sync`) naming the connection and cursor/date range; connect (`bank_connected`), disconnect (`bank_disconnected`), account linking (`bank_account_linked`), and match/unmatch/exclude (`bank_txn_matched`, `bank_txn_unmatched`, `bank_txn_excluded`) are audited.
+- **D-OH28.6 (Deterministic exact-`Decimal` matching & derived reconciliation status):** Auto-matching matches inflows against PMS settlements (0–4 day settlement lag) and outflows against processed `PayRun` totals or posted GL credits on the linked `gl_account_code` (±3 days). Reconciliation status per `(bank_account_id, period_key)` is derived live from posted `JournalLine`s vs. `bank_account.current_balance` and `bank_transaction` match state — never stored.
+- **D-OH28.7 (Port + Plaid adapter + runnable mock):** `BankFeedProvider` port (`bank_provider.py`), `PlaidAdapter` (`plaid_adapter.py`), and deterministic `plaid_mock.py` (`usali plaid-mock`, port 9500) per ADR-009.
