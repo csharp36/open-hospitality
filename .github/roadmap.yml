@@ -136,7 +136,7 @@ roadmap:
       derived EBITDA, NOI, net income, and debt-service-coverage ratio, each
       with its definition stated. Becomes real ledger entries rather than a
       derived report once the general-ledger work lands (see OH-30).
-    status: planned
+    status: shipped  # 2026-12-06; migration u1a0bridge, /api/bridge & debt schedule, and /bridge UI with USALI EBITDA/NOI/Net Income/DSCR
     tags: [analytics, reporting]
     issue: 12
 

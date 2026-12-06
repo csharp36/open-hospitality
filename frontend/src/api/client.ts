@@ -101,6 +101,9 @@ import type {
   Timecard,
   TimecardSummary,
   PreviewResponse,
+  BridgeConfig,
+  DebtTranche,
+  GopBridgeResponse,
   PacketFormat,
   PacketSection,
   PortfolioRollupResponse,
@@ -1876,4 +1879,68 @@ export function getPortfolioRollup(params: {
     query.properties = params.properties.join(',')
   }
   return getJson('/api/portfolio/rollup', query)
+}
+
+// --- GOP-to-Net-Income Bridge & DSCR (OH-10) ---------------------------------
+
+export function getGopBridge(params: {
+  property_id: string
+  from_date: string
+  to_date: string
+}): Promise<GopBridgeResponse> {
+  return getJson('/api/bridge', params)
+}
+
+export async function putBridgeConfig(body: {
+  property_id: string
+  base_mgmt_fee_pct: string
+  incentive_mgmt_fee_pct: string
+  ffe_reserve_pct: string
+  monthly_property_tax: string
+  monthly_insurance: string
+  monthly_rent_fixed: string
+  monthly_depreciation: string
+  min_dscr_covenant: string | null
+}): Promise<BridgeConfig> {
+  const res = await fetch('/api/bridge/config', {
+    method: 'PUT',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<BridgeConfig>
+}
+
+export async function createDebtTranche(body: {
+  property_id: string
+  lender_name: string
+  tranche_name: string
+  original_principal: string
+  current_balance: string
+  annual_interest_rate: string
+  monthly_principal: string
+  monthly_interest: string
+  start_date: string
+  maturity_date: string
+  notes?: string | null
+}): Promise<DebtTranche> {
+  const res = await fetch('/api/bridge/debt', {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<DebtTranche>
+}
+
+export async function deactivateDebtTranche(trancheId: number): Promise<DebtTranche> {
+  const res = await fetch(`/api/bridge/debt/${trancheId}`, {
+    method: 'DELETE',
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<DebtTranche>
 }

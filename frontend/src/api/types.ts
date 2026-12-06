@@ -2054,3 +2054,83 @@ export interface PortfolioRollupResponse {
   }
   properties: PortfolioPropertyRow[]
 }
+
+// --- GOP-to-Net-Income Bridge & DSCR (OH-10) ---------------------------------
+
+export interface BridgeConfig {
+  property_id: string
+  configured: boolean
+  base_mgmt_fee_pct: string
+  incentive_mgmt_fee_pct: string
+  ffe_reserve_pct: string
+  monthly_property_tax: string
+  monthly_insurance: string
+  monthly_rent_fixed: string
+  monthly_depreciation: string
+  min_dscr_covenant: string | null
+  updated_by: string | null
+  updated_at: string | null
+}
+
+export interface DebtTranche {
+  tranche_id: number
+  property_id: string
+  lender_name: string
+  tranche_name: string
+  original_principal: string
+  current_balance: string
+  annual_interest_rate: string
+  monthly_principal: string
+  monthly_interest: string
+  monthly_debt_service: string
+  start_date: string
+  maturity_date: string
+  is_active: boolean
+  notes: string | null
+  created_by: string
+  created_at: string
+}
+
+export interface BridgeLine {
+  key: string
+  label: string
+  amount: string | null
+  pct_of_revenue: string | null
+  source: string
+  is_subtotal: boolean
+  definition?: string
+}
+
+export interface GopBridgeResponse {
+  property_id: string
+  property_name: string
+  from_date: string
+  to_date: string
+  available: boolean
+  gop_suppressed: boolean
+  unavailable_reason: string | null
+  revenue_basis: string
+  lines: BridgeLine[]
+  summary: {
+    operating_revenue: string | null
+    total_operating_expenses: string | null
+    gop: string | null
+    management_fees: string | null
+    fixed_charges: string | null
+    ebitda: string | null
+    ffe_reserve: string | null
+    noi: string | null
+    interest_expense: string | null
+    depreciation: string | null
+    net_income: string | null
+    scheduled_principal: string | null
+    total_debt_service: string | null
+    total_debt_balance: string | null
+    dscr: string | null
+    min_dscr_covenant: string | null
+    covenant_status: 'compliant' | 'breach' | 'unconfigured' | 'unavailable'
+  }
+  definitions: Record<string, string>
+  config: BridgeConfig
+  debt_tranches: DebtTranche[]
+}

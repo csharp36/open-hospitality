@@ -32,9 +32,9 @@ export const FEATURED: FeaturedCopy[] = [
     blurb: "A daily and weekly flash when a number moves in a way you'd want to know about.",
   },
   {
-    id: 'OH-10',
-    heading: 'GOP to net income & DSCR',
-    blurb: 'Management fees, fixed charges, FF&E reserve, and debt-service coverage below GOP.',
+    id: 'OH-9',
+    heading: 'Ledger anomaly detection',
+    blurb: 'Deterministic checks for missing accruals, magnitude breaks, and sign errors.',
   },
   {
     id: 'OH-22',
