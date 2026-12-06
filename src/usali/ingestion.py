@@ -53,7 +53,7 @@ from usali.adaptors.pack import split_pack
 from usali.adaptors.pdf import Word, extract_pages_from_bytes
 from usali.adaptors.reader import is_pdf, read_words_from_bytes
 from usali.detect import Detection, detect, load_registry
-from usali import gl_posting
+from usali import daily_reports, gl_posting
 from usali.ledger_promote import promote_ledgers
 from usali.ledger_stage import stage_ledgers
 from usali.models import IngestBatch, IngestionCoverage
@@ -61,6 +61,7 @@ from usali.redaction import mask_pans
 from usali.retention import (
     RetainedSection,
     build_artifact,
+    retain_section,
     write_artifact,
     write_error_record,
 )
@@ -368,23 +369,48 @@ def process_bytes(
     processed_dir: Path,
     failed_dir: Path,
     edition: int = 12,
+    intake_channel: str = "upload",
 ) -> ProcessResult:
     """Detect, parse, stage, transform, and file one PDF or XLSX held in memory.
 
     The property detection registry is read from the DB (`load_registry`), not from
     `mapping/properties.yaml` — properties must be seeded via `seed_properties` before
     files can be processed. On success the IngestBatch is marked "transformed", the
-    transaction commits, and ONE redacted words artifact is filed to `processed_dir`
+    redacted extract is persisted to `night_audit_report` (OH-24), the transaction
+    commits, and ONE redacted words artifact is filed to `processed_dir`
     (`retention.build_artifact` + `write_artifact`). On a pipeline failure the
     transaction is rolled back, a `failed` IngestBatch is recorded with the error
     message, an error record carrying no content is filed to `failed_dir`, and a
     ProcessingError is raised (chained). A filing failure AFTER the commit raises
     ProcessingError but leaves the committed data untouched.
     """
+    file_hash = _hash(data)
     try:
         words = read_words_from_bytes(data)
         det = detect(words, load_registry(session))
-        result = _process_section(session, words, det, Path(name), _hash(data), edition)
+        result, batch_id = _process_section(
+            session, words, det, Path(name), file_hash, edition
+        )
+        section = RetainedSection(
+            title=name,
+            pms_source=det.pms_source,
+            report_type=det.report_type,
+            property_id=det.property_id,
+            business_date=result.business_date,
+            words=words,
+        )
+        retained, stats = retain_section(section)
+        daily_reports.record_retained_report(
+            session,
+            ingest_batch_id=batch_id,
+            section=retained,
+            stats=stats,
+            source_file=name,
+            file_sha256=file_hash,
+            file_bytes=len(data),
+            kind="single",
+            intake_channel=intake_channel,
+        )
         session.commit()
     except Exception as exc:
         session.rollback()
@@ -392,14 +418,6 @@ def process_bytes(
         write_error_record(failed_dir, source_file=name, data=data, error=_safe_message(exc))
         raise ProcessingError(f"{name}: {_safe_message(exc)}") from exc
 
-    section = RetainedSection(
-        title=name,
-        pms_source=det.pms_source,
-        report_type=det.report_type,
-        property_id=det.property_id,
-        business_date=result.business_date,
-        words=words,
-    )
     return dataclasses.replace(
         result,
         destination=_file_artifact(
@@ -454,6 +472,7 @@ def process_file(
     processed_dir: Path,
     failed_dir: Path,
     edition: int = 12,
+    intake_channel: str = "upload",
 ) -> ProcessResult:
     """Read one PDF or XLSX and run it through `process_bytes`.
 
@@ -464,12 +483,13 @@ def process_file(
     return process_bytes(
         session, p.read_bytes(), p.name,
         processed_dir=processed_dir, failed_dir=failed_dir, edition=edition,
+        intake_channel=intake_channel,
     )
 
 
 def _process_section(
     session: Session, words: list[Word], det: Detection, path: Path, file_hash: str, edition: int
-) -> ProcessResult:
+) -> tuple[ProcessResult, int]:
     """Run one detected report through its handler + coverage, marking the batch
     transformed. Shared by `process_bytes` (single report) and `process_pack_bytes`
     (each section). Neither commits nor files — the caller owns the transaction and
@@ -494,16 +514,19 @@ def _process_section(
         source_type="pms_daily",
         actor="ingestion",
     )
-    return ProcessResult(
-        pms_source=det.pms_source,
-        report_type=det.report_type,
-        property_id=det.property_id,
-        business_date=business_date,
-        staged=counts.staged,
-        mapped=counts.mapped,
-        unmapped=counts.unmapped,
-        skipped=counts.skipped,
-        destination=path,  # placeholder; caller replaces with the filed artifact
+    return (
+        ProcessResult(
+            pms_source=det.pms_source,
+            report_type=det.report_type,
+            property_id=det.property_id,
+            business_date=business_date,
+            staged=counts.staged,
+            mapped=counts.mapped,
+            unmapped=counts.unmapped,
+            skipped=counts.skipped,
+            destination=path,  # placeholder; caller replaces with the filed artifact
+        ),
+        batch.batch_id,
     )
 
 
@@ -515,6 +538,7 @@ def process_pack_bytes(
     processed_dir: Path,
     failed_dir: Path,
     edition: int = 12,
+    intake_channel: str = "upload",
 ) -> list[ProcessResult]:
     """Split a bundled night-audit pack held in memory into its constituent reports
     and ingest each recognized section under a shared transaction.
@@ -531,6 +555,7 @@ def process_pack_bytes(
     file_hash = _hash(data)
     results: list[ProcessResult] = []
     retained: list[RetainedSection] = []
+    retained_with_batch: list[tuple[int, RetainedSection]] = []
     dropped: list[str] = []
     try:
         sections = split_pack(extract_pages_from_bytes(data))
@@ -548,22 +573,36 @@ def process_pack_bytes(
             if (det.pms_source, det.report_type) not in _PIPELINES:
                 dropped.append(section.title or "(untitled)")
                 continue
-            result = _process_section(
+            result, batch_id = _process_section(
                 session, section.words, det, Path(name), file_hash, edition
             )
             results.append(result)
-            retained.append(
-                RetainedSection(
-                    title=section.title,
-                    pms_source=det.pms_source,
-                    report_type=det.report_type,
-                    property_id=det.property_id,
-                    business_date=result.business_date,
-                    words=section.words,
-                )
+            rs = RetainedSection(
+                title=section.title,
+                pms_source=det.pms_source,
+                report_type=det.report_type,
+                property_id=det.property_id,
+                business_date=result.business_date,
+                words=section.words,
             )
+            retained.append(rs)
+            retained_with_batch.append((batch_id, rs))
         if not results:
             raise ValueError("no recognized report sections in pack")
+        for batch_id, rs in retained_with_batch:
+            redacted_section, stats = retain_section(rs)
+            daily_reports.record_retained_report(
+                session,
+                ingest_batch_id=batch_id,
+                section=redacted_section,
+                stats=stats,
+                source_file=name,
+                file_sha256=file_hash,
+                file_bytes=len(data),
+                kind="pack",
+                intake_channel=intake_channel,
+                sections_dropped=dropped,
+            )
         session.commit()
     except Exception as exc:
         session.rollback()
@@ -584,6 +623,7 @@ def process_pack(
     processed_dir: Path,
     failed_dir: Path,
     edition: int = 12,
+    intake_channel: str = "upload",
 ) -> list[ProcessResult]:
     """Read one bundled night-audit pack and run it through `process_pack_bytes`.
 
@@ -594,6 +634,7 @@ def process_pack(
     return process_pack_bytes(
         session, p.read_bytes(), p.name,
         processed_dir=processed_dir, failed_dir=failed_dir, edition=edition,
+        intake_channel=intake_channel,
     )
 
 
@@ -605,6 +646,7 @@ def process_document_bytes(
     processed_dir: Path,
     failed_dir: Path,
     edition: int = 12,
+    intake_channel: str = "upload",
 ) -> list[ProcessResult]:
     """Ingest one file whose shape is not known in advance: a single report
     (PDF or XLSX) or a bundled night-audit pack (PDF only).
@@ -642,15 +684,20 @@ def process_document_bytes(
                 detect(words, load_registry(session))
             except ValueError as single_exc:
                 try:
-                    return process_pack_bytes(session, data, name, processed_dir=processed_dir,
-                                              failed_dir=failed_dir, edition=edition)
+                    return process_pack_bytes(
+                        session, data, name, processed_dir=processed_dir,
+                        failed_dir=failed_dir, edition=edition,
+                        intake_channel=intake_channel,
+                    )
                 except ProcessingError as pack_exc:
                     raise ProcessingError(
                         f"{name}: as a single report: {single_exc}; "
                         f"as a pack: {pack_exc}"
                     ) from pack_exc
-    return [process_bytes(session, data, name, processed_dir=processed_dir,
-                          failed_dir=failed_dir, edition=edition)]
+    return [process_bytes(
+        session, data, name, processed_dir=processed_dir,
+        failed_dir=failed_dir, edition=edition, intake_channel=intake_channel,
+    )]
 
 
 def process_document(
@@ -660,6 +707,7 @@ def process_document(
     processed_dir: Path,
     failed_dir: Path,
     edition: int = 12,
+    intake_channel: str = "upload",
 ) -> list[ProcessResult]:
     """Read one file of unknown shape and run it through `process_document_bytes`.
 
@@ -670,6 +718,7 @@ def process_document(
     return process_document_bytes(
         session, p.read_bytes(), p.name,
         processed_dir=processed_dir, failed_dir=failed_dir, edition=edition,
+        intake_channel=intake_channel,
     )
 
 

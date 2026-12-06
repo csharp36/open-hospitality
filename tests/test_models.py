@@ -82,6 +82,8 @@ def test_tables_registered():
         "bank_account",
         "bank_transaction",
         "bank_match",
+        "night_audit_report",
+        "night_audit_report_review",
     }
 
 

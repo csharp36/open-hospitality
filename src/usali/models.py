@@ -2663,3 +2663,117 @@ class BankMatch(OrgScoped, Base):
         DateTime(timezone=True), server_default=func.now()
     )
     notes: Mapped[str | None] = mapped_column(String(300), nullable=True)
+
+
+# --- Night-audit report repository with sign-off (OH-24) ---------------------
+
+REPORT_KINDS: tuple[str, ...] = ("single", "pack")
+REPORT_INTAKE_CHANNELS: tuple[str, ...] = ("upload", "night_audit", "email", "cli")
+REPORT_REVIEW_STATUSES: tuple[str, ...] = ("approved", "flagged")
+
+
+class NightAuditReport(OrgScoped, Base):
+    """Durable, redacted extract of one recognized ingested PMS report (OH-24).
+
+    Constructed exclusively from `retention.retain_section(...)` so raw PDF/XLSX
+    bytes, unrecognized pack sections, XLSX PII/operator cells, and unmasked
+    card PANs never reach Postgres (OH-32). Append-only by DB grant
+    (`REVOKE UPDATE, DELETE` from `usali_app`): identical re-uploads dedupe on
+    `uq_night_audit_report_dedup`, while revised uploads append a new revision
+    without overwriting audit history.
+    """
+
+    __tablename__ = "night_audit_report"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "report_id",
+            name="uq_night_audit_report_org_id_report_id",
+        ),
+        UniqueConstraint(
+            "org_id", "property_id", "business_date", "pms_source",
+            "report_type", "file_sha256",
+            name="uq_night_audit_report_dedup",
+        ),
+        CheckConstraint(
+            "kind IN ('single', 'pack')",
+            name="ck_night_audit_report_kind",
+        ),
+        CheckConstraint(
+            "intake_channel IN ('upload', 'night_audit', 'email', 'cli')",
+            name="ck_night_audit_report_intake_channel",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "property_id"], ["property.org_id", "property.property_id"],
+            name="fk_night_audit_report_property_org",
+        ),
+        Index("ix_night_audit_report_prop_date", "property_id", "business_date"),
+    )
+
+    report_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    property_id: Mapped[str] = mapped_column(String(50))
+    ingest_batch_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("ingest_batch.batch_id", name="fk_night_audit_report_batch"),
+    )
+    pms_source: Mapped[str] = mapped_column(String(20))
+    report_type: Mapped[str] = mapped_column(String(40))
+    business_date: Mapped[date] = mapped_column(Date)
+    title: Mapped[str] = mapped_column(String(255))
+    source_file: Mapped[str] = mapped_column(String(255))
+    file_sha256: Mapped[str] = mapped_column(String(64))
+    file_bytes: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(16))
+    intake_channel: Mapped[str] = mapped_column(
+        String(20), default="upload", server_default=text("'upload'")
+    )
+    sections_dropped: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    redaction_stats: Mapped[dict[str, int]] = mapped_column(
+        JSONB, default=dict, server_default=text("'{}'::jsonb")
+    )
+    words: Mapped[list[dict[str, object]]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
+    rendered_text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class NightAuditReportReview(OrgScoped, Base):
+    """Append-only compliance sign-off / flag record on a `night_audit_report`.
+
+    A report's current review status (`unreviewed` | `approved` | `flagged`) is
+    derived from its latest row here; `UPDATE` and `DELETE` are revoked from
+    `usali_app` so no sign-off or flag can be erased or rewritten.
+    """
+
+    __tablename__ = "night_audit_report_review"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('approved', 'flagged')",
+            name="ck_night_audit_report_review_status",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "report_id"],
+            ["night_audit_report.org_id", "night_audit_report.report_id"],
+            name="fk_night_audit_report_review_report_org",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "property_id"], ["property.org_id", "property.property_id"],
+            name="fk_night_audit_report_review_property_org",
+        ),
+        Index("ix_night_audit_report_review_report_id", "report_id"),
+    )
+
+    review_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    report_id: Mapped[int] = mapped_column(BigInteger)
+    property_id: Mapped[str] = mapped_column(String(50))
+    status: Mapped[str] = mapped_column(String(20))
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    reviewer_subject: Mapped[str] = mapped_column(String(64))
+    reviewer_username: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

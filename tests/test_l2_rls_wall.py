@@ -96,6 +96,7 @@ _n2 = _load_migration(
 _o1 = _load_migration("o1a0intake", "migrations/versions/o1a0intake_email_intake_tables.py")
 _p2 = _load_migration("p2a0mapovr", "migrations/versions/p2a0mapovr_org_mapping_override.py")
 _q1 = _load_migration("q1a0bankrec", "migrations/versions/q1a0bankrec_bank_feeds_and_reconciliation.py")
+_r1 = _load_migration("r1a0dailyrep", "migrations/versions/r1a0dailyrep_night_audit_report_repository.py")
 
 _VERSIONS_DIR = Path(__file__).resolve().parents[1] / "migrations" / "versions"
 _ORG_WALL_DECL = re.compile(
@@ -119,6 +120,7 @@ _STACKED_ORG_WALL = {
     "o1a0intake": _o1,
     "p2a0mapovr": _p2,
     "q1a0bankrec": _q1,
+    "r1a0dailyrep": _r1,
 }
 
 
@@ -504,6 +506,8 @@ def test_the_rls_inventory_is_complete_and_forced(db_engine):
         "bank_account",
         "bank_transaction",
         "bank_match",
+        "night_audit_report",
+        "night_audit_report_review",
     }
     with db_engine.connect() as conn:
         policied = {

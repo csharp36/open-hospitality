@@ -207,6 +207,9 @@ def test_l1_round_trips_on_an_empty_database():
                 "ix_bank_account_org_id",
                 "ix_bank_transaction_org_id",
                 "ix_bank_match_org_id",
+                # r1a0dailyrep (OH-24): night-audit report repository & sign-off.
+                "ix_night_audit_report_org_id",
+                "ix_night_audit_report_review_org_id",
             }
             assert set(_l1._ORG_TABLES) | {"property"} <= org_id_tables()
 

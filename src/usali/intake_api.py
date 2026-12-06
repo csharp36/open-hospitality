@@ -290,7 +290,8 @@ def _ingest_attachment(
 
     try:
         process_document_bytes(
-            session, data, name, processed_dir=processed_dir, failed_dir=failed_dir
+            session, data, name, processed_dir=processed_dir, failed_dir=failed_dir,
+            intake_channel="email",
         )
     except ProcessingError as exc:
         return _entry(name, data, sha256, "failed", error=_masked(str(exc)))

@@ -13,7 +13,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from usali.adaptors.hotelkey_ar_aging import _AGING_COLUMNS
-from usali.adaptors.pdf import Word
+from usali.adaptors.pdf import Word, cluster_rows
 from usali.adaptors.xlsx import XLSX_COL_STEP, XLSX_ROW_STEP
 from usali.redaction import RedactionStats, redact_words
 
@@ -148,6 +148,35 @@ def retain_section(section: RetainedSection) -> tuple[RetainedSection, Redaction
         header_cells_dropped=header_cells_dropped,
     )
     return replace(section, words=words), stats
+
+
+# Horizontal gap threshold (in PDF points / XLSX column units) above which
+# consecutive words on the same visual line are separated by a wider column
+# gutter rather than a single space. Keeps tables readable in plain-text views.
+_COLUMN_GAP_PT = 12.0
+
+
+def render_words_text(words: list[Word]) -> str:
+    """Deterministically reconstruct readable line-by-line text from redacted
+    words, clustering by vertical position (`cluster_rows`) and sorting left to
+    right. Used by OH-24 to render archived extracts and power substring search."""
+    if not words:
+        return ""
+    lines: list[str] = []
+    for row in cluster_rows(words):
+        ordered = sorted(row, key=lambda w: w.x0)
+        parts: list[str] = [ordered[0].text]
+        prev = ordered[0]
+        for w in ordered[1:]:
+            # Estimate the previous word's right edge roughly at 4.5pt/char so
+            # narrow prose spacing stays a single space while tabular columns
+            # keep a clean visual gutter.
+            est_end = prev.x0 + len(prev.text) * 4.5
+            sep = "   " if (w.x0 - est_end) > _COLUMN_GAP_PT else " "
+            parts.append(sep + w.text)
+            prev = w
+        lines.append("".join(parts))
+    return "\n".join(lines)
 
 
 def _received_at() -> str:

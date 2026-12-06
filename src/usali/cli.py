@@ -396,6 +396,7 @@ def process_cmd(
                 processed_dir=Path(processed_dir) if processed_dir else settings.processed_dir,
                 failed_dir=Path(failed_dir) if failed_dir else settings.failed_dir,
                 edition=edition,
+                intake_channel="cli",
             )
         except ProcessingError as exc:
             typer.echo(f"FAILED: {exc}", err=True)
@@ -449,6 +450,7 @@ def watch_cmd(
                     processed_dir=processed,
                     failed_dir=failed,
                     edition=edition,
+                    intake_channel="cli",
                 )
                 typer.echo(f"processed {path.name}: mapped={r.mapped} skipped={r.skipped}")
                 # The pipeline files a redacted artifact or an error record and

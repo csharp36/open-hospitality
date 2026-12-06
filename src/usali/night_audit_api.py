@@ -267,7 +267,8 @@ async def upload_night_audit_report(
 
         try:
             r = process_bytes(
-                session, payload, name, processed_dir=processed, failed_dir=failed
+                session, payload, name, processed_dir=processed, failed_dir=failed,
+                intake_channel="night_audit",
             )
         except ProcessingError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -352,7 +353,8 @@ def _ingest_pack(
     _, processed, failed = request.app.state.ingest_dirs
     try:
         results = process_pack_bytes(
-            session, payload, name, processed_dir=processed, failed_dir=failed
+            session, payload, name, processed_dir=processed, failed_dir=failed,
+            intake_channel="night_audit",
         )
     except ProcessingError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
