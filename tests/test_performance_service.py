@@ -543,3 +543,30 @@ def test_complete_days_accepts_autoclerk_manager_report(db_session):
     # just as OPERA's manager_flash does.
     assert {"manager_flash", "manager_report"} <= REQUIRED_STATISTICS_REPORTS
     assert complete_days(db_session, "HISJ", date(2026, 1, 1), date(2026, 1, 1)) == {date(2026, 1, 1)}
+
+
+def test_complete_days_accepts_hotel_statistics(db_session):
+    """choiceADVANTAGE and HotelKey emit `hotel_statistics`; a property on
+    either PMS must qualify for complete_days just like OPERA and AutoClerk."""
+    _prop(db_session)
+    db_session.add(RoomInventory(property_id="HISJ", effective_date=date(2026, 1, 1), total_rooms=100))
+    db_session.add(IngestionCoverage(property_id="HISJ", business_date=date(2026, 1, 1),
+                                     report_type="hotel_statistics"))
+    db_session.commit()
+    assert complete_days(db_session, "HISJ", date(2026, 1, 1), date(2026, 1, 1)) == {date(2026, 1, 1)}
+
+
+def test_required_statistics_reports_matches_ingestion_pipelines():
+    """Every ingestion pipeline that promotes statistics must appear in
+    REQUIRED_STATISTICS_REPORTS (and nothing else), so adding a new PMS
+    statistics adapter cannot silently leave its days excluded from
+    performance comparisons and trends."""
+    import inspect
+    from usali.ingestion import _PIPELINES
+
+    stat_report_types = {
+        report_type
+        for (_, report_type), handler in _PIPELINES.items()
+        if "promote_statistics(" in inspect.getsource(handler)
+    }
+    assert REQUIRED_STATISTICS_REPORTS == stat_report_types

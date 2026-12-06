@@ -27,8 +27,13 @@ from usali.models import (
 from usali.reporting import _labor_sections
 
 # A day needs its statistics report; OPERA emits manager_flash, AUTOCLERK
-# manager_report — a property uses one PMS, so either satisfies the requirement.
-REQUIRED_STATISTICS_REPORTS: frozenset[str] = frozenset({"manager_flash", "manager_report"})
+# manager_report, and choiceADVANTAGE / HOTELKEY emit hotel_statistics — a
+# property uses one PMS, so any one satisfies the requirement. Pinned to the
+# statistics-promoting handlers in `usali.ingestion._PIPELINES` by
+# `tests/test_performance_service.py::test_required_statistics_reports_matches_ingestion_pipelines`.
+REQUIRED_STATISTICS_REPORTS: frozenset[str] = frozenset(
+    {"manager_flash", "manager_report", "hotel_statistics"}
+)
 
 
 def _stat_by_day(
