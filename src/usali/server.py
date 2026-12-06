@@ -63,6 +63,7 @@ from usali.sick_leave_api import router as sick_leave_router
 from usali.portal_api import router as portal_router
 from usali.property_config_api import router as property_config_router
 from usali.night_audit_api import router as night_audit_router
+from usali.notifications_api import router as notifications_router
 from usali.qbo_client import QboClient, exchange_authorization_code
 from usali.schedule_api import router as schedule_router
 from usali.signup_api import router as signup_router
@@ -477,6 +478,7 @@ def create_app(
     # prefix and the same gates as the property-config routes above.
     app.include_router(intake_address_router, dependencies=operator_gates)
     app.include_router(night_audit_router, dependencies=operator_gates)
+    app.include_router(notifications_router, dependencies=operator_gates)
     app.include_router(daily_reports_router, dependencies=operator_gates)
     app.include_router(budget_router, dependencies=operator_gates)
     app.include_router(bridge_router, dependencies=operator_gates)

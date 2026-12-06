@@ -224,6 +224,9 @@ def test_l1_round_trips_on_an_empty_database():
                 # u1a0bridge (OH-10): GOP-to-net-income bridge & debt schedule.
                 "ix_property_bridge_config_org_id",
                 "ix_property_debt_tranche_org_id",
+                # v1a0notify (OH-26): notification routes & append-only delivery log.
+                "ix_notification_route_org_id",
+                "ix_notification_delivery_log_org_id",
             }
             assert set(_l1._ORG_TABLES) | {"property"} <= org_id_tables()
 

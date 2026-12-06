@@ -95,6 +95,8 @@ def test_tables_registered():
         "ap_payment",
         "property_bridge_config",
         "property_debt_tranche",
+        "notification_route",
+        "notification_delivery_log",
     }
 
 

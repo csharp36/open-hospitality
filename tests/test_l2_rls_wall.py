@@ -100,6 +100,7 @@ _r1 = _load_migration("r1a0dailyrep", "migrations/versions/r1a0dailyrep_night_au
 _s1 = _load_migration("s1a0budget", "migrations/versions/s1a0budget_budget_versions_and_lines.py")
 _t1 = _load_migration("t1a0arap", "migrations/versions/t1a0arap_receivables_and_payables.py")
 _u1 = _load_migration("u1a0bridge", "migrations/versions/u1a0bridge_gop_bridge_and_debt.py")
+_v1 = _load_migration("v1a0notify", "migrations/versions/v1a0notify_notification_delivery.py")
 
 _VERSIONS_DIR = Path(__file__).resolve().parents[1] / "migrations" / "versions"
 _ORG_WALL_DECL = re.compile(
@@ -127,6 +128,7 @@ _STACKED_ORG_WALL = {
     "s1a0budget": _s1,
     "t1a0arap": _t1,
     "u1a0bridge": _u1,
+    "v1a0notify": _v1,
 }
 
 
@@ -525,6 +527,8 @@ def test_the_rls_inventory_is_complete_and_forced(db_engine):
         "ap_payment",
         "property_bridge_config",
         "property_debt_tranche",
+        "notification_route",
+        "notification_delivery_log",
     }
     with db_engine.connect() as conn:
         policied = {

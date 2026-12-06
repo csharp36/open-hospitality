@@ -11,7 +11,6 @@ from usali import gl_chart
 from usali.labor import promote_timecard
 from usali.models import (
     Department,
-    GlAccount,
     IngestBatch,
     JournalEntry,
     JournalLine,
@@ -149,18 +148,8 @@ def test_adr010_withholds_goppar_and_cpor_when_no_expenses_posted(db_session):
 
 def test_goppar_and_cpor_exclude_below_gop_non_operating_accounts(db_session):
     _seed_property(db_session)
-    # Add a Schedule 10 Management Fees account to confirm it is excluded from GOP.
-    db_session.add(
-        GlAccount(
-            org_id=1,
-            account_code="6100",
-            name="Management Fees",
-            account_type="expense",
-            usali_schedule_id=10,
-            usali_major_category="Management Fees",
-            is_active=True,
-        )
-    )
+    # 6000 (Non-Operating) and 6100 (Schedule 10 Management Fees) are seeded by
+    # gl_chart.seed_chart and must both be excluded from GOP and operating CPOR.
     _stat(db_session, "HISJ", _DAY, "ROOMS_OCCUPIED", 80)
     _stat(db_session, "HISJ", _DAY, "ROOM_REVENUE", 12000)
     _stat(db_session, "HISJ", _DAY, "TOTAL_REVENUE", 16000)

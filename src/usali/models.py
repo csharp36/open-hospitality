@@ -3282,3 +3282,95 @@ class PropertyDebtTranche(OrgScoped, Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+# =============================================================================
+# NOTIFICATION DELIVERY (OH-26)
+# =============================================================================
+
+
+class NotificationRoute(OrgScoped, Base):
+    """Per-property or org-wide notification subscription (OH-26)."""
+
+    __tablename__ = "notification_route"
+    __table_args__ = (
+        UniqueConstraint("org_id", "route_id", name="uq_notification_route_org_id_id"),
+        CheckConstraint(
+            "channel IN ('email', 'slack', 'sms')",
+            name="ck_notification_route_channel",
+        ),
+        CheckConstraint(
+            "event_type IN ('daily_digest', 'night_audit_flagged', 'ap_bill_approval', 'dscr_breach', 'mapping_exception')",
+            name="ck_notification_route_event_type",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "property_id"],
+            ["property.org_id", "property.property_id"],
+            name="fk_notification_route_property_org",
+        ),
+        Index("ix_notification_route_prop_event", "property_id", "event_type"),
+    )
+
+    route_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    property_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    channel: Mapped[str] = mapped_column(String(20))
+    event_type: Mapped[str] = mapped_column(String(40))
+    recipient: Mapped[str] = mapped_column(String(255))
+    recipient_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    created_by: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class NotificationDeliveryLog(OrgScoped, Base):
+    """Append-only notification delivery audit log (OH-26).
+
+    `UPDATE` and `DELETE` are revoked from `usali_app` so the compliance trail
+    of dispatched alerts and disclosure-redacted digests remains immutable.
+    """
+
+    __tablename__ = "notification_delivery_log"
+    __table_args__ = (
+        CheckConstraint(
+            "channel IN ('email', 'slack', 'sms')",
+            name="ck_notification_delivery_channel",
+        ),
+        CheckConstraint(
+            "status IN ('sent', 'mock_sent', 'failed', 'suppressed')",
+            name="ck_notification_delivery_status",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "property_id"],
+            ["property.org_id", "property.property_id"],
+            name="fk_notification_delivery_property_org",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "route_id"],
+            ["notification_route.org_id", "notification_route.route_id"],
+            ondelete="SET NULL",
+            name="fk_notification_delivery_route_org",
+        ),
+        Index("ix_notification_delivery_prop_created", "property_id", "created_at"),
+    )
+
+    delivery_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    route_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    property_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    channel: Mapped[str] = mapped_column(String(20))
+    event_type: Mapped[str] = mapped_column(String(40))
+    recipient: Mapped[str] = mapped_column(String(255))
+    subject: Mapped[str] = mapped_column(String(200))
+    body_preview: Mapped[str] = mapped_column(String(1000))
+    disclosure_redacted: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    status: Mapped[str] = mapped_column(String(20))
+    provider: Mapped[str] = mapped_column(String(40))
+    provider_message_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    triggered_by: Mapped[str] = mapped_column(String(120))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
