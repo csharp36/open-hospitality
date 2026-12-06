@@ -26,6 +26,7 @@ dependencies = [
     "google-cloud-storage>=3.17.1",
     "defusedxml>=0.7.1",
     "openpyxl>=3.1.5",
+    "reportlab>=5.1.0",
 ]
 
 [project.optional-dependencies]
@@ -85,8 +86,3 @@ select = ["E4", "E7", "E9", "F"]
 python_version = "3.12"
 packages = ["usali"]
 strict = true
-
-[dependency-groups]
-dev = [
-    "reportlab>=5.1.0",
-]

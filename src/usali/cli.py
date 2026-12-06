@@ -978,6 +978,47 @@ def plaid_mock_cmd(
     uvicorn.run(create_plaid_mock_app(), host=host, port=port)
 
 
+@app.command("export-packet")
+def export_packet_cmd(
+    property_id: str = typer.Option(..., "--property", help="Property ID"),
+    from_date: str = typer.Option(..., "--from", help="Start date (YYYY-MM-DD)"),
+    to_date: str = typer.Option(..., "--to", help="End date (YYYY-MM-DD)"),
+    fmt: str = typer.Option("pdf", "--format", help="Output format: json | xlsx | pdf | docx"),
+    out: Path = typer.Option(..., "--out", help="Output file path"),
+    sections: str | None = typer.Option(
+        None,
+        "--sections",
+        help="Comma-separated sections (default: all)",
+    ),
+) -> None:
+    """Export a configurable reporting packet (OH-14) matching on-screen figures."""
+    import json
+
+    from usali import packet, packet_render
+
+    start = date.fromisoformat(from_date)
+    end = date.fromisoformat(to_date)
+    fmt_clean = fmt.strip().lower()
+    if fmt_clean not in packet.PACKET_FORMATS:
+        typer.echo(f"Unsupported format: {fmt}", err=True)
+        raise typer.Exit(code=2)
+    sec_list = [s for s in sections.split(",") if s.strip()] if sections else None
+    with _session_factory()() as s:
+        payload = packet.build_packet(
+            s, property_id=property_id, from_date=start, to_date=end, sections=sec_list
+        )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if fmt_clean == "json":
+        out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    elif fmt_clean == "xlsx":
+        out.write_bytes(packet_render.render_xlsx(payload))
+    elif fmt_clean == "pdf":
+        out.write_bytes(packet_render.render_pdf(payload))
+    else:
+        out.write_bytes(packet_render.render_docx(payload))
+    typer.echo(f"Wrote {fmt_clean.upper()} reporting packet to {out}")
+
+
 def main() -> None:
     app()
 
