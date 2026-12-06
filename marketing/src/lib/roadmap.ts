@@ -32,9 +32,9 @@ export const FEATURED: FeaturedCopy[] = [
     blurb: "A daily and weekly flash when a number moves in a way you'd want to know about.",
   },
   {
-    id: 'OH-14',
-    heading: 'Reporting packet export',
-    blurb: 'One-click Word, PDF, and Excel packets for lenders, partners, and CPAs matching every on-screen figure.',
+    id: 'OH-10',
+    heading: 'GOP to net income & DSCR',
+    blurb: 'Management fees, fixed charges, FF&E reserve, and debt-service coverage below GOP.',
   },
   {
     id: 'OH-22',

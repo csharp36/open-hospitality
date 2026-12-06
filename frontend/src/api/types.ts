@@ -1911,3 +1911,34 @@ export interface ApAgingResponse {
   totals: AgingBuckets
   vendors: Array<AgingBuckets & { vendor_id: number; vendor_name: string }>
 }
+
+// --- Configurable Reporting Packet Export (OH-14) ----------------------------
+
+export type PacketSection =
+  | 'executive_summary'
+  | 'operating_statement'
+  | 'statistics'
+  | 'variance'
+  | 'ar_ap'
+  | 'open_items'
+
+export type PacketFormat = 'json' | 'xlsx' | 'pdf' | 'docx'
+
+export interface ReportingPacketPayload {
+  property_id: string
+  property_name: string
+  pms_source: string
+  from_date: string
+  to_date: string
+  generated_at: string
+  sections: PacketSection[]
+  executive_summary?: string[]
+  operating_statement?: Record<string, unknown>
+  statistics?: Record<string, unknown>
+  variance?: Record<string, unknown>
+  ar_ap?: Record<string, unknown>
+  open_items?: {
+    total_open: number
+    items: Array<{ category: string; item: string; count: number; severity: string }>
+  }
+}

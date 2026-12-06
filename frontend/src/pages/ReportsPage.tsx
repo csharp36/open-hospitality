@@ -6,11 +6,23 @@
 // saves the exact API payload; CSV export deliberately stays a CLI concern
 // (`usali cpa-pack --format csv`) — noted in the page footer.
 
+import { useState } from 'react'
 import { skipToken, useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 
-import { getCpaPack } from '../api/client'
-import type { ArReport, CpaPack, SalesReport, TaxReport } from '../api/types'
+import {
+  downloadReportingPacket,
+  getCpaPack,
+  getReportingPacketJson,
+} from '../api/client'
+import type {
+  ArReport,
+  CpaPack,
+  PacketSection,
+  ReportingPacketPayload,
+  SalesReport,
+  TaxReport,
+} from '../api/types'
 import MonthPickerBar from '../components/MonthPickerBar'
 import {
   amountCellClass,
@@ -86,7 +98,219 @@ export default function ReportsPage() {
         stays a CLI concern by design — this page serves the on-screen review and the JSON
         download.
       </p>
+
+      {property !== undefined && (
+        <ReportingPacketCard
+          key={`${property}:${search.month ?? ''}`}
+          propertyId={property}
+          defaultFrom={
+            search.month !== undefined
+              ? `${search.month}-01`
+              : (selected?.first_date ?? '')
+          }
+          defaultTo={
+            search.month !== undefined
+              ? lastDayOfMonth(search.month)
+              : (selected?.last_date ?? '')
+          }
+        />
+      )}
     </div>
+  )
+}
+
+function lastDayOfMonth(ym: string): string {
+  const [yStr, mStr] = ym.split('-')
+  const y = Number(yStr)
+  const m = Number(mStr)
+  if (!Number.isFinite(y) || !Number.isFinite(m)) return ''
+  const last = new Date(Date.UTC(y, m, 0))
+  return last.toISOString().slice(0, 10)
+}
+
+const ALL_PACKET_SECTIONS: Array<{ key: PacketSection; label: string }> = [
+  { key: 'executive_summary', label: 'Executive Summary' },
+  { key: 'operating_statement', label: 'Operating Statement' },
+  { key: 'statistics', label: 'Operating Statistics' },
+  { key: 'variance', label: 'Budget Variance' },
+  { key: 'ar_ap', label: 'AR & AP Aging' },
+  { key: 'open_items', label: 'Open Items' },
+]
+
+function ReportingPacketCard({
+  propertyId,
+  defaultFrom,
+  defaultTo,
+}: {
+  propertyId: string
+  defaultFrom: string
+  defaultTo: string
+}) {
+  const [fromDate, setFromDate] = useState(defaultFrom)
+  const [toDate, setToDate] = useState(defaultTo)
+  const [selectedSections, setSelectedSections] = useState<PacketSection[]>(
+    ALL_PACKET_SECTIONS.map((s) => s.key),
+  )
+  const [busyFormat, setBusyFormat] = useState<string | null>(null)
+  const [exportError, setExportError] = useState<string | null>(null)
+  const [preview, setPreview] = useState<ReportingPacketPayload | null>(null)
+
+  const canExport =
+    fromDate !== '' && toDate !== '' && fromDate <= toDate && selectedSections.length > 0
+
+  function toggleSection(sec: PacketSection) {
+    setSelectedSections((prev) =>
+      prev.includes(sec) ? prev.filter((x) => x !== sec) : [...prev, sec],
+    )
+  }
+
+  async function handleExport(fmt: 'xlsx' | 'pdf' | 'docx') {
+    if (!canExport) return
+    setExportError(null)
+    setBusyFormat(fmt)
+    try {
+      const blob = await downloadReportingPacket({
+        property_id: propertyId,
+        from_date: fromDate,
+        to_date: toDate,
+        format: fmt,
+        sections: selectedSections,
+      })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `reporting-packet-${propertyId}-${fromDate}-${toDate}.${fmt}`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 0)
+    } catch (err) {
+      setExportError(errorMessage(err))
+    } finally {
+      setBusyFormat(null)
+    }
+  }
+
+  async function handlePreview() {
+    if (!canExport) return
+    setExportError(null)
+    setBusyFormat('json')
+    try {
+      const data = await getReportingPacketJson({
+        property_id: propertyId,
+        from_date: fromDate,
+        to_date: toDate,
+        sections: selectedSections,
+      })
+      setPreview(data)
+    } catch (err) {
+      setExportError(errorMessage(err))
+    } finally {
+      setBusyFormat(null)
+    }
+  }
+
+  return (
+    <Card role="region" aria-label="Reporting packet export">
+      <div className="mb-3">
+        <h2 className={sectionHeadClass}>Reporting packet export (Word, PDF, Excel)</h2>
+        <p className="mt-1 text-xs text-ink-muted">
+          Export a lender- and CPA-ready packet for {propertyId}. Figures come directly from the
+          platform&apos;s live engines and match on-screen reports verbatim.
+        </p>
+      </div>
+
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="flex flex-col gap-1 text-xs font-medium text-ink-muted">
+          <span>From date</span>
+          <input
+            type="date"
+            aria-label="Packet from date"
+            value={fromDate}
+            onChange={(e) => setFromDate(e.target.value)}
+            className="rounded-control border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-medium text-ink-muted">
+          <span>To date</span>
+          <input
+            type="date"
+            aria-label="Packet to date"
+            value={toDate}
+            onChange={(e) => setToDate(e.target.value)}
+            className="rounded-control border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+          />
+        </label>
+      </div>
+
+      <fieldset className="mt-3">
+        <legend className="mb-1.5 text-xs font-medium text-ink-muted">Included sections</legend>
+        <div className="flex flex-wrap gap-3">
+          {ALL_PACKET_SECTIONS.map((s) => (
+            <label key={s.key} className="flex items-center gap-1.5 text-xs text-ink">
+              <input
+                type="checkbox"
+                checked={selectedSections.includes(s.key)}
+                onChange={() => toggleSection(s.key)}
+              />
+              {s.label}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={!canExport || busyFormat !== null}
+          onClick={() => void handleExport('xlsx')}
+          className="rounded-control bg-accent px-3 py-1.5 text-xs font-medium text-accent-contrast disabled:opacity-40"
+        >
+          {busyFormat === 'xlsx' ? 'Exporting Excel…' : 'Export Excel (.xlsx)'}
+        </button>
+        <button
+          type="button"
+          disabled={!canExport || busyFormat !== null}
+          onClick={() => void handleExport('pdf')}
+          className="rounded-control bg-accent px-3 py-1.5 text-xs font-medium text-accent-contrast disabled:opacity-40"
+        >
+          {busyFormat === 'pdf' ? 'Exporting PDF…' : 'Export PDF (.pdf)'}
+        </button>
+        <button
+          type="button"
+          disabled={!canExport || busyFormat !== null}
+          onClick={() => void handleExport('docx')}
+          className="rounded-control bg-accent px-3 py-1.5 text-xs font-medium text-accent-contrast disabled:opacity-40"
+        >
+          {busyFormat === 'docx' ? 'Exporting Word…' : 'Export Word (.docx)'}
+        </button>
+        <button
+          type="button"
+          disabled={!canExport || busyFormat !== null}
+          onClick={() => void handlePreview()}
+          className="rounded-control border border-line px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-sunken disabled:opacity-40"
+        >
+          {busyFormat === 'json' ? 'Loading…' : 'Preview summary'}
+        </button>
+      </div>
+
+      {exportError !== null && (
+        <p className="mt-2 text-xs text-danger-red">{exportError}</p>
+      )}
+
+      {preview !== null && preview.executive_summary !== undefined && (
+        <div className="mt-4 rounded-control border border-line bg-surface p-3 text-xs text-ink">
+          <div className="mb-1.5 font-semibold uppercase tracking-wide text-ink-muted">
+            Executive summary preview ({preview.from_date} → {preview.to_date})
+          </div>
+          <ul className="list-disc space-y-1 pl-4">
+            {preview.executive_summary.map((line, idx) => (
+              <li key={idx}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </Card>
   )
 }
 

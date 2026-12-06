@@ -184,7 +184,7 @@ roadmap:
       variance, the monthly narrative, and open items — to Word, PDF, and Excel
       for lenders, accountants, and partners, with exported figures matching the
       on-screen report exactly.
-    status: planned
+    status: shipped  # 2026-12-06; /api/reports/packet (json|xlsx|pdf|docx), usali export-packet CLI, and /reports export UI
     tags: [reporting]
     issue: 16
 

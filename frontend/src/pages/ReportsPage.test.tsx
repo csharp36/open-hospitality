@@ -14,9 +14,16 @@ vi.mock('../api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/client')>()),
   getProperties: vi.fn(),
   getCpaPack: vi.fn(),
+  downloadReportingPacket: vi.fn(),
+  getReportingPacketJson: vi.fn(),
 }))
 
-import { getCpaPack, getProperties } from '../api/client'
+import {
+  downloadReportingPacket,
+  getCpaPack,
+  getProperties,
+  getReportingPacketJson,
+} from '../api/client'
 import { createAppRouter } from '../router'
 import { AUTHED_CONTEXT, HISJ_PROPERTY, SSSJ_PROPERTY, makeCpaPack } from '../test/fixtures'
 import { AuthContext } from '../auth/authContext'
@@ -125,5 +132,47 @@ describe('ReportsPage', () => {
     vi.mocked(getCpaPack).mockRejectedValue(new ApiError(404, 'unknown property: NOPE'))
     renderPage('/reports?property=HISJ&month=2026-07')
     expect(await screen.findByText(/unknown property: NOPE/)).toBeInTheDocument()
+  })
+
+  it('exports configurable reporting packet to PDF and previews executive summary', async () => {
+    const createObjectURL = vi.fn(() => 'blob:packet-pdf')
+    const revokeObjectURL = vi.fn()
+    URL.createObjectURL = createObjectURL
+    URL.revokeObjectURL = revokeObjectURL
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined)
+
+    vi.mocked(downloadReportingPacket).mockResolvedValue(new Blob(['%PDF-1.4'], { type: 'application/pdf' }))
+    vi.mocked(getReportingPacketJson).mockResolvedValue({
+      property_id: 'HISJ',
+      property_name: 'Holiday Inn SJ',
+      pms_source: 'OPERA',
+      from_date: '2026-07-01',
+      to_date: '2026-07-31',
+      generated_at: '2026-08-01T00:00:00Z',
+      sections: ['executive_summary', 'operating_statement'],
+      executive_summary: ['Total Operating Revenue: $24500.00 (source basis: journal).'],
+    })
+
+    renderPage('/reports?property=HISJ&month=2026-07')
+    const region = await screen.findByRole('region', { name: 'Reporting packet export' })
+    fireEvent.click(within(region).getByRole('button', { name: /Export PDF/ }))
+
+    await waitFor(() => {
+      expect(downloadReportingPacket).toHaveBeenCalledWith(
+        expect.objectContaining({
+          property_id: 'HISJ',
+          from_date: '2026-07-01',
+          to_date: '2026-07-31',
+          format: 'pdf',
+        }),
+      )
+    })
+
+    fireEvent.click(within(region).getByRole('button', { name: /Preview summary/ }))
+    expect(await within(region).findByText(/Total Operating Revenue: \$24500\.00/)).toBeInTheDocument()
+
+    click.mockRestore()
   })
 })

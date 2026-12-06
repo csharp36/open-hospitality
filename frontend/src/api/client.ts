@@ -101,6 +101,9 @@ import type {
   Timecard,
   TimecardSummary,
   PreviewResponse,
+  PacketFormat,
+  PacketSection,
+  ReportingPacketPayload,
 } from './types'
 import { getAccessToken, login } from '../auth/oidc'
 import { orgAliasesFromToken, resolveActiveOrg } from '../auth/activeOrg'
@@ -1807,4 +1810,48 @@ export function getApAging(propertyId: string, asOf?: string): Promise<ApAgingRe
   const query: Record<string, string> = { property_id: propertyId }
   if (asOf) query.as_of = asOf
   return getJson('/api/arap/ap/aging', query)
+}
+
+// --- Configurable Reporting Packet Export (OH-14) ----------------------------
+
+export function getReportingPacketJson(params: {
+  property_id: string
+  from_date: string
+  to_date: string
+  sections?: PacketSection[]
+}): Promise<ReportingPacketPayload> {
+  const query: Record<string, string> = {
+    property_id: params.property_id,
+    from_date: params.from_date,
+    to_date: params.to_date,
+    format: 'json',
+  }
+  if (params.sections && params.sections.length > 0) {
+    query.sections = params.sections.join(',')
+  }
+  return getJson('/api/reports/packet', query)
+}
+
+export async function downloadReportingPacket(params: {
+  property_id: string
+  from_date: string
+  to_date: string
+  format: Exclude<PacketFormat, 'json'>
+  sections?: PacketSection[]
+}): Promise<Blob> {
+  const qs = new URLSearchParams({
+    property_id: params.property_id,
+    from_date: params.from_date,
+    to_date: params.to_date,
+    format: params.format,
+  })
+  if (params.sections && params.sections.length > 0) {
+    qs.set('sections', params.sections.join(','))
+  }
+  const res = await fetch(`/api/reports/packet?${qs.toString()}`, {
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.blob()
 }
