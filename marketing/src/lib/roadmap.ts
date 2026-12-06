@@ -22,9 +22,9 @@ export type FeaturedCopy = {
  */
 export const FEATURED: FeaturedCopy[] = [
   {
-    id: 'OH-11',
-    heading: 'Portfolio roll-up',
-    blurb: 'Every property side by side, ranked, with the portfolio total on top.',
+    id: 'OH-2',
+    heading: 'More PMS connectors',
+    blurb: 'SynXis, FOSSE, Agilysys Stay, Visual Matrix, and Hilton PEP audit packs.',
   },
   {
     id: 'OH-15',

@@ -1970,3 +1970,87 @@ export interface ReportingPacketPayload {
     items: Array<{ category: string; item: string; count: number; severity: string }>
   }
 }
+
+// --- Portfolio Roll-Up (OH-11) -----------------------------------------------
+
+export interface PortfolioSosLine {
+  major: string
+  sub_category: string
+  line_item: string
+  amount: string
+}
+
+export interface PortfolioDeptSection {
+  sub_category: string
+  total: string
+  lines: PortfolioSosLine[]
+}
+
+export interface PortfolioPropertyRow {
+  property_id: string
+  property_name: string
+  pms_source: string
+  fiscal_calendar: string
+  window_start: string | null
+  window_end: string | null
+  sos_basis: string
+  total_operating_revenue: string | null
+  rooms_available: string | null
+  rooms_sold: string | null
+  occupancy: string | null
+  adr: string | null
+  revpar: string | null
+  trevpar: string | null
+  gop: string | null
+  gop_margin: string | null
+  goppar: string | null
+  non_labor_cpor: string | null
+  total_cpor: string | null
+  gop_suppressed: boolean
+  revenue_share_pct: string | null
+  excluded_reason: string | null
+  warnings: string[]
+}
+
+export interface PortfolioRollupResponse {
+  mode: 'range' | 'period'
+  period: string | null
+  from_date: string | null
+  to_date: string | null
+  property_count: number
+  included_stats_count: number
+  fiscal_calendars_aligned: boolean
+  calendar_warnings: string[]
+  kpis: {
+    rooms_available: string | null
+    rooms_sold: string | null
+    room_revenue: string | null
+    total_revenue: string | null
+    occupancy: string | null
+    adr: string | null
+    revpar: string | null
+    trevpar: string | null
+    gop: string | null
+    gop_margin: string | null
+    goppar: string | null
+    non_labor_operating_expenses: string | null
+    non_labor_cpor: string | null
+    total_operating_expenses: string | null
+    total_cpor: string | null
+    gop_suppressed: boolean
+    gop_note: string | null
+  }
+  consolidated_sos: {
+    operated_departments: PortfolioDeptSection[]
+    misc_income: PortfolioSosLine[]
+    misc_income_total: string
+    total_operating_revenue: string
+    taxes: PortfolioSosLine[]
+    taxes_total: string
+    settlements: PortfolioSosLine[]
+    settlements_total: string
+    other: PortfolioSosLine[]
+    other_total: string
+  }
+  properties: PortfolioPropertyRow[]
+}

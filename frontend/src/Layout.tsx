@@ -125,6 +125,7 @@ const SECTIONS: NavSection[] = [
       { to: '/sos', label: 'SOS', icon: StatementIcon, exact: true },
       { to: '/upload', label: 'Upload', icon: UploadIcon },
       { to: '/reports', label: 'Reports', icon: ReportsIcon },
+      { to: '/portfolio', label: 'Portfolio', icon: GridIcon },
       { to: '/performance', label: 'Performance', icon: GaugeIcon },
       { to: '/qbo', label: 'QBO', icon: SyncIcon },
       { to: '/integrations', label: 'Integrations', icon: SyncIcon, show: isOrgAdmin },

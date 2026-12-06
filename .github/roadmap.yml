@@ -148,7 +148,7 @@ roadmap:
       drill-through and explicit handling of mismatched fiscal calendars.
       Gains an accounting meaning — consolidated entity books rather than a
       combined report — with multi-entity support (see OH-30).
-    status: planned
+    status: shipped  # 2026-12-06; /api/portfolio/rollup and /portfolio UI with rooms-weighted KPIs, consolidated SOS, and fiscal-calendar mismatch handling
     tags: [analytics, reporting]
     issue: 13
 

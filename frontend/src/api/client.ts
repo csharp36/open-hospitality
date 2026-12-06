@@ -103,6 +103,7 @@ import type {
   PreviewResponse,
   PacketFormat,
   PacketSection,
+  PortfolioRollupResponse,
   ReportingPacketPayload,
 } from './types'
 import { getAccessToken, login } from '../auth/oidc'
@@ -1854,4 +1855,25 @@ export async function downloadReportingPacket(params: {
   if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
   if (!res.ok) await raiseApiError(res)
   return res.blob()
+}
+
+// --- Portfolio Roll-Up (OH-11) -----------------------------------------------
+
+export function getPortfolioRollup(params: {
+  from?: string
+  to?: string
+  period?: string
+  properties?: string[]
+}): Promise<PortfolioRollupResponse> {
+  const query: Record<string, string> = {}
+  if (params.period) {
+    query.period = params.period
+  } else {
+    if (params.from) query.from = params.from
+    if (params.to) query.to = params.to
+  }
+  if (params.properties && params.properties.length > 0) {
+    query.properties = params.properties.join(',')
+  }
+  return getJson('/api/portfolio/rollup', query)
 }
