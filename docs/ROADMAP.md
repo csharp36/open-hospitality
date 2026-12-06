@@ -102,8 +102,8 @@ contract and its compliance envelope are the natural paid line.
 
 ## 2. Where we are
 
-Verified against the code in the 2026-08-30 analysis; the only code change
-since is the `/integrations` page (PR #113), reflected below.
+Verified against the code through Tier 0 completion (OH-27, OH-31, OH-32, and
+OH-23 shipped in code).
 
 **Shipped:**
 
@@ -111,26 +111,35 @@ since is the `/integrations` page (PR #113), reflected below.
   Summary Operating Statement with drill-through, labor Schedule 14/15,
   per-department analytics, scheduling, the kiosk with enforced punch order,
   payroll orchestration to swappable providers with estimate vs. actual.
+- **General ledger posting core (OH-27)** — per-org USALI chart of accounts,
+  immutable double-entry journal, fiscal period close/reopen, trial balance and
+  balance sheet, `/gl` UI, SOS cutover to journal totals, and QBO push
+  exporting from the posted journal (ADR-011).
 - **Four PMS sources** — Opera, AutoClerk, choiceADVANTAGE (the bundled
   Standard Audit Pack via `process_pack`), and HotelKey's exported reports
   (OH-31, 2026-09-20: statistics and AR balances promote; financial rows
   stage without posting), through one detection registry.
+- **Ingestion-boundary redaction (OH-32)** and **emailed night-audit intake
+  (OH-23)** — every authenticated upload and emailed attachment is processed in
+  memory with only redacted extracts kept (`retention.py`); Cloudflare Email
+  Worker → signed `POST /api/intake/email` with per-property token addresses
+  and event log on `/property-config` (live activation follows
+  `docs/runbooks/email-intake.md`).
 - **Multi-tenancy** — RLS fail-closed as the tenant wall, Keycloak
   Organizations identity, client-side sealed PII (ADR-004), per-org field
   encryption (ADR-005), pinned by a real two-org isolation suite.
 - **Property config and core statistics** — room inventory, fiscal calendar,
-  occupancy / ADR / RevPAR / TRevPAR with comparisons (OH-6, most of OH-7).
+  self-serve `crm_ref`, occupancy / ADR / RevPAR / TRevPAR with comparisons
+  (OH-6, most of OH-7).
 - **Productization** — the marketing site (OH-16), the anonymous `/try`
   preview, invite-gated signup, the onboarding open-items checklist (OH-18),
   and per-tenant integration config with the `/integrations` page (OH-17).
 
-**Open, carried forward from the previous analysis:**
+**Open, carried forward into Tier 1:**
 
-- **Ingestion-boundary redaction** shipped 2026-09-21 as OH-32: every
-  authenticated upload is processed in memory and the only copy kept is a
-  redacted words extract of the recognized reports (`retention.py`); raw
-  files no longer reach disk. The design is
-  `docs/design/2026-09-21-ingestion-boundary-redaction-design.md`.
+- **Emailed intake activation** — OH-23 is shipped in code, but the eight-step
+  Cloudflare + Secret Manager setup in `docs/runbooks/email-intake.md` has not
+  yet been executed in production.
 - **The invite gate** is a flag lifted at GA by design, but invite creation is
   a CLI command, so approving a signup means an operator shelling into a
   container. The admin surface around the gate is still missing.
@@ -228,26 +237,25 @@ long time — which it is designed to be either way.
 Each should get a decision doc (or a decision line in an existing one) before
 the corresponding build starts:
 
-1. **GL posting model** — chart-of-accounts shape (USALI base plus per-org
-   extensions), period-close semantics, and the immutability rule. Blocks
-   Tier 0 #3 (OH-27).
-2. **The E5 amendment** — the aggregator-token posture of §1.2, written as an
-   amendment to Pillar E5, including the Plaid-vs-Yodlee coverage check for
-   the banks real owners use. Blocks Tier 1 #6 (OH-28).
-3. **Pricing basis and the open-core boundary** — what the Apache-2.0 core
+1. **Pricing basis and the open-core boundary** — what the Apache-2.0 core
    always includes versus what the hosted service charges for. The ledger
    core and the PMS adapters are what make the open core useful; the hosted
    bank connection (aggregator contract, compliance envelope, insurance) is
    the natural paid line. Blocks Tier 1 #5 (OH-19) and must precede #6.
-4. **Mapping dictionary tenancy** — org-scoped table, or global base plus
+2. **Mapping dictionary tenancy** — org-scoped table, or global base plus
    per-org override layer (recommended)? Blocks Tier 1 #8 (OH-20).
-5. **SMS vendor** — required for the verified cell (D-B5) and owner alerting;
+3. **SMS vendor** — required for the verified cell (D-B5) and owner alerting;
    still unchosen. Blocks parts of OH-26.
-Settled since the last revision: **redaction is destructive** (former item 6;
-raw bytes never persist, decided 2026-09-21, design
-`2026-09-21-ingestion-boundary-redaction-design.md`); per-tenant secret storage (D-OH17.2, ADR-005
-field encryption) — and the decisions in §1, each recorded in the positioning
-analysis.
+
+Settled: **GL posting model** ([`adr/adr-011-gl-posting-model.md`](adr/adr-011-gl-posting-model.md),
+Accepted, shipped as OH-27); **the Pillar E5 bank-aggregator amendment**
+([`adr/adr-012-bank-aggregator-tokens.md`](adr/adr-012-bank-aggregator-tokens.md),
+Accepted — production use of OH-28 still requires the legal entity and pilot
+bank coverage check recorded there); **redaction is destructive** (raw bytes
+never persist, decided 2026-09-21, design
+`2026-09-21-ingestion-boundary-redaction-design.md`, shipped as OH-32);
+per-tenant secret storage (D-OH17.2, ADR-005 field encryption) — and the
+decisions in §1, each recorded in the positioning analysis.
 
 ---
 
