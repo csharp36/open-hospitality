@@ -21,3 +21,4 @@ supersedes the old one and update the old one's status — don't edit history.
 | [010](adr-010-fail-closed-loud-posture.md) | Fail-closed / loud-over-silent posture + three-lens review | Accepted |
 | [011](adr-011-gl-posting-model.md) | GL posting model: per-org chart, append-only journal, exact amounts, audited close | Accepted |
 | [012](adr-012-bank-aggregator-tokens.md) | Bank data via read-only aggregator tokens (Pillar E5 amendment) | Accepted |
+| [013](adr-013-mapping-dictionary-tenancy.md) | Mapping dictionary tenancy: global base + per-org override layer | Accepted |
