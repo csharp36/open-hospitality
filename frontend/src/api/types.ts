@@ -1212,6 +1212,32 @@ export interface LaborProductivity {
   cost_suppressed: boolean
 }
 
+export interface OperatingExpenseLine {
+  account_code: string
+  account_name: string
+  usali_major_category: string | null
+  usali_schedule_id: number | null
+  amount: string
+  cpor: string | null
+}
+
+export interface OperatingProfitability {
+  revenue_basis: 'gl' | 'pms_statistics' | 'none'
+  operating_revenue: string | null
+  has_operating_expenses: boolean
+  has_non_labor_expenses: boolean
+  non_labor_operating_expenses: string | null
+  labor_operating_expenses: string | null
+  total_operating_expenses: string | null
+  gop: string | null
+  gop_margin: string | null
+  goppar: string | null
+  non_labor_cpor: string | null
+  total_cpor: string | null
+  gop_suppressed: boolean
+  expense_breakdown: OperatingExpenseLine[]
+}
+
 export interface PerformanceResponse {
   property_id: string
   adr_room_basis: string
@@ -1230,6 +1256,8 @@ export interface PerformanceResponse {
   trends: Trends
   // Labor hours/cost per occupied room; cost fields withheld when suppressed.
   labor: LaborProductivity
+  // OH-7 completion: GOPPAR, GOP margin, non-labor & total CPOR.
+  profitability?: OperatingProfitability
   // Window length minus its data-complete days.
   days_excluded: number
 }

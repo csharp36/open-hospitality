@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
 
 import { Badge, Card, PageHeader, controlClass } from '../components/ui'
 import { getNightAudit, ApiError, getPerformance } from '../api/client'
@@ -105,7 +106,7 @@ export default function PerformancePage() {
     <div className="flex flex-col gap-5">
       <PageHeader
         title="Performance"
-        subtitle="Occupancy, ADR, RevPAR, and TRevPAR for the window — each against its prior period and prior year, with the PMS reconciliation."
+        subtitle="Occupancy, ADR, RevPAR, TRevPAR, GOPPAR, and CPOR for the window — each against its prior period and prior year, with PMS reconciliation."
       />
 
       <Card role="region" aria-label="performance window">
@@ -192,10 +193,11 @@ function PerformanceBody({ data }: { data: PerformanceResponse }) {
   const divergent = Object.entries(data.reconciliation).filter(
     ([, line]) => line.agrees === false,
   )
+  const prof = data.profitability
 
   return (
     <>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {KPIS.map((kpi) => (
           <KpiCard
             key={kpi.key}
@@ -205,7 +207,128 @@ function PerformanceBody({ data }: { data: PerformanceResponse }) {
             priorYear={data.prior_year_delta_pct[kpi.key]}
           />
         ))}
+        <KpiCard
+          label="GOPPAR"
+          value={prof ? formatValue(prof.goppar, 'money') : '—'}
+          badge={prof?.gop_suppressed ? 'Withheld' : undefined}
+          priorPeriod={data.prior_period_delta_pct.goppar}
+          priorYear={data.prior_year_delta_pct.goppar}
+        />
+        <KpiCard
+          label="Non-Labor CPOR"
+          value={prof ? formatValue(prof.non_labor_cpor, 'money') : '—'}
+          priorPeriod={data.prior_period_delta_pct.non_labor_cpor}
+          priorYear={data.prior_year_delta_pct.non_labor_cpor}
+          lowerIsBetter
+        />
       </div>
+
+      {prof && (
+        <Card role="region" aria-label="operating profitability">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-ink">
+              Operating profitability &amp; non-labor CPOR
+            </h2>
+            <span className="text-xs text-ink-muted">
+              Revenue basis:{' '}
+              <span className="font-medium text-ink">
+                {prof.revenue_basis === 'gl'
+                  ? 'Posted GL'
+                  : prof.revenue_basis === 'pms_statistics'
+                    ? 'PMS statistics'
+                    : 'None'}
+              </span>
+            </span>
+          </div>
+
+          {!prof.has_operating_expenses ? (
+            <p className="text-sm text-ink-muted">
+              No operating expenses posted to the general ledger for this window. Approve vendor
+              bills in{' '}
+              <Link to="/arap" className="text-brand-600 underline">
+                AR / AP
+              </Link>{' '}
+              or post payroll accruals in{' '}
+              <Link to="/gl" className="text-brand-600 underline">
+                General Ledger
+              </Link>{' '}
+              to compute GOPPAR and CPOR.
+            </p>
+          ) : (
+            <>
+              <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-4">
+                <div>
+                  <dt className="text-xs font-medium text-ink-muted">Gross Operating Profit</dt>
+                  <dd className="text-lg font-semibold text-ink">
+                    {prof.gop_suppressed ? '—' : formatValue(prof.gop, 'money')}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium text-ink-muted">GOP Margin</dt>
+                  <dd className="text-lg font-semibold text-ink">
+                    {prof.gop_suppressed ? '—' : formatValue(prof.gop_margin, 'pct')}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium text-ink-muted">Total CPOR</dt>
+                  <dd className="text-lg font-semibold text-ink">
+                    {prof.gop_suppressed ? '—' : formatValue(prof.total_cpor, 'money')}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium text-ink-muted">Non-Labor Operating Expense</dt>
+                  <dd className="text-lg font-semibold text-ink">
+                    {formatValue(prof.non_labor_operating_expenses, 'money')}
+                  </dd>
+                </div>
+              </dl>
+
+              {prof.gop_suppressed && (
+                <p className="mt-3 text-xs text-ink-muted">
+                  GOP, GOPPAR, and Total CPOR are withheld for this window because posted labor
+                  expense includes a day with too few priced employees to disclose without revealing
+                  an individual&apos;s pay rate. Non-labor operating expenses remain shown below.
+                </p>
+              )}
+
+              {prof.expense_breakdown.length > 0 && (
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-border text-xs text-ink-muted">
+                        <th className="py-1.5 pr-3 font-medium">Account</th>
+                        <th className="py-1.5 pr-3 font-medium">Category</th>
+                        <th className="py-1.5 pr-3 text-right font-medium">Expense</th>
+                        <th className="py-1.5 text-right font-medium">CPOR</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {prof.expense_breakdown.map((ln) => (
+                        <tr key={ln.account_code} className="border-b border-border/60">
+                          <td className="py-1.5 pr-3 font-mono text-xs text-ink">
+                            <Link to="/gl" className="hover:underline">
+                              {ln.account_code} — {ln.account_name}
+                            </Link>
+                          </td>
+                          <td className="py-1.5 pr-3 text-xs text-ink-muted">
+                            {ln.usali_major_category ?? 'Operating'}
+                          </td>
+                          <td className="py-1.5 pr-3 text-right font-mono text-xs text-ink">
+                            {formatValue(ln.amount, 'money')}
+                          </td>
+                          <td className="py-1.5 text-right font-mono text-xs text-ink">
+                            {formatValue(ln.cpor, 'money')}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          )}
+        </Card>
+      )}
 
       <Card role="region" aria-label="window details">
         <h2 className="mb-3 text-sm font-semibold text-ink">Window</h2>
@@ -300,26 +423,32 @@ function PerformanceBody({ data }: { data: PerformanceResponse }) {
 function KpiCard({
   label,
   value,
+  badge,
   priorPeriod,
   priorYear,
+  lowerIsBetter = false,
 }: {
   label: string
   value: string
+  badge?: string
   priorPeriod: string | null | undefined
   priorYear: string | null | undefined
+  lowerIsBetter?: boolean
 }) {
   const pp = formatDelta(priorPeriod)
   const py = formatDelta(priorYear)
-  const deltaClass = (positive: boolean | null) =>
-    positive === null
-      ? 'text-ink-muted'
-      : positive
-        ? 'text-ok-green'
-        : 'text-danger-red'
+  const deltaClass = (positive: boolean | null) => {
+    if (positive === null) return 'text-ink-muted'
+    const favorable = lowerIsBetter ? !positive : positive
+    return favorable ? 'text-ok-green' : 'text-danger-red'
+  }
 
   return (
     <Card role="region" aria-label={`${label} KPI`}>
-      <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">{label}</p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">{label}</p>
+        {badge && <Badge tone="neutral">{badge}</Badge>}
+      </div>
       <p className="mt-1 text-2xl font-semibold text-ink">{value}</p>
       <dl className="mt-3 flex flex-col gap-1 text-xs">
         <div className="flex items-center justify-between">

@@ -66,6 +66,31 @@ function sampleResponse(): PerformanceResponse {
       cost_per_occupied_room: '50.0000',
       cost_suppressed: false,
     },
+    profitability: {
+      revenue_basis: 'gl',
+      operating_revenue: '418500.0000',
+      has_operating_expenses: true,
+      has_non_labor_expenses: true,
+      non_labor_operating_expenses: '74400.0000',
+      labor_operating_expenses: '124000.0000',
+      total_operating_expenses: '198400.0000',
+      gop: '220100.0000',
+      gop_margin: '0.5259',
+      goppar: '71.0000',
+      non_labor_cpor: '30.0000',
+      total_cpor: '80.0000',
+      gop_suppressed: false,
+      expense_breakdown: [
+        {
+          account_code: '5100',
+          account_name: 'Rooms Operating Expenses',
+          usali_major_category: 'Operated Departments',
+          usali_schedule_id: 1,
+          amount: '74400.0000',
+          cpor: '30.0000',
+        },
+      ],
+    },
     days_excluded: 0,
   }
 }
@@ -225,5 +250,33 @@ describe('PerformancePage', () => {
     renderPage()
     expect(await screen.findByText(/failed to load/i)).toBeInTheDocument()
     expect(screen.queryByText(/no performance data for this window/i)).not.toBeInTheDocument()
+  })
+
+  it('renders GOPPAR, Non-Labor CPOR, and the operating expense breakdown', async () => {
+    renderPage()
+    expect(await screen.findByText('$71.00')).toBeInTheDocument() // GOPPAR
+    expect(screen.getAllByText('$30.00').length).toBeGreaterThanOrEqual(1) // Non-Labor CPOR
+    expect(screen.getByText(/5100 — Rooms Operating Expenses/)).toBeInTheDocument()
+    expect(screen.getByText('52.6%')).toBeInTheDocument() // GOP Margin
+  })
+
+  it('withholds GOPPAR when labor cost suppression fires while keeping non-labor CPOR visible', async () => {
+    const base = sampleResponse()
+    vi.mocked(getPerformance).mockResolvedValue({
+      ...base,
+      profitability: {
+        ...base.profitability!,
+        labor_operating_expenses: null,
+        total_operating_expenses: null,
+        gop: null,
+        gop_margin: null,
+        goppar: null,
+        total_cpor: null,
+        gop_suppressed: true,
+      },
+    })
+    renderPage()
+    expect(await screen.findByText(/GOP, GOPPAR, and Total CPOR are withheld/i)).toBeInTheDocument()
+    expect(screen.getByText(/5100 — Rooms Operating Expenses/)).toBeInTheDocument()
   })
 })

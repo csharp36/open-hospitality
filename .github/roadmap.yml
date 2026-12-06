@@ -102,7 +102,7 @@ roadmap:
       labor-hours per occupied room for any date range or fiscal period — with
       prior-period, prior-year, week-over-week, month-to-date, and 30-day
       rolling comparisons, drilling through to the underlying transactions.
-    status: in-progress  # shipped except GOPPAR and non-labor CPOR (issue #26)
+    status: shipped  # 2026-12-06; GOPPAR, GOP margin, non-labor & total CPOR backed by posted GL operating expenses with ADR-010 & _discloses guards
     tags: [analytics, reporting]
     issue: 9
 
