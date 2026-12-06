@@ -167,19 +167,11 @@ def not_connected_detail(integration: str) -> str:
     credential.
 
     `/integrations` has SHIPPED: it is a registered route with a nav entry,
-    and `IntegrationsPage.tsx` renders a real connect form for Gusto and ADP,
-    an OAuth button for QuickBooks, and working disconnect/replace. So for
-    PAYROLL and ACCOUNTING, naming it below is no longer a forward reference
-    (ADR-010, and the reason `USALI_CRM_PROVIDER` came out of these strings) —
-    it is where the operator actually finishes the job.
-
-    DEMAND_FEED does not get that sentence: `verify_credentials` refuses
-    Delphi and Tripleseat without a property `crm_ref`, and nothing in the app
-    can set one (only the repo's YAML seed writes it, first-insert-only).
-    Telling this operator to "connect X on /integrations" would be the same
-    false promise `checklist.py`'s `demand_feed` item was built to avoid
-    (D-OH17.16, its `unavailable_reason`) — so this function names the same
-    true blocker instead of the generic one."""
+    and `IntegrationsPage.tsx` renders a real connect form for Gusto, ADP,
+    Delphi, and Tripleseat, an OAuth button for QuickBooks, and working
+    disconnect/replace. Property `crm_ref` is now configurable on
+    `/property-config`, so every integration slot — including DEMAND_FEED —
+    can be finished in the app without operator intervention."""
     label = _INTEGRATION_LABELS.get(integration, integration)
     products = [
         product_name(spec.provider)
@@ -187,12 +179,6 @@ def not_connected_detail(integration: str) -> str:
         if spec.integration == integration
     ]
     choices = " or ".join(products)
-    if integration == DEMAND_FEED:
-        return (
-            f"{label} is not connected for this tenant — connecting "
-            f"{choices} needs a property crm_ref, which nothing in the app "
-            "can set yet; contact us to have one added"
-        )
     return (
         f"{label} is not connected for this tenant — "
         f"connect {choices} on /integrations"
@@ -362,12 +348,8 @@ class CannotVerify(Exception):
     Two inhabitants today, both loud rather than silent:
       * a demand feed in a workspace where no property carries a `crm_ref` —
         every real CRM read is property-scoped, so there is nothing to verify
-        against (ADR-010: name the blocker the operator can act on). Note the
-        operator often CANNOT act on it: `crm_ref` is written only by the
-        repo's YAML seed, which is why the `demand_feed` checklist item
-        carries an `unavailable_reason` rather than a connect route
-        (D-OH17.16). This refusal is the enforcement half of that decision;
-        if `crm_ref` ever becomes settable, both halves move together;
+        against (ADR-010: name the blocker the operator can act on — setting a
+        property's `crm_ref` on `/property-config`);
       * QuickBooks, whose credential is proven by COMPLETING the OAuth grant
         (OH-17 Task 11) and cannot be proven from a paste at all — Intuit
         rotates the refresh token on every grant, so "checking" a pasted one
@@ -430,8 +412,7 @@ def verify_credentials(
         if crm_ref is None:
             raise CannotVerify(
                 "no property in this workspace has a crm_ref, so the demand "
-                "feed cannot be verified — declare one in "
-                "mapping/properties.yaml and re-seed first"
+                "feed cannot be verified — set one on /property-config first"
             )
         feed: CrmFeed = (
             DelphiAdapter(

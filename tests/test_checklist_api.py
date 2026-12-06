@@ -54,14 +54,10 @@ def test_get_carries_the_unavailable_reason(db_engine, db_session, tmp_path):
     already catch a MISSING field (it 500s); this pins that the null arm of
     the D-B4.8 pair serializes over the real endpoint.
 
-    Both arms are live again as of D-OH17.16: `payroll` routes to
-    `/integrations` with no reason, and `demand_feed` carries a reason with no
-    route because a credential does not finish that connection. Asserting
-    both here is the point — this is the only place the pair is checked
-    through real serialization rather than against the dataclass.
-
-    (Between D-OH17.12 and D-OH17.16 no live item carried a reason, and this
-    docstring said so. It was true for about a day.)"""
+    Now that `crm_ref` is settable on `/property-config`, `demand_feed` routes
+    to `/integrations` with `unavailable_reason: null` alongside `payroll` and
+    `accounting`; `test_item_model_still_serializes_a_non_null_reason` below
+    keeps the non-null arm pinned on `ItemModel`."""
     _org(db_session)
     verifier, mint = make_authkit()
     c = _client(db_engine, tmp_path, verifier)
@@ -71,9 +67,8 @@ def test_get_carries_the_unavailable_reason(db_engine, db_session, tmp_path):
     assert by_key["first_report"]["unavailable_reason"] is None
     assert by_key["payroll"]["where"] == "/integrations"
     assert by_key["payroll"]["unavailable_reason"] is None
-    # The other arm, over the wire: null route, real reason (D-OH17.16).
-    assert by_key["demand_feed"]["where"] is None
-    assert by_key["demand_feed"]["unavailable_reason"] is not None
+    assert by_key["demand_feed"]["where"] == "/integrations"
+    assert by_key["demand_feed"]["unavailable_reason"] is None
 
 
 def test_item_model_still_serializes_a_non_null_reason():

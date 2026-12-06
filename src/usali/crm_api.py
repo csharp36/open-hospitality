@@ -167,9 +167,8 @@ def refresh_demand(
         if prop.crm_ref is None:
             refused(
                 409,
-                f"property {body.property_id} has no crm_ref in the mapping "
-                "registry (mapping/properties.yaml) — declare one and "
-                "re-seed before pulling demand",
+                f"property {body.property_id} has no crm_ref configured — "
+                "set one on /property-config before pulling demand",
             )
 
         today = datetime.now(ZoneInfo(prop.timezone)).date()

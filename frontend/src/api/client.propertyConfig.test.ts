@@ -5,6 +5,7 @@ import {
   getFiscalPeriods,
   getPropertyConfig,
   removeOoo,
+  setCrmRef,
   setFiscalCalendar,
   setInventory,
 } from './client'
@@ -18,7 +19,9 @@ describe('property config client', () => {
   it('getPropertyConfig GETs /api/properties/{id}/config with bearer', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(
-        JSON.stringify({ property_id: 'HISJ', inventory: [], out_of_order: [], fiscal_calendar: null }),
+        JSON.stringify({
+          property_id: 'HISJ', inventory: [], out_of_order: [], fiscal_calendar: null, crm_ref: null,
+        }),
         { status: 200 },
       ),
     )
@@ -96,5 +99,17 @@ describe('property config client', () => {
     const result = await getFiscalPeriods('HISJ', 2026)
     expect(result.periods).toHaveLength(1)
     expect(fetchMock.mock.calls[0]![0]).toBe('/api/properties/HISJ/fiscal-periods?fiscal_year=2026')
+  })
+
+  it('setCrmRef PUTs { crm_ref } as JSON', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ crm_ref: 'DELPHI-HISJ' }), { status: 200 }),
+    )
+    const result = await setCrmRef('HISJ', 'DELPHI-HISJ')
+    expect(result.crm_ref).toBe('DELPHI-HISJ')
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe('/api/properties/HISJ/crm-ref')
+    expect(init!.method).toBe('PUT')
+    expect(JSON.parse(init!.body as string)).toEqual({ crm_ref: 'DELPHI-HISJ' })
   })
 })

@@ -290,6 +290,8 @@ def test_every_endpoint_confines_an_out_of_scope_gm(db_engine, db_session, tmp_p
     # confinement precedes existence: a missing block under an out-of-scope
     # property is a 403, not a 404 (no existence oracle).
     assert c.delete("/api/properties/HISJ/out-of-order/1", headers=h).status_code == 403
+    assert c.put("/api/properties/HISJ/crm-ref", json={"crm_ref": "DELPHI-HISJ"},
+                 headers=h).status_code == 403
 
 
 def test_write_refuses_out_of_scope_and_audits_nothing_extra(db_engine, db_session, tmp_path):
@@ -329,3 +331,44 @@ def test_put_stat_config_upserts_and_audits(db_engine, db_session, tmp_path):
         _select(AuditEvent).where(AuditEvent.action == "stat_config_set")
     ).scalars().all()
     assert len(audits) == 1
+
+
+def test_put_crm_ref_sets_strips_clears_and_audits(db_engine, db_session, tmp_path):
+    _org_and_property(db_session)
+    verifier, mint = make_authkit()
+    c = _client(db_engine, tmp_path, verifier)
+    h = _admin_headers(mint, db_session)
+
+    # Starts unset in GET /config.
+    assert c.get("/api/properties/HISJ/config", headers=h).json()["crm_ref"] is None
+
+    # Over-long values are a clean 422 bounded to Property.crm_ref's width.
+    assert c.put("/api/properties/HISJ/crm-ref", json={"crm_ref": "x" * 101},
+                 headers=h).status_code == 422
+
+    # Leading/trailing whitespace is stripped on save.
+    r = c.put("/api/properties/HISJ/crm-ref", json={"crm_ref": "  DELPHI-HISJ  "}, headers=h)
+    assert r.status_code == 200 and r.json() == {"crm_ref": "DELPHI-HISJ"}
+    assert c.get("/api/properties/HISJ/config", headers=h).json()["crm_ref"] == "DELPHI-HISJ"
+
+    # Whitespace-only clears back to None.
+    r = c.put("/api/properties/HISJ/crm-ref", json={"crm_ref": "   "}, headers=h)
+    assert r.status_code == 200 and r.json() == {"crm_ref": None}
+    assert c.get("/api/properties/HISJ/config", headers=h).json()["crm_ref"] is None
+
+    audits = db_session.execute(
+        _select(AuditEvent).where(AuditEvent.action == "crm_ref_set")
+    ).scalars().all()
+    assert len(audits) == 2
+    assert all(a.resource_type == "property" and a.resource_id == "HISJ" for a in audits)
+
+
+def test_put_crm_ref_refuses_non_writer_role(db_engine, db_session, tmp_path):
+    _org_and_property(db_session)
+    verifier, mint = make_authkit()
+    c = _client(db_engine, tmp_path, verifier)
+    grant_role(db_session, "accountant", sub="acct", org_id=1)
+    tok = mint(roles=["accountant"], sub="acct")
+    r = c.put("/api/properties/HISJ/crm-ref", json={"crm_ref": "DELPHI-HISJ"},
+              headers={"Authorization": f"Bearer {tok}"})
+    assert r.status_code == 403

@@ -976,6 +976,7 @@ export interface PropertyConfig {
   inventory: InventoryRow[]
   out_of_order: OooRow[]
   fiscal_calendar: FiscalConfig | null
+  crm_ref: string | null
 }
 
 // The night-audit email address and its event log (OH-23). Mirrors

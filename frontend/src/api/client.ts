@@ -776,6 +776,20 @@ export async function setFiscalCalendar(
   return res.json() as Promise<FiscalConfig>
 }
 
+export async function setCrmRef(
+  propertyId: string,
+  crmRef: string | null,
+): Promise<{ crm_ref: string | null }> {
+  const res = await fetch(`/api/properties/${propertyId}/crm-ref`, {
+    method: 'PUT',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ crm_ref: crmRef }),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<{ crm_ref: string | null }>
+}
+
 export function getFiscalPeriods(
   propertyId: string,
   fiscalYear: number,

@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { Card, PageHeader, cellClass, controlClass, headCellClass, tableClass } from '../components/ui'
 import {
-  addOoo, getFiscalPeriods, getPropertyConfig, removeOoo, setFiscalCalendar, setInventory,
+  addOoo, getFiscalPeriods, getPropertyConfig, removeOoo, setCrmRef, setFiscalCalendar, setInventory,
 } from '../api/client'
 import { OOO_REASONS, type FiscalConfig } from '../api/types'
 import { useGlobalProperty } from '../lib/propertyContext'
@@ -72,6 +72,15 @@ export default function PropertyConfigPage() {
             propertyId={property}
             fiscalCalendar={config.data.fiscal_calendar}
             onSaved={() => void qc.invalidateQueries({ queryKey: ['property-config', property] })}
+          />
+          <CrmRefSection
+            key={`${property}:${config.data.crm_ref ?? ''}`}
+            propertyId={property}
+            crmRef={config.data.crm_ref}
+            onSaved={() => {
+              void qc.invalidateQueries({ queryKey: ['property-config', property] })
+              void qc.invalidateQueries({ queryKey: ['checklist'] })
+            }}
           />
         </>
       )}
@@ -519,6 +528,79 @@ function FiscalCalendarSection({
             </ul>
           )}
         </div>
+      )}
+    </Card>
+  )
+}
+
+// --- Demand feed property reference -----------------------------------------
+
+function CrmRefSection({
+  propertyId,
+  crmRef,
+  onSaved,
+}: {
+  propertyId: string
+  crmRef: string | null
+  onSaved: () => void
+}) {
+  const [draft, setDraft] = useState(crmRef ?? '')
+
+  const save = useMutation({
+    mutationFn: (value: string | null) => setCrmRef(propertyId, value),
+    onSuccess: onSaved,
+  })
+
+  return (
+    <Card>
+      <h2 className="font-display text-lg font-medium text-ink">Demand feed property reference</h2>
+      <p className="mt-1 text-sm text-ink-muted">
+        The property identifier Delphi or Tripleseat knows this hotel by. Required before
+        connecting a demand feed on Integrations.
+      </p>
+
+      <form
+        className="mt-4 flex flex-wrap items-end gap-3"
+        onSubmit={(e) => {
+          e.preventDefault()
+          save.mutate(draft.trim() || null)
+        }}
+      >
+        <label className="flex flex-col gap-1 text-sm" htmlFor="property-crm-ref">
+          <span className="text-xs font-medium text-ink-muted">CRM property reference</span>
+          <input
+            id="property-crm-ref"
+            type="text"
+            maxLength={100}
+            placeholder="e.g. DELPHI-HISJ"
+            className={`${controlClass} w-64`}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+          />
+        </label>
+
+        <button
+          type="submit"
+          disabled={save.isPending}
+          className="rounded-control bg-accent px-3 py-2 text-sm font-medium text-accent-contrast disabled:opacity-50"
+        >
+          Save reference
+        </button>
+
+        {crmRef !== null && (
+          <button
+            type="button"
+            disabled={save.isPending}
+            onClick={() => save.mutate(null)}
+            className={`${controlClass} text-ink-muted`}
+          >
+            Clear
+          </button>
+        )}
+      </form>
+
+      {save.isError && (
+        <p className="mt-2 text-sm text-danger-red">Save failed: {errorMessage(save.error)}</p>
       )}
     </Card>
   )

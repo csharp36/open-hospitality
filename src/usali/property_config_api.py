@@ -29,7 +29,7 @@ from datetime import date
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -62,6 +62,7 @@ from usali.models import (
     AuditEvent,
     FiscalCalendar,
     OutOfOrderRoom,
+    Property,
     PropertyStatConfig,
     RoomInventory,
 )
@@ -120,6 +121,7 @@ class ConfigResponse(BaseModel):
     out_of_order: list[OooRow]
     fiscal_calendar: FiscalConfigModel | None
     adr_room_basis: str
+    crm_ref: str | None = None
 
 
 @router.get("/{property_id}/config")
@@ -129,6 +131,7 @@ def get_config(
 ) -> ConfigResponse:
     with _session(request) as session:
         _require_readable_property(session, resolve_scope(principal, session), property_id)
+        prop = session.get_one(Property, property_id)
         inv = session.execute(
             select(RoomInventory).where(RoomInventory.property_id == property_id)
             .order_by(RoomInventory.effective_date.desc())
@@ -150,6 +153,7 @@ def get_config(
                 fiscal_year_start_month=cfg.fiscal_year_start_month,
                 week_start_weekday=cfg.week_start_weekday),
             adr_room_basis=_adr_room_basis(session, property_id),
+            crm_ref=prop.crm_ref,
         )
 
 
@@ -371,3 +375,30 @@ def set_stat_config(
         _audit(session, principal, "stat_config_set", property_id)
         session.commit()
         return {"adr_room_basis": body.adr_room_basis}
+
+
+class CrmRefBody(BaseModel):
+    # Bounded to Property.crm_ref's String(100); whitespace-only clears to None.
+    crm_ref: str | None = Field(default=None, max_length=100)
+
+    @field_validator("crm_ref", mode="before")
+    @classmethod
+    def _strip_or_none(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
+
+
+@router.put("/{property_id}/crm-ref")
+def set_crm_ref(
+    property_id: str, body: CrmRefBody, request: Request,
+    principal: Principal = Depends(require_config_writer),
+) -> dict[str, str | None]:
+    with _session(request) as session:
+        _require_onboardable_property(session, principal, property_id)
+        prop = session.get_one(Property, property_id)
+        prop.crm_ref = body.crm_ref
+        _audit(session, principal, "crm_ref_set", property_id)
+        session.commit()
+        return {"crm_ref": prop.crm_ref}

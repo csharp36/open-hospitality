@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext } from '../auth/authContext'
 import { AUTHED_CONTEXT } from '../test/fixtures'
@@ -12,6 +12,7 @@ vi.mock('../api/client', async (importOriginal) => ({
   setInventory: vi.fn(),
   addOoo: vi.fn(),
   removeOoo: vi.fn(),
+  setCrmRef: vi.fn(),
   setFiscalCalendar: vi.fn(),
   getFiscalPeriods: vi.fn(),
   getProperties: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock('../api/client', async (importOriginal) => ({
 }))
 import {
   getFiscalPeriods, getIntakeAddress, getIntakeEvents, getMe, getProperties, getPropertyConfig,
+  setCrmRef,
 } from '../api/client'
 
 function renderPage() {
@@ -44,8 +46,9 @@ beforeEach(() => {
     { property_id: 'HISJ', pms_source: 'OPERA', first_date: '2026-07-07', last_date: '2026-07-07', name: null },
   ])
   vi.mocked(getPropertyConfig).mockResolvedValue({
-    property_id: 'HISJ', inventory: [], out_of_order: [], fiscal_calendar: null,
+    property_id: 'HISJ', inventory: [], out_of_order: [], fiscal_calendar: null, crm_ref: null,
   })
+  vi.mocked(setCrmRef).mockResolvedValue({ crm_ref: null })
   vi.mocked(getFiscalPeriods).mockResolvedValue({ periods: [] })
   vi.mocked(getIntakeAddress).mockResolvedValue({
     address: null, local_part: null, created_at: null, sender_domains: null,
@@ -84,6 +87,7 @@ describe('PropertyConfigPage', () => {
       ],
       out_of_order: [],
       fiscal_calendar: null,
+      crm_ref: null,
     })
     renderPage()
     // "Current count" reflects the in-force 140, never the future 99.
@@ -98,6 +102,7 @@ describe('PropertyConfigPage', () => {
       inventory: [{ inventory_id: 1, effective_date: '2999-01-01', total_rooms: 99 }],
       out_of_order: [],
       fiscal_calendar: null,
+      crm_ref: null,
     })
     renderPage()
     await screen.findByText(/no count in force yet/i)
@@ -109,5 +114,26 @@ describe('PropertyConfigPage', () => {
     renderPage()
     expect(await screen.findByRole('region', { name: 'night-audit email' }))
       .toBeInTheDocument()
+  })
+
+  it('saves and clears the demand feed property reference', async () => {
+    vi.mocked(getPropertyConfig).mockResolvedValue({
+      property_id: 'HISJ', inventory: [], out_of_order: [], fiscal_calendar: null,
+      crm_ref: 'DELPHI-OLD',
+    })
+    vi.mocked(setCrmRef).mockResolvedValue({ crm_ref: 'DELPHI-HISJ' })
+    renderPage()
+    const input = await screen.findByLabelText(/crm property reference/i)
+    expect(input).toHaveValue('DELPHI-OLD')
+    fireEvent.change(input, { target: { value: '  DELPHI-HISJ  ' } })
+    fireEvent.click(screen.getByRole('button', { name: /save reference/i }))
+    await waitFor(() => {
+      expect(setCrmRef).toHaveBeenCalledWith('HISJ', 'DELPHI-HISJ')
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: /^clear$/i }))
+    await waitFor(() => {
+      expect(setCrmRef).toHaveBeenCalledWith('HISJ', null)
+    })
   })
 })
