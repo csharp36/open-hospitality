@@ -69,7 +69,7 @@ def test_detects_autoclerk_rate_plan():
     assert det == Detection(pms_source="AUTOCLERK", report_type="rate_plan", property_id="SSSJ")
 
 
-_ST_REGISTRY = [{"match": "REDSTONE TEST INN", "property_id": "STDEMO", "pms_source": "SKYTOUCH"}]
+_ST_REGISTRY = [{"match": "REDSTONE TEST INN", "property_id": "STDEMO", "pms_source": "CHOICEADVANTAGE"}]
 
 
 def _hdr(*tokens):
@@ -77,42 +77,42 @@ def _hdr(*tokens):
     return [Word(text=t, x0=10.0 + 12 * i, top=10.0) for i, t in enumerate(tokens)]
 
 
-def test_detects_skytouch_hotel_journal():
+def test_detects_choiceadvantage_hotel_journal():
     words = _hdr("Hotel", "Journal", "Summary", "Property", "Name:", "Redstone", "Test", "Inn")
     det = detect(words, _ST_REGISTRY)
-    assert (det.pms_source, det.report_type) == ("SKYTOUCH", "hotel_journal")
+    assert (det.pms_source, det.report_type) == ("CHOICEADVANTAGE", "hotel_journal")
     assert det.property_id == "STDEMO"
 
 
-def test_skytouch_hotel_statistics_is_registered():
+def test_choiceadvantage_hotel_statistics_is_registered():
     # Registered once the adapter was recalibrated against a real Standard Audit
     # Pack. It previously raised here on purpose: the adapter matched synthetic
     # single-word anchors and would have quarantined the whole pack on a real
     # file, so the section was skipped instead.
     words = _hdr("Hotel", "Statistics", "Property", "Name:", "Redstone", "Test", "Inn")
     det = detect(words, _ST_REGISTRY)
-    assert (det.pms_source, det.report_type) == ("SKYTOUCH", "hotel_statistics")
+    assert (det.pms_source, det.report_type) == ("CHOICEADVANTAGE", "hotel_statistics")
 
 
-def test_unknown_skytouch_section_raises():
+def test_unknown_choiceadvantage_section_raises():
     # a housekeeping section title is not a known signature -> detect() raises (the pack-skip path)
     words = _hdr("Vacant", "Room", "List", "Property", "Name:", "Redstone", "Test", "Inn")
     with pytest.raises(ValueError):
         detect(words, _ST_REGISTRY)
 
 
-def test_skytouch_property_uploading_hotelkey_statistics_trips_the_registration_cross_check():
+def test_choiceadvantage_property_uploading_hotelkey_statistics_trips_the_registration_cross_check():
     # The HotelKey statistics header (the real sample's words, in extraction
-    # order) names the SkyTouch-registered property and titles itself "Hotel
+    # order) names the choiceADVANTAGE-registered property and titles itself "Hotel
     # Statistics", but carries no `Property Name:` banner. It must never be
-    # read as a SkyTouch statistics report; with HotelKey registered (OH-22)
+    # read as a choiceADVANTAGE statistics report; with HotelKey registered (OH-22)
     # its run stamp resolves it to HOTELKEY, and the registry cross-check is
-    # what refuses it for a property registered under SKYTOUCH.
+    # what refuses it for a property registered under CHOICEADVANTAGE.
     words = _hdr(
         "Redstone", "Test", "Inn", "Redstone,", "TX", "Date:", "Aug", "13,", "2026",
         "Report", "Run", "Date:", "Aug", "14", "2026",
         "Report", "Run", "Time:", "10:04:20", "AM", "User:", "Sample",
         "Hotel", "Statistics", "Room", "Statistics", "Description", "Actual", "Today",
     )
-    with pytest.raises(ValueError, match="registered for SKYTOUCH, but the report looks like HOTELKEY"):
+    with pytest.raises(ValueError, match="registered for CHOICEADVANTAGE, but the report looks like HOTELKEY"):
         detect(words, _ST_REGISTRY)

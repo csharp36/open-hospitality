@@ -41,15 +41,15 @@ def test_the_opera_flash_is_wrong_property_for_another_property(db_session):
     ) == "wrong_property"
 
 
-def test_the_skytouch_pack_validates_through_the_pack_path(db_session):
+def test_the_choiceadvantage_pack_validates_through_the_pack_path(db_session):
     _seed_registry(db_session)
-    data = (_SAMPLES / "SkyTouch - Standard Audit Pack (mock).pdf").read_bytes()
-    assert validation.validate_for_property(db_session, data, "STDEMO", "SKYTOUCH") is None
+    data = (_SAMPLES / "choiceADVANTAGE - Standard Audit Pack (mock).pdf").read_bytes()
+    assert validation.validate_for_property(db_session, data, "STDEMO", "CHOICEADVANTAGE") is None
 
 
-def test_the_skytouch_pack_is_wrong_property_for_another_property(db_session):
+def test_the_choiceadvantage_pack_is_wrong_property_for_another_property(db_session):
     _seed_registry(db_session)
-    data = (_SAMPLES / "SkyTouch - Standard Audit Pack (mock).pdf").read_bytes()
+    data = (_SAMPLES / "choiceADVANTAGE - Standard Audit Pack (mock).pdf").read_bytes()
     assert validation.validate_for_property(
         db_session, data, "HISJ", "OPERA"
     ) == "wrong_property"
@@ -91,7 +91,7 @@ def test_a_pack_whose_sections_match_no_signature_is_a_detection_failure(db_sess
         words=[Word(text=t, x0=float(10 * i), top=10.0)
                for i, t in enumerate(["Housekeeping", "Discrepancy", "Redstone", "Test", "Inn"])],
     )]
-    checked = validation.validate_sections(db_session, sections, "STDEMO", "SKYTOUCH")
+    checked = validation.validate_sections(db_session, sections, "STDEMO", "CHOICEADVANTAGE")
     assert checked.outcome == "not_a_night_audit_report"
     assert checked.detail == "no recognized report sections in this pack"
     # A refusal carries no sections and no titles: `Validation` documents that
@@ -108,7 +108,7 @@ def test_a_pack_section_outside_the_required_set_is_refused_by_report_type(db_se
     from usali.adaptors.pdf import extract_pages_from_bytes
 
     _seed_registry(db_session)
-    data = (_SAMPLES / "SkyTouch - Standard Audit Pack (mock).pdf").read_bytes()
+    data = (_SAMPLES / "choiceADVANTAGE - Standard Audit Pack (mock).pdf").read_bytes()
     sections = split_pack(extract_pages_from_bytes(data))
     # STDEMO's own sections, asked against OPERA's required set.
     checked = validation.validate_sections(db_session, sections, "STDEMO", "OPERA")
@@ -144,7 +144,7 @@ def _validator_path(session, data, monkeypatch) -> str:
 
     monkeypatch.setattr(validation, "validate_pack", _pack)
     monkeypatch.setattr(validation, "_validate_detected", _single)
-    validation.validate_document(session, data, "STDEMO", "SKYTOUCH")
+    validation.validate_document(session, data, "STDEMO", "CHOICEADVANTAGE")
     return taken[0]
 
 
@@ -170,7 +170,7 @@ def _ingest_path(session, data, tmp_path, monkeypatch) -> str:
 @pytest.mark.parametrize(
     ("sample", "expected"),
     [
-        ("SkyTouch - Standard Audit Pack (mock).pdf", "pack"),
+        ("choiceADVANTAGE - Standard Audit Pack (mock).pdf", "pack"),
         ("Manager Flash 07.07.2026 - Opera.pdf", "single"),
     ],
     ids=["pack", "single"],

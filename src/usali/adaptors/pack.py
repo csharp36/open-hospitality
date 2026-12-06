@@ -1,6 +1,6 @@
 """Regroup a night-audit "pack" PDF into its constituent reports.
 
-SkyTouch (and similar PMS) night-audit exports concatenate several distinct
+choiceADVANTAGE (and similar PMS) night-audit exports concatenate several distinct
 reports (A/R Aging, Guest Ledger, Hotel Statistics, ...) into a single PDF.
 Each report occupies a contiguous run of pages and repeats its title as the
 top-most row of every page. This module regroups the per-page words back into

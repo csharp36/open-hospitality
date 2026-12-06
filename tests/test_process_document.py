@@ -20,7 +20,7 @@ from usali.mapping.schedules import seed_schedules
 from usali.models import IngestBatch
 
 SAMPLES = Path("docs/reference/samples")
-PACK = SAMPLES / "SkyTouch - Standard Audit Pack (mock).pdf"
+PACK = SAMPLES / "choiceADVANTAGE - Standard Audit Pack (mock).pdf"
 MANAGER_REPORT = SAMPLES / "Autoclerk - Manager Report 07.07.2026.pdf"
 HOTELKEY_XLSX = Path("tests/fixtures/hotelkey/All Payments.xlsx")
 
@@ -55,14 +55,14 @@ def _no_pack_path(monkeypatch) -> None:
 
 
 def test_pack_sample_routes_to_the_pack_path(db_session, tmp_path):
-    _seed(db_session, "skytouch")
+    _seed(db_session, "choiceadvantage")
     results = process_document(
         db_session, _drop(tmp_path, PACK),
         processed_dir=tmp_path / "done", failed_dir=tmp_path / "fail",
     )
     assert len(results) == 2
     assert {(r.pms_source, r.report_type) for r in results} == {
-        ("SKYTOUCH", "hotel_journal"), ("SKYTOUCH", "hotel_statistics"),
+        ("CHOICEADVANTAGE", "hotel_journal"), ("CHOICEADVANTAGE", "hotel_statistics"),
     }
     assert all(r.property_id == "STDEMO" for r in results)
     artifacts = list((tmp_path / "done").glob("*.redacted.json"))
@@ -127,7 +127,7 @@ def test_a_corrupt_pdf_is_quarantined_by_the_single_report_path(
 def test_only_value_error_from_detection_selects_the_pack_path(db_session, tmp_path, monkeypatch):
     # Any other failure of the probe is not a routing signal and must
     # propagate rather than quietly send the file down the pack path.
-    _seed(db_session, "skytouch")
+    _seed(db_session, "choiceadvantage")
     _no_pack_path(monkeypatch)
 
     def broken(*_args, **_kwargs):
@@ -144,7 +144,7 @@ def test_a_pdf_that_fails_both_ways_reports_both_reasons(db_session, tmp_path, f
     # Dictionaries but NO properties: whole-file detection cannot resolve the
     # property, and every pack section is skipped for the same reason.
     seed_schedules(db_session, "mapping/usali_schedules.yaml")
-    load_mappings(db_session, "mapping/skytouch.yaml")
+    load_mappings(db_session, "mapping/choiceadvantage.yaml")
     db_session.commit()
     with pytest.raises(ProcessingError) as excinfo:
         process_document(

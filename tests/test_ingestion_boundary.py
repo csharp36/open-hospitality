@@ -27,7 +27,7 @@ from usali.models import IngestBatch, NightAuditState, Organization
 from usali.server import create_app
 
 SAMPLES = Path("docs/reference/samples")
-PACK = SAMPLES / "SkyTouch - Standard Audit Pack (mock).pdf"
+PACK = SAMPLES / "choiceADVANTAGE - Standard Audit Pack (mock).pdf"
 FLASH = SAMPLES / "Manager Flash 07.07.2026 - Opera.pdf"
 TRIAL_BALANCE = SAMPLES / "Trial Balance 07.07.2026 - Opera.pdf"
 
@@ -72,7 +72,7 @@ def _assert_no_file_carries(
 
 
 def test_success_files_a_redacted_artifact_and_no_raw_bytes(db_session, tmp_path):
-    _seed(db_session, "skytouch")
+    _seed(db_session, "choiceadvantage")
     data = PACK.read_bytes()
     results = process_document_bytes(
         db_session, data, PACK.name, processed_dir=tmp_path / "done", failed_dir=tmp_path / "fail",
@@ -174,7 +174,7 @@ def test_night_audit_single_upload_leaves_no_raw_bytes_anywhere(
 def test_night_audit_pack_upload_leaves_no_raw_bytes_anywhere(
     db_session, db_engine, tmp_path
 ):
-    _night_audit_world(db_session, "skytouch")
+    _night_audit_world(db_session, "choiceadvantage")
     db_session.add(NightAuditState(property_id="STDEMO",
                                    current_business_date=date(2026, 6, 21)))
     db_session.commit()

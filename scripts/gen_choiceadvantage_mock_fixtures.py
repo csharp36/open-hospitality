@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Generate SYNTHETIC SkyTouch PMS mock fixtures for adapter unit tests.
+"""Generate SYNTHETIC choiceADVANTAGE PMS mock fixtures for adapter unit tests.
 
-This script is the single source of truth for the SkyTouch test fixtures. It
+This script is the single source of truth for the choiceADVANTAGE test fixtures. It
 emits two JSON "word" fixtures (shaped ``{"text", "x0", "top"}`` to feed
 ``usali.adaptors.pdf.Word``) and a multi-page mock "Standard Audit Pack" PDF.
 
 EVERYTHING produced here is invented. No real guest names, card numbers, or
-figures from any real SkyTouch export appear in this file or its outputs.
+figures from any real choiceADVANTAGE export appear in this file or its outputs.
 
 Run with::
 
-    uv run python scripts/gen_skytouch_mock_fixtures.py
+    uv run python scripts/gen_choiceadvantage_mock_fixtures.py
 """
 
 from __future__ import annotations
@@ -22,9 +22,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures"
 SAMPLES_DIR = REPO_ROOT / "docs" / "reference" / "samples"
 
-JOURNAL_FIXTURE = FIXTURES_DIR / "skytouch_hotel_journal_words.json"
-STATISTICS_FIXTURE = FIXTURES_DIR / "skytouch_hotel_statistics_words.json"
-PACK_PDF = SAMPLES_DIR / "SkyTouch - Standard Audit Pack (mock).pdf"
+JOURNAL_FIXTURE = FIXTURES_DIR / "choiceadvantage_hotel_journal_words.json"
+STATISTICS_FIXTURE = FIXTURES_DIR / "choiceadvantage_hotel_statistics_words.json"
+PACK_PDF = SAMPLES_DIR / "choiceADVANTAGE - Standard Audit Pack (mock).pdf"
 
 # --- Synthetic constants shared by fixtures and the mock PDF -----------------
 
@@ -204,7 +204,7 @@ def build_pack_pdf(path: Path) -> None:
     ])
 
     # Page 2 -- Cancellation List. Carries no financial data we ingest; it is here
-    # purely as a REGRESSION FIXTURE for issue #78. Four real SkyTouch reports print
+    # purely as a REGRESSION FIXTURE for issue #78. Four real choiceADVANTAGE reports print
     # a `Rate Plan` COLUMN, and the 120-word header window matched that against the
     # bare AutoClerk `RATE PLAN` signature, routing the section to the wrong
     # adapter. The mock pack could not express that before -- no section carried a

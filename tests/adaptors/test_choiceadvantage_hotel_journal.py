@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from usali.adaptors.pdf import Word
-from usali.adaptors.skytouch_hotel_journal import (
+from usali.adaptors.choiceadvantage_hotel_journal import (
     extract_business_date,
     parse_hotel_journal,
 )
@@ -14,7 +14,7 @@ from usali.adaptors.skytouch_hotel_journal import (
 
 def _words():
     d = json.loads(
-        Path("tests/fixtures/skytouch_hotel_journal_words.json").read_text()
+        Path("tests/fixtures/choiceadvantage_hotel_journal_words.json").read_text()
     )
     return [Word(text=x["text"], x0=x["x0"], top=x["top"]) for x in d]
 
@@ -29,7 +29,7 @@ def test_parses_codes_and_paren_negatives():
     assert by["VI"].raw_amount == Decimal("-3750.00")
     assert by["T1"].raw_amount == Decimal("250.00")
     assert all(
-        r.pms_source == "SKYTOUCH" and r.report_type == "hotel_journal" for r in recs
+        r.pms_source == "CHOICEADVANTAGE" and r.report_type == "hotel_journal" for r in recs
     )
     assert "Today's Total" not in " ".join((r.pms_trx_desc or "") for r in recs)
 

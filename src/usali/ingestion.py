@@ -47,8 +47,8 @@ from usali.adaptors import hotelkey_settlement as hk_settlement
 from usali.adaptors import opera_manager_flash as flash
 from usali.adaptors import opera_market_stats as market_stats
 from usali.adaptors import opera_trial_balance as opera
-from usali.adaptors import skytouch_hotel_journal as sky_journal
-from usali.adaptors import skytouch_hotel_statistics as sky_stats
+from usali.adaptors import choiceadvantage_hotel_journal as ca_journal
+from usali.adaptors import choiceadvantage_hotel_statistics as ca_stats
 from usali.adaptors.pack import split_pack
 from usali.adaptors.pdf import Word, extract_pages_from_bytes
 from usali.adaptors.reader import is_pdf, read_words_from_bytes
@@ -200,11 +200,11 @@ def _run_autoclerk_rate_plan(
     return batch, business_date, _Counts(len(records), r.promoted_segments, 0, r.skipped)
 
 
-def _run_skytouch_hotel_journal(
+def _run_choiceadvantage_hotel_journal(
     session: Session, words: list[Word], det: Detection, path: Path, file_hash: str, edition: int
 ) -> tuple[IngestBatch, date, _Counts]:
-    business_date = sky_journal.extract_business_date(words)
-    records = sky_journal.parse_hotel_journal(
+    business_date = ca_journal.extract_business_date(words)
+    records = ca_journal.parse_hotel_journal(
         words, property_id=det.property_id, business_date=business_date
     )
     batch = stage_records(session, records, source_file=path.name, file_hash=file_hash)
@@ -212,11 +212,11 @@ def _run_skytouch_hotel_journal(
     return batch, business_date, _Counts(len(records), r.mapped, r.unmapped, r.skipped)
 
 
-def _run_skytouch_hotel_statistics(
+def _run_choiceadvantage_hotel_statistics(
     session: Session, words: list[Word], det: Detection, path: Path, file_hash: str, edition: int
 ) -> tuple[IngestBatch, date, _Counts]:
-    business_date = sky_stats.extract_business_date(words)
-    records = sky_stats.parse_hotel_statistics(
+    business_date = ca_stats.extract_business_date(words)
+    records = ca_stats.parse_hotel_statistics(
         words, property_id=det.property_id, business_date=business_date
     )
     batch = stage_statistics(session, records, source_file=path.name, file_hash=file_hash)
@@ -316,8 +316,8 @@ _PIPELINES: dict[tuple[str, str], _Handler] = {
     ("AUTOCLERK", "manager_report"): _run_autoclerk_manager_report,
     ("OPERA", "market_stats"): _run_opera_market_stats,
     ("AUTOCLERK", "rate_plan"): _run_autoclerk_rate_plan,
-    ("SKYTOUCH", "hotel_journal"): _run_skytouch_hotel_journal,
-    ("SKYTOUCH", "hotel_statistics"): _run_skytouch_hotel_statistics,
+    ("CHOICEADVANTAGE", "hotel_journal"): _run_choiceadvantage_hotel_journal,
+    ("CHOICEADVANTAGE", "hotel_statistics"): _run_choiceadvantage_hotel_statistics,
     ("HOTELKEY", "hotel_statistics"): _run_hotelkey_hotel_statistics,
     ("HOTELKEY", "settlement"): _run_hotelkey_settlement,
     ("HOTELKEY", "all_payments"): _run_hotelkey_all_payments,
@@ -538,7 +538,7 @@ def process_pack_bytes(
         for section in sections:
             try:
                 # Pass the section TITLE: it, not the 120-word header window,
-                # decides the report signature. Several SkyTouch reports print a
+                # decides the report signature. Several choiceADVANTAGE reports print a
                 # `Rate Plan` COLUMN, which the window matched against the
                 # AutoClerk `rate_plan` signature (issue #78).
                 det = detect(section.words, registry, section.title)

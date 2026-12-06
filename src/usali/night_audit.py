@@ -47,8 +47,8 @@ REQUIRED_REPORTS: dict[str, tuple[tuple[str, str], ...]] = {
         ("manager_report", "Manager Report"),
         ("rate_plan", "Revenue by Rate Plan"),
     ),
-    # SkyTouch emails ONE bundled pack; both required reports arrive inside it.
-    "SKYTOUCH": (
+    # choiceADVANTAGE emails ONE bundled pack; both required reports arrive inside it.
+    "CHOICEADVANTAGE": (
         ("hotel_journal", "Hotel Journal Summary"),
         ("hotel_statistics", "Hotel Statistics"),
     ),
@@ -70,7 +70,7 @@ REQUIRED_REPORTS: dict[str, tuple[tuple[str, str], ...]] = {
 # bundled night-audit pack, split server-side via process_pack) instead of
 # per-report uploads; every recognized section fills its own slot.
 PACK_UPLOAD: dict[str, str] = {
-    "SKYTOUCH": "Standard Audit Pack (one PDF, split report-by-report)",
+    "CHOICEADVANTAGE": "Standard Audit Pack (one PDF, split report-by-report)",
 }
 
 # pms_source -> the report whose parse is expected to yield the ledger block.

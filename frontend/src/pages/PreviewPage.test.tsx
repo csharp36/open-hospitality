@@ -113,14 +113,14 @@ describe('PreviewPage (public)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/sample didn’t load/i)
   })
 
-  it('says on the page that it cannot read a SkyTouch pack here', async () => {
+  it('says on the page that it cannot read a choiceADVANTAGE pack here', async () => {
     // _PREVIEW_ADAPTERS holds only Opera trial_balance and AutoClerk
-    // transaction_summary, so a SkyTouch pack dropped here comes back
-    // "unreadable" — even though signup now offers SkyTouch as a source. The
+    // transaction_summary, so a choiceADVANTAGE pack dropped here comes back
+    // "unreadable" — even though signup now offers choiceADVANTAGE as a source. The
     // front door has to say so before someone tries it.
     renderPreviewPage()
     const section = await screen.findByRole('region', { name: 'How this works' })
-    expect(within(section).getByText(/SkyTouch/)).toBeInTheDocument()
+    expect(within(section).getByText(/choiceADVANTAGE/)).toBeInTheDocument()
   })
 
   it('labels the header login for who it is actually for', async () => {

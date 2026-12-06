@@ -11,7 +11,7 @@ from usali.models import PropertyDetectionAlias
 # spreadsheets alike, carries its run date and time in the header. Both are
 # required so a "Report Run Date:" printed by some other vendor does not claim
 # the row; the title phrase alone is generic for three of the four ("HOTEL
-# STATISTICS" is SkyTouch's too, "ALL PAYMENTS" could be anyone's). Pinned in
+# STATISTICS" is choiceADVANTAGE's too, "ALL PAYMENTS" could be anyone's). Pinned in
 # tests/test_detect_signature.py by
 # test_a_generic_all_payments_title_without_the_stamp_is_nobody and
 # test_the_hotel_statistics_pair_is_decided_by_banner_not_table_order.
@@ -36,7 +36,7 @@ _REPORT_SIGNATURES: list[_Signature] = [
     _Signature("MANAGER'S REPORT", "AUTOCLERK", "manager_report"),
     _Signature("MARKET CODE STATISTICS", "OPERA", "market_stats"),
     _Signature("RATE PLAN", "AUTOCLERK", "rate_plan"),
-    _Signature("HOTEL JOURNAL SUMMARY", "SKYTOUCH", "hotel_journal"),
+    _Signature("HOTEL JOURNAL SUMMARY", "CHOICEADVANTAGE", "hotel_journal"),
     # Registered once the statistics adapter was recalibrated against a real
     # Standard Audit Pack. It previously matched five synthetic single-word
     # anchors emitted by the mock generator and raised on any real header, so
@@ -46,13 +46,13 @@ _REPORT_SIGNATURES: list[_Signature] = [
     # variants a real export uses.
     _Signature(
         "HOTEL STATISTICS",
-        "SKYTOUCH",
+        "CHOICEADVANTAGE",
         "hotel_statistics",
-        # `PROPERTY NAME:` is the SkyTouch page banner; HotelKey titles its
+        # `PROPERTY NAME:` is the choiceADVANTAGE page banner; HotelKey titles its
         # statistics report identically and does not print it. Pinned both ways
         # in tests/test_detect_signature.py by
-        # test_hotelkey_statistics_resolves_to_hotelkey_not_skytouch and
-        # test_skytouch_statistics_still_matches_with_its_banner.
+        # test_hotelkey_statistics_resolves_to_hotelkey_not_choiceadvantage and
+        # test_choiceadvantage_statistics_still_matches_with_its_banner.
         anchors=("PROPERTY NAME:",),
     ),
     _Signature("HOTEL STATISTICS", "HOTELKEY", "hotel_statistics", anchors=_HOTELKEY_STAMP),
@@ -139,7 +139,7 @@ def detect_report_signature(
 
     That distinction is the whole point. A signature is a substring match, and
     the header window spans 120 words, so it reaches well past any title and
-    into the table's COLUMN HEADINGS. Four unrelated SkyTouch reports print a
+    into the table's COLUMN HEADINGS. Four unrelated choiceADVANTAGE reports print a
     `Rate Plan` column (Cancellation List, Credit Check List, No Show Report,
     Rate Discrepancy Report), so every one of them matched the bare AutoClerk
     `RATE PLAN` signature and was routed to that adapter -- either raising, or
@@ -161,7 +161,7 @@ def detect_report_signature(
     tells two vendors' identically titled reports apart. On the title path the
     window is the section's own words, cut by `pack.split_pack`; that the
     banner lands inside it for a whole pack is pinned in
-    tests/test_skytouch_end_to_end.py by
+    tests/test_choiceadvantage_end_to_end.py by
     test_pack_section_title_decides_the_signature_not_a_body_column, and that
     the check is not skipped when a title is given, in
     tests/test_detect_signature.py by test_anchor_is_checked_on_the_title_path_too.

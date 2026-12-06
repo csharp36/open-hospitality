@@ -23,11 +23,11 @@
 - {source: AUTOCLERK, label: "Statistics - Departures", code: DEPARTURES}
 - {source: AUTOCLERK, label: "Statistics - In-House", code: IN_HOUSE_ROOMS}
 - {source: AUTOCLERK, label: "Statistics - No Shows", code: NO_SHOWS}
-- {source: SKYTOUCH, label: "Total Rooms", code: TOTAL_ROOMS}
-- {source: SKYTOUCH, label: "Total Occupied Rooms", code: ROOMS_OCCUPIED}
-- {source: SKYTOUCH, label: "ADR for Total Occupied Rooms", code: ADR}
-- {source: SKYTOUCH, label: "RevPar", code: REVPAR}
-- {source: SKYTOUCH, label: "Total Room Revenue", code: ROOM_REVENUE}
+- {source: CHOICEADVANTAGE, label: "Total Rooms", code: TOTAL_ROOMS}
+- {source: CHOICEADVANTAGE, label: "Total Occupied Rooms", code: ROOMS_OCCUPIED}
+- {source: CHOICEADVANTAGE, label: "ADR for Total Occupied Rooms", code: ADR}
+- {source: CHOICEADVANTAGE, label: "RevPar", code: REVPAR}
+- {source: CHOICEADVANTAGE, label: "Total Room Revenue", code: ROOM_REVENUE}
 # HotelKey Hotel Statistics (OH-22). Labels are the report's wrapped lines
 # joined with spaces, exactly as adaptors/hotelkey_hotel_statistics emits them.
 # The four occupancy variants and two ADR/RevPAR variants each get their own

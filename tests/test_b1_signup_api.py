@@ -384,7 +384,7 @@ def test_complete_other_pms_records_interest_and_notifies_admin(
     client.post("/api/signup/otp", json={"token": raw, "cell": "+15550000000"})
     code = _last_code(notifier)
 
-    # HotelKey, not SkyTouch: SkyTouch is a SUPPORTED source now, so using it as
+    # HotelKey, not choiceADVANTAGE: choiceADVANTAGE is a SUPPORTED source now, so using it as
     # the example of an unsupported one would assert nothing.
     done = client.post("/api/signup/complete", json={
         "token": raw, "otp": code,
@@ -412,14 +412,14 @@ def test_complete_other_pms_records_interest_and_notifies_admin(
                for e in notifier.emails)
 
 
-def test_complete_skytouch_pms_creates_a_property(db_url, tmp_path, _founding_committed):
-    """SkyTouch is a supported source: it must take the property-creating branch,
+def test_complete_choiceadvantage_pms_creates_a_property(db_url, tmp_path, _founding_committed):
+    """choiceADVANTAGE is a supported source: it must take the property-creating branch,
     not the pms_interest one.
 
     It was held out of the Literal on purpose while the Hotel Statistics adapter
     was un-registered -- advertising a source whose pack would quarantine on
-    ingest is worse than not offering it. Both SkyTouch reports parse now
-    (mapping/skytouch.yaml maps them, and detection no longer misroutes sections
+    ingest is worse than not offering it. Both choiceADVANTAGE reports parse now
+    (mapping/choiceadvantage.yaml maps them, and detection no longer misroutes sections
     of a real pack), so the source is offered.
     """
     from usali.db import make_engine as me
@@ -437,7 +437,7 @@ def test_complete_skytouch_pms_creates_a_property(db_url, tmp_path, _founding_co
     done = client.post("/api/signup/complete", json={
         "token": raw, "otp": code,
         "workspace_name": "Redstone Group", "workspace_alias": "redstone-group",
-        "property_name": "Redstone Test Inn", "pms_source": "skytouch",
+        "property_name": "Redstone Test Inn", "pms_source": "choiceadvantage",
         "wage_jurisdiction": "US-CA", "timezone": "America/Denver",
         "cell": "+15550000000", "password": "chosen-password",
     })
@@ -450,7 +450,7 @@ def test_complete_skytouch_pms_creates_a_property(db_url, tmp_path, _founding_co
             Organization.kc_org_alias == "redstone-group")).scalar_one()
         prop = s.execute(select(Property).where(
             Property.org_id == org.org_id)).scalar_one()
-        assert prop.name == "Redstone Test Inn" and prop.pms_source == "SKYTOUCH"
+        assert prop.name == "Redstone Test Inn" and prop.pms_source == "CHOICEADVANTAGE"
         assert prop.timezone == "America/Denver"
         # A supported source records NO interest row and emails no admin.
         assert s.execute(select(PmsInterestRequest).where(
@@ -589,8 +589,8 @@ def test_signup_literal_tracks_the_detection_registry():
     """The `pms_source` Literal must offer exactly the detectable sources, plus
     'other'.
 
-    This is the guard the SkyTouch gap needed. SkyTouch had a registered adapter
-    and a mapping/skytouch.yaml, but signup's hand-maintained Literal never
+    This is the guard the choiceADVANTAGE gap needed. choiceADVANTAGE had a registered adapter
+    and a mapping/choiceadvantage.yaml, but signup's hand-maintained Literal never
     learned about it, so the front door quietly offered two sources while the
     pipeline supported three -- and nothing failed. Registering (or
     un-registering) an adapter now breaks this test instead.

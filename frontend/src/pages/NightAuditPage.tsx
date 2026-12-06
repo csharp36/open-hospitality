@@ -370,7 +370,7 @@ function CheckRow({ check, propertyId, onAdjusted }: {
 }
 
 
-// --- Pack mode (SkyTouch): ONE drop fills every slot the pack contains -------
+// --- Pack mode (choiceADVANTAGE): ONE drop fills every slot the pack contains -------
 
 function PackDropCard({ propertyId, packLabel, slots, onUploaded }: {
   propertyId: string

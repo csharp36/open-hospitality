@@ -18,7 +18,7 @@ _VENDOR_SIGNATURES: list[tuple[tuple[str, ...], str]] = [
     # Either half alone names nobody: test_one_stamp_alone_names_nobody.
     (("REPORT RUN DATE:", "REPORT RUN TIME:"), "HotelKey"),
     (("SKYTOUCH",), "SkyTouch"),
-    (("CHOICEADVANTAGE",), "SkyTouch"),
+    (("CHOICEADVANTAGE",), "choiceADVANTAGE"),
     (("CLOUDBEDS",), "Cloudbeds"),
     (("MEWS",), "Mews"),
     (("APALEO",), "Apaleo"),
@@ -30,13 +30,13 @@ _HEADER_WORD_LIMIT = 120
 
 # One entry per registered source, pinned in tests/test_recognition.py by
 # test_every_supported_source_has_a_display_name.
-_DISPLAY_NAMES = {"OPERA": "Opera", "AUTOCLERK": "AutoClerk", "SKYTOUCH": "SkyTouch",
-                  "HOTELKEY": "HotelKey"}
+_DISPLAY_NAMES = {"OPERA": "Opera", "AUTOCLERK": "AutoClerk",
+                  "CHOICEADVANTAGE": "choiceADVANTAGE", "HOTELKEY": "HotelKey"}
 
 
 def display_name(pms_source: str) -> str:
     """The vendor name the preview shows for a registered source; `str.title()`
-    would print 'Skytouch' and 'Hotelkey'."""
+    would print 'Choiceadvantage' and 'Hotelkey'."""
     return _DISPLAY_NAMES.get(pms_source.upper(), pms_source.title())
 
 

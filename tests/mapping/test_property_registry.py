@@ -9,7 +9,7 @@ def test_seed_properties_loads_rows(db_session):
     db_session.commit()
 
     # One row per registered source's demo property: Opera, AutoClerk,
-    # SkyTouch, HotelKey. A fifth row in mapping/properties.yaml means a fifth
+    # choiceADVANTAGE, HotelKey. A fifth row in mapping/properties.yaml means a fifth
     # source, and this count says so on purpose.
     assert n == 4
     props = {
@@ -19,14 +19,14 @@ def test_seed_properties_loads_rows(db_session):
     assert set(props) == {"HISJ", "SSSJ", "STDEMO", "HKDEMO"}
     assert props["HISJ"].pms_source == "OPERA"
     assert props["SSSJ"].pms_source == "AUTOCLERK"
-    assert props["STDEMO"].pms_source == "SKYTOUCH"
+    assert props["STDEMO"].pms_source == "CHOICEADVANTAGE"
     assert props["HKDEMO"].pms_source == "HOTELKEY"
 
     aliases = db_session.execute(select(PropertyDetectionAlias)).scalars().all()
     assert {(a.property_id, a.pms_source, a.match_phrase) for a in aliases} == {
         ("HISJ", "OPERA", "HOLIDAY INN & SUITES SAN JOSE"),
         ("SSSJ", "AUTOCLERK", "SURESTAY PLUS BY BW"),
-        ("STDEMO", "SKYTOUCH", "REDSTONE TEST INN"),
+        ("STDEMO", "CHOICEADVANTAGE", "REDSTONE TEST INN"),
         ("HKDEMO", "HOTELKEY", "LAKESIDE TEST LODGE"),
     }
     # A single default organization is created and shared by all properties.

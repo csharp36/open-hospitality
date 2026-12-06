@@ -58,7 +58,7 @@ def test_parse_paren_amount_rejects_unclosed_paren():
         parse_paren_amount("(123.45")
 
 
-def test_parse_skytouch_date():
-    from usali.normalize import parse_skytouch_date
+def test_parse_choiceadvantage_date():
+    from usali.normalize import parse_choiceadvantage_date
 
-    assert parse_skytouch_date("6/21/2026") == date(2026, 6, 21)
+    assert parse_choiceadvantage_date("6/21/2026") == date(2026, 6, 21)

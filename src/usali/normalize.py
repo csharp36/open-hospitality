@@ -34,7 +34,7 @@ def parse_paren_amount(text: str) -> Decimal:
     return Decimal(m.group(2).replace(",", ""))
 
 
-def parse_skytouch_date(text: str) -> date:
+def parse_choiceadvantage_date(text: str) -> date:
     return datetime.strptime(text.strip(), "%m/%d/%Y").date()
 
 

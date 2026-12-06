@@ -118,7 +118,7 @@ def _seed(db_url: str, work_dir: Path, opener: "SoftwareOpener") -> None:
         seed_schedules(session, str(REPO_ROOT / "mapping" / "usali_schedules.yaml"))
         load_mappings(session, str(REPO_ROOT / "mapping" / "opera.yaml"))
         load_mappings(session, str(REPO_ROOT / "mapping" / "autoclerk.yaml"))
-        load_mappings(session, str(REPO_ROOT / "mapping" / "skytouch.yaml"))
+        load_mappings(session, str(REPO_ROOT / "mapping" / "choiceadvantage.yaml"))
         load_mappings(session, str(REPO_ROOT / "mapping" / "hotelkey.yaml"))
         seed_properties(session, str(REPO_ROOT / "mapping" / "properties.yaml"))
         # L4 (Pillar L decision 4): org authority is the org-scoped

@@ -284,7 +284,7 @@ def _seed_base(session: Session) -> None:
     seed_schedules(session, str(REPO_ROOT / "mapping" / "usali_schedules.yaml"))
     load_mappings(session, str(REPO_ROOT / "mapping" / "opera.yaml"))
     load_mappings(session, str(REPO_ROOT / "mapping" / "autoclerk.yaml"))
-    load_mappings(session, str(REPO_ROOT / "mapping" / "skytouch.yaml"))
+    load_mappings(session, str(REPO_ROOT / "mapping" / "choiceadvantage.yaml"))
     load_mappings(session, str(REPO_ROOT / "mapping" / "hotelkey.yaml"))
     seed_properties(session, str(REPO_ROOT / "mapping" / "properties.yaml"))
     session.commit()
@@ -1062,7 +1062,7 @@ def _seed_faces(session: Session, workers: list[DemoWorker],
 
 
 def _seed_documents(session: Session) -> None:
-    """Ingest the sample PDFs: single reports and the choiceADVANTAGE (SKYTOUCH)
+    """Ingest the sample PDFs: single reports and the choiceADVANTAGE
     pack, every property.
 
     Skips PER FILE by content hash: a pre-existing dev database may hold a
@@ -1093,7 +1093,7 @@ def _seed_documents(session: Session) -> None:
                              failed_dir=work / "failed")
             ingested += 1
     print(f"  ingested {ingested} sample PDFs, {skipped} already present "
-          "(Opera/AutoClerk 2026-07-07, choiceADVANTAGE (SKYTOUCH) pack 2026-06-21, "
+          "(Opera/AutoClerk 2026-07-07, choiceADVANTAGE pack 2026-06-21, "
           "HotelKey statistics 2026-08-13)")
 
 

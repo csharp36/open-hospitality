@@ -504,7 +504,7 @@ def test_roles_gate_writes(db_session, db_engine, tmp_path):
     assert r.status_code == 403
 
 
-# ---- pack mode (SkyTouch) --------------------------------------------------
+# ---- pack mode (choiceADVANTAGE) --------------------------------------------------
 
 
 def _seed_world(db_session):
@@ -515,12 +515,12 @@ def _seed_world(db_session):
     db_session.merge(Organization(org_id=1, kc_org_alias=DEFAULT_ORG_ALIAS, name="Org"))
     db_session.commit()
     seed_schedules(db_session, "mapping/usali_schedules.yaml")
-    load_mappings(db_session, "mapping/skytouch.yaml")
+    load_mappings(db_session, "mapping/choiceadvantage.yaml")
     seed_properties(db_session, "mapping/properties.yaml")
     db_session.commit()
 
 
-def test_pack_mode_announced_for_skytouch(db_session, db_engine, tmp_path):
+def test_pack_mode_announced_for_choiceadvantage(db_session, db_engine, tmp_path):
     _seed_world(db_session)
     verifier, mint = make_authkit()
     client = _client(db_engine, tmp_path, verifier)
@@ -545,7 +545,7 @@ def test_pack_upload_fills_both_slots(db_session, db_engine, tmp_path):
     client = _client(db_engine, tmp_path, verifier)
     headers = _admin_headers(mint, db_session)
 
-    pack = Path("docs/reference/samples/SkyTouch - Standard Audit Pack (mock).pdf")
+    pack = Path("docs/reference/samples/choiceADVANTAGE - Standard Audit Pack (mock).pdf")
     # Pin the state to the pack's own business date.
     db_session.add(NightAuditState(property_id="STDEMO",
                                    current_business_date=date(2026, 6, 21)))
@@ -576,7 +576,7 @@ def test_pack_upload_rejects_wrong_business_date(db_session, db_engine, tmp_path
     client = _client(db_engine, tmp_path, verifier)
     headers = _admin_headers(mint, db_session)
 
-    pack = Path("docs/reference/samples/SkyTouch - Standard Audit Pack (mock).pdf")
+    pack = Path("docs/reference/samples/choiceADVANTAGE - Standard Audit Pack (mock).pdf")
     db_session.add(NightAuditState(property_id="STDEMO",
                                    current_business_date=date(2026, 8, 23)))
     db_session.commit()
@@ -599,7 +599,7 @@ def test_pack_validation_recognizes_a_section_by_its_title(
     """The issue #78 shape at the VALIDATOR: a Hotel Statistics section that
     prints a `Rate Plan` column heading inside its 120-word header window. The
     window alone matches the AutoClerk rate_plan signature, which no longer
-    resolves this SkyTouch property, so the validator used to skip the section.
+    resolves this choiceADVANTAGE property, so the validator used to skip the section.
     Its TITLE is what says what it is, exactly as ingestion.process_pack_bytes
     already decides."""
     from pathlib import Path
@@ -632,7 +632,7 @@ def test_pack_validation_recognizes_a_section_by_its_title(
     verifier, mint = make_authkit()
     client = _client(db_engine, tmp_path, verifier)
     headers = _admin_headers(mint, db_session)
-    pack = Path("docs/reference/samples/SkyTouch - Standard Audit Pack (mock).pdf")
+    pack = Path("docs/reference/samples/choiceADVANTAGE - Standard Audit Pack (mock).pdf")
 
     r = client.post(
         "/api/properties/STDEMO/night-audit/upload", headers=headers,
@@ -956,7 +956,7 @@ def test_segment_reconciliation_pass_fail_skipped(db_session):
     r = segment_reconciliation(db_session, "HISJ", day, "OPERA")
     assert r["status"] == "fail" and r["rooms_delta"] == "-3"
 
-    assert segment_reconciliation(db_session, "HISJ", day, "SKYTOUCH") is None
+    assert segment_reconciliation(db_session, "HISJ", day, "CHOICEADVANTAGE") is None
     assert segment_reconciliation(
         db_session, "HISJ", date(2026, 1, 1), "OPERA")["status"] == "skipped"
 
@@ -1372,19 +1372,19 @@ def test_pack_refuses_recognized_section_without_date_extractor(
     db_session.commit()
     monkeypatch.setattr(api, "_DATE_FNS", {
         k: v for k, v in api._DATE_FNS.items()
-        if k != ("SKYTOUCH", "hotel_statistics")
+        if k != ("CHOICEADVANTAGE", "hotel_statistics")
     })
 
     verifier, mint = make_authkit()
     client = _client(db_engine, tmp_path, verifier)
     headers = _admin_headers(mint, db_session)
-    pack = Path("docs/reference/samples/SkyTouch - Standard Audit Pack (mock).pdf")
+    pack = Path("docs/reference/samples/choiceADVANTAGE - Standard Audit Pack (mock).pdf")
     r = client.post(
         "/api/properties/STDEMO/night-audit/upload", headers=headers,
         files={"file": (pack.name, pack.read_bytes(), "application/pdf")},
     )
     assert r.status_code == 500, r.text
-    assert "SKYTOUCH/hotel_statistics" in r.json()["detail"]
+    assert "CHOICEADVANTAGE/hotel_statistics" in r.json()["detail"]
     assert "pack section" in r.json()["detail"]
     inbox = tmp_path / "inbox"
     # The endpoint never writes the upload anywhere, so a refusal has nothing

@@ -35,7 +35,7 @@ def test_detect_still_resolves_property_via_registry():
 
 
 def test_section_title_decides_identity_not_a_body_column_heading():
-    # A real SkyTouch "Cancellation List" carries RATE PLAN as a table COLUMN
+    # A real choiceADVANTAGE "Cancellation List" carries RATE PLAN as a table COLUMN
     # HEADING, well inside the 120-word header window, so the bare "RATE PLAN"
     # signature matched it and routed the section to the AutoClerk rate_plan
     # adapter. A column heading is evidence about a report's COLUMNS, never
@@ -52,7 +52,7 @@ def test_section_title_still_matches_its_own_signature():
     # longer competes with it.
     words = _words("Hotel", "Journal", "Summary", "RATE", "PLAN", "TOTALS")
     assert detect_report_signature(words, title="Hotel Journal Summary") == (
-        "SKYTOUCH",
+        "CHOICEADVANTAGE",
         "hotel_journal",
     )
 
@@ -84,9 +84,9 @@ def test_detect_threads_the_title_through_to_the_signature():
         detect(words, registry, title="Cancellation List")
 
 
-# --- The `HOTEL STATISTICS` phrase is not SkyTouch's alone --------------------
+# --- The `HOTEL STATISTICS` phrase is not choiceADVANTAGE's alone --------------------
 # Both windows below are the real samples' header words in extraction order
-# (`~/Desktop/Sample Hotel/HotelKey/Hotel Statistics - HK.pdf` and the SkyTouch
+# (`~/Desktop/Sample Hotel/HotelKey/Hotel Statistics - HK.pdf` and the choiceADVANTAGE
 # Standard Audit Pack of 2026-06-21; neither file is committed). HotelKey titles
 # its statistics report identically and prints the property as a bare name,
 # never behind a `Property Name:` banner; what it does print is the
@@ -101,7 +101,7 @@ _HOTELKEY_STATISTICS_WINDOW = (
     "Y-T-D", "LY-T-D",
 )
 
-_SKYTOUCH_STATISTICS_WINDOW = (
+_CHOICEADVANTAGE_STATISTICS_WINDOW = (
     "Hotel", "Statistics", "Property", "Name:", "Econo", "Lodge",
     "Business", "Date:", "6/21/2026", "Property", "Code:", "NM070",
     "Shift:", "4", "User:*", "Room", "Statistics", "6/21/2026", "PTD",
@@ -109,25 +109,25 @@ _SKYTOUCH_STATISTICS_WINDOW = (
 )
 
 
-def test_hotelkey_statistics_resolves_to_hotelkey_not_skytouch():
+def test_hotelkey_statistics_resolves_to_hotelkey_not_choiceadvantage():
     # Before OH-22 registered HotelKey this window resolved to nobody; the
-    # SkyTouch-side pin is that it never resolves to SKYTOUCH.
+    # choiceADVANTAGE-side pin is that it never resolves to CHOICEADVANTAGE.
     assert detect_report_signature(_words(*_HOTELKEY_STATISTICS_WINDOW)) == (
         "HOTELKEY",
         "hotel_statistics",
     )
 
 
-def test_skytouch_statistics_still_matches_with_its_banner():
-    words = _words(*_SKYTOUCH_STATISTICS_WINDOW)
-    expected = ("SKYTOUCH", "hotel_statistics")
+def test_choiceadvantage_statistics_still_matches_with_its_banner():
+    words = _words(*_CHOICEADVANTAGE_STATISTICS_WINDOW)
+    expected = ("CHOICEADVANTAGE", "hotel_statistics")
     assert detect_report_signature(words) == expected
     assert detect_report_signature(words, title="Hotel Statistics") == expected
 
 
 def test_anchor_is_checked_on_the_title_path_too():
     # A pack section's title says "Hotel Statistics" but its page carries no
-    # SkyTouch banner. The title path must not skip the anchor check.
+    # choiceADVANTAGE banner. The title path must not skip the anchor check.
     words = _words(
         "Hotel", "Statistics", "Summit", "Lodge", "Room", "Statistics", "Description"
     )
@@ -138,7 +138,7 @@ def test_anchorless_rows_are_unchanged():
     # Only the HOTEL STATISTICS row carries an anchor; the others still match
     # on their phrase alone, with no banner anywhere in the window.
     assert detect_report_signature(_words("Hotel", "Journal", "Summary", "TOTALS")) == (
-        "SKYTOUCH",
+        "CHOICEADVANTAGE",
         "hotel_journal",
     )
 
@@ -168,10 +168,10 @@ def test_hotelkey_spreadsheets_resolve_by_title_cell():
 
 def test_the_hotel_statistics_pair_is_decided_by_banner_not_table_order(monkeypatch):
     import usali.detect as d
-    skytouch = _words("Hotel", "Statistics", "Property", "Name:", "Econo", "Lodge", "Business", "Date:")
+    choiceadvantage = _words("Hotel", "Statistics", "Property", "Name:", "Econo", "Lodge", "Business", "Date:")
     hotelkey = _words("Summit", "Lodge", "Date:", "Aug", "13,", "2026", *_HK_STAMP, "Hotel", "Statistics")
     monkeypatch.setattr(d, "_REPORT_SIGNATURES", list(reversed(d._REPORT_SIGNATURES)))
-    assert detect_report_signature(skytouch) == ("SKYTOUCH", "hotel_statistics")
+    assert detect_report_signature(choiceadvantage) == ("CHOICEADVANTAGE", "hotel_statistics")
     assert detect_report_signature(hotelkey) == ("HOTELKEY", "hotel_statistics")
 
 
@@ -181,7 +181,7 @@ def test_a_generic_all_payments_title_without_the_stamp_is_nobody():
 
 def test_hotelkey_is_now_a_supported_source():
     from usali.detect import supported_pms_sources
-    assert supported_pms_sources() == {"opera", "autoclerk", "skytouch", "hotelkey"}
+    assert supported_pms_sources() == {"opera", "autoclerk", "choiceadvantage", "hotelkey"}
 
 
 def test_every_notice_source_is_a_supported_source():

@@ -124,12 +124,12 @@ describe('SignupPage — details step', () => {
     expect(screen.getByLabelText(/which pms/i)).toBeInTheDocument()
   })
 
-  it('offers SkyTouch as a selectable source, with no "which PMS" follow-up', async () => {
+  it('offers choiceADVANTAGE as a selectable source, with no "which PMS" follow-up', async () => {
     // Held out of the list while its Hotel Statistics adapter was un-registered;
     // both its reports parse now. Selecting it must NOT reveal the free-text
     // field, which is what marks a source as unsupported.
     await toDetails()
-    await userEvent.selectOptions(screen.getByLabelText(/pms/i), 'skytouch')
+    await userEvent.selectOptions(screen.getByLabelText(/pms/i), 'choiceadvantage')
     expect(screen.queryByLabelText(/which pms/i)).not.toBeInTheDocument()
   })
 
@@ -141,19 +141,19 @@ describe('SignupPage — details step', () => {
     expect(screen.queryByLabelText(/which pms/i)).not.toBeInTheDocument()
   })
 
-  it('submits skytouch as the pms_source', async () => {
+  it('submits choiceadvantage as the pms_source', async () => {
     vi.mocked(completeSignup).mockResolvedValue({ org_alias: 'redstone', pms_supported: true })
     await toDetails()
     await userEvent.type(screen.getByLabelText(/verification code/i), '123456')
     await userEvent.type(screen.getByLabelText(/workspace name/i), 'Redstone Group')
     await userEvent.type(screen.getByLabelText(/property name/i), 'Redstone Inn')
-    await userEvent.selectOptions(screen.getByLabelText(/pms/i), 'skytouch')
+    await userEvent.selectOptions(screen.getByLabelText(/pms/i), 'choiceadvantage')
     await userEvent.selectOptions(screen.getByLabelText(/jurisdiction/i), 'US-CA')
     await userEvent.type(screen.getByLabelText(/password/i), 'passw0rd1')
     await userEvent.click(screen.getByRole('button', { name: /create workspace/i }))
     await waitFor(() => expect(completeSignup).toHaveBeenCalledTimes(1))
     const payload = vi.mocked(completeSignup).mock.calls[0]![0]
-    expect(payload).toMatchObject({ pms_source: 'skytouch' })
+    expect(payload).toMatchObject({ pms_source: 'choiceadvantage' })
     expect(payload).not.toHaveProperty('pms_other_name')
     // The success screen must not apologise for an unsupported PMS.
     expect(await screen.findByText(/ready/i)).toBeInTheDocument()

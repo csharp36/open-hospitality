@@ -174,8 +174,8 @@ describe('NightAuditPage uploads', () => {
     vi.mocked(getNightAudit).mockResolvedValue(
       makeNightAuditState({
         upload_mode: 'pack',
-        pack_label: 'SkyTouch Night Audit Report Pack',
-        pms_source: 'SKYTOUCH',
+        pack_label: 'choiceADVANTAGE Night Audit Report Pack',
+        pms_source: 'CHOICEADVANTAGE',
         slots: [
           { report_type: 'trial_balance', label: 'Trial Balance', landed: false },
           { report_type: 'manager_flash', label: 'Manager Flash', landed: false },
@@ -184,7 +184,7 @@ describe('NightAuditPage uploads', () => {
     )
     renderPage()
     const card = await screen.findByRole('region', { name: 'audit pack' })
-    expect(within(card).getByText(/SkyTouch Night Audit Report Pack/)).toBeInTheDocument()
+    expect(within(card).getByText(/choiceADVANTAGE Night Audit Report Pack/)).toBeInTheDocument()
     expect(within(card).getByRole('button', { name: 'Upload audit pack (PDF or XLSX)' })).toBeInTheDocument()
     // The pack replaces the slot rows — no per-report card renders.
     expect(screen.queryByRole('region', { name: 'required reports' })).not.toBeInTheDocument()
@@ -209,12 +209,12 @@ describe('NightAuditPage uploads', () => {
 
   it('a pack upload renders its sections, the skipped one included', async () => {
     vi.mocked(getNightAudit).mockResolvedValue(
-      makeNightAuditState({ upload_mode: 'pack', pack_label: 'SkyTouch pack' }),
+      makeNightAuditState({ upload_mode: 'pack', pack_label: 'choiceADVANTAGE pack' }),
     )
     vi.mocked(postNightAuditUpload).mockResolvedValue({
       ...makeNightAuditState({
         upload_mode: 'pack',
-        pack_label: 'SkyTouch pack',
+        pack_label: 'choiceADVANTAGE pack',
         slots: [
           { report_type: 'trial_balance', label: 'Trial Balance', landed: true },
           { report_type: 'manager_flash', label: 'Manager Flash', landed: true },
@@ -241,7 +241,7 @@ describe('NightAuditPage uploads', () => {
 
   it('a pack refusal renders beside the pack button with no sections claimed', async () => {
     vi.mocked(getNightAudit).mockResolvedValue(
-      makeNightAuditState({ upload_mode: 'pack', pack_label: 'SkyTouch pack' }),
+      makeNightAuditState({ upload_mode: 'pack', pack_label: 'choiceADVANTAGE pack' }),
     )
     vi.mocked(postNightAuditUpload).mockRejectedValue(
       new ApiError(422, 'the pack contains no Trial Balance section'),

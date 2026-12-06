@@ -24,7 +24,7 @@ import RequestAccess from './RequestAccess'
 const SOURCE_LABELS: Record<string, string> = {
   OPERA: 'Opera',
   AUTOCLERK: 'AutoClerk',
-  SKYTOUCH: 'SkyTouch',
+  CHOICEADVANTAGE: 'choiceADVANTAGE',
 }
 const REPORT_LABELS: Record<string, string> = {
   trial_balance: 'trial balance',

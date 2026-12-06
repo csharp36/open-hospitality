@@ -307,7 +307,7 @@ def test_unmapped_gl_records_a_failed_row(db_session, founding_org, seed_six_pdf
 def test_process_file_posts_when_the_chart_exists(db_session, founding_org, tmp_path):
     """The ingestion hook: posted ledger rows exist after process_pack.
     Atomicity with promotion is _process_section's caller's transaction
-    (design §3) — not asserted here. Mirrors test_skytouch_end_to_end's
+    (design §3) — not asserted here. Mirrors test_choiceadvantage_end_to_end's
     seeding, plus the chart and a fiscal calendar so the posts land as
     posted rows, not the fiscal refusal's failed ones."""
     import shutil
@@ -319,13 +319,13 @@ def test_process_file_posts_when_the_chart_exists(db_session, founding_org, tmp_
     from usali.mapping.schedules import seed_schedules
 
     seed_schedules(db_session, "mapping/usali_schedules.yaml")
-    load_mappings(db_session, "mapping/skytouch.yaml")
+    load_mappings(db_session, "mapping/choiceadvantage.yaml")
     seed_properties(db_session, "mapping/properties.yaml")
     gl_chart.seed_chart(db_session, org_id=1)
     _seed_calendar(db_session, "STDEMO")
     db_session.commit()
 
-    sample = Path("docs/reference/samples/SkyTouch - Standard Audit Pack (mock).pdf")
+    sample = Path("docs/reference/samples/choiceADVANTAGE - Standard Audit Pack (mock).pdf")
     drop = tmp_path / sample.name
     shutil.copy(sample, drop)
     results = process_pack(

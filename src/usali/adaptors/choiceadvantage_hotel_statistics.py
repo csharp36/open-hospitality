@@ -1,7 +1,7 @@
-"""Parse the SkyTouch "Hotel Statistics" report into per-period StatisticRecords.
+"""Parse the choiceADVANTAGE "Hotel Statistics" report into per-period StatisticRecords.
 
 Column anchors are located POSITIONALLY, not by matching a fixed token sequence,
-because a real SkyTouch header is not a stable phrase. Each section repeats the
+because a real choiceADVANTAGE header is not a stable phrase. Each section repeats the
 header, in two variants that differ by a "Current" prefix::
 
     Room Statistics       6/21/2026         PTD  Last Year PTD         YTD  Last YTD
@@ -23,7 +23,7 @@ from datetime import date
 from decimal import Decimal
 
 from usali.adaptors.pdf import Word, cluster_rows
-from usali.normalize import parse_skytouch_date
+from usali.normalize import parse_choiceadvantage_date
 from usali.schemas import StatisticRecord
 
 _NUM_RE = re.compile(r"^-?[\d,]+(\.\d+)?$")
@@ -34,8 +34,8 @@ _DATE_RE = re.compile(r"^\d{1,2}/\d{1,2}/\d{4}$")
 def extract_business_date(words: list[Word]) -> date:
     for w in words[:80]:
         if _DATE_RE.match(w.text):
-            return parse_skytouch_date(w.text)
-    raise ValueError("no SkyTouch M/D/YYYY business date in Hotel Statistics header")
+            return parse_choiceadvantage_date(w.text)
+    raise ValueError("no choiceADVANTAGE M/D/YYYY business date in Hotel Statistics header")
 
 
 def _column_anchors(rows: list[list[Word]]) -> list[float]:
@@ -58,7 +58,7 @@ def _column_anchors(rows: list[list[Word]]) -> list[float]:
         if all(a < b for a, b in zip(anchors, anchors[1:])):
             return anchors
     raise ValueError(
-        "SkyTouch Hotel Statistics column header not found: expected a row with "
+        "choiceADVANTAGE Hotel Statistics column header not found: expected a row with "
         "one M/D/YYYY business date, two 'PTD' and two 'YTD' tokens in ascending "
         "column order"
     )
@@ -90,7 +90,7 @@ def parse_hotel_statistics(
             out.append(
                 StatisticRecord(
                     property_id=property_id,
-                    pms_source="SKYTOUCH",
+                    pms_source="CHOICEADVANTAGE",
                     report_type="hotel_statistics",
                     business_date=business_date,
                     metric_label=label,

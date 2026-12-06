@@ -21,13 +21,13 @@ import { controlLargeClass } from '../components/ui'
 // getRouteApi avoids the router.tsx <-> SignupPage.tsx circular value import.
 const routeApi = getRouteApi('/signup')
 
-// SkyTouch was held back while its Hotel Statistics adapter was un-registered:
+// choiceADVANTAGE was held back while its Hotel Statistics adapter was un-registered:
 // offering a source whose night-audit pack would quarantine on ingest is worse
 // than not listing it. Both its reports parse now.
 const SUPPORTED_PMS = [
   { value: 'opera', label: 'Opera' },
   { value: 'autoclerk', label: 'AutoClerk' },
-  { value: 'skytouch', label: 'SkyTouch' },
+  { value: 'choiceadvantage', label: 'choiceADVANTAGE' },
   { value: 'hotelkey', label: 'HotelKey' },
   { value: 'other', label: 'Other — my PMS isn’t listed' },
 ] as const satisfies readonly { value: PmsSource; label: string }[]

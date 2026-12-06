@@ -158,7 +158,7 @@ def test_preview_hotelkey_statistics_is_named_hotelkey_with_no_preview(
 ) -> None:
     # The customer-visible pin for the HOTEL STATISTICS collision: the real
     # HotelKey sample's header words (extraction order, file never committed)
-    # used to preview as SkyTouch, because both vendors title the report
+    # used to preview as choiceADVANTAGE, because both vendors title the report
     # "Hotel Statistics". HotelKey is a registered source with no preview
     # adapter, so the answer is its display name (not `str.title()`'s
     # "Hotelkey") and the no-preview reason.

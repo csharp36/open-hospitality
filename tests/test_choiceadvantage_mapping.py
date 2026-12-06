@@ -1,9 +1,9 @@
-"""SkyTouch PMS mapping dictionary (S9).
+"""choiceADVANTAGE PMS mapping dictionary (S9).
 
-SkyTouch transaction codes are franchise-configurable, so the curated YAML is
+choiceADVANTAGE transaction codes are franchise-configurable, so the curated YAML is
 seeded LOW/needs-review across the board. These tests pin the two things a
 reviewer relies on before touching the codes: the file parses into well-formed
-rows, and it lands in the dictionary table under source SKYTOUCH.
+rows, and it lands in the dictionary table under source CHOICEADVANTAGE.
 """
 
 from pathlib import Path
@@ -14,18 +14,18 @@ from sqlalchemy import select
 from usali.mapping.loader import load_mappings
 from usali.models import UsaliMappingDictionary
 
-SKYTOUCH_YAML = "mapping/skytouch.yaml"
+CHOICEADVANTAGE_YAML = "mapping/choiceadvantage.yaml"
 
 
 def _rows() -> list[dict]:
-    return yaml.safe_load(Path(SKYTOUCH_YAML).read_text())
+    return yaml.safe_load(Path(CHOICEADVANTAGE_YAML).read_text())
 
 
-def test_every_row_is_skytouch_and_needs_review():
+def test_every_row_is_choiceadvantage_and_needs_review():
     rows = _rows()
-    assert rows, "skytouch.yaml is empty"
+    assert rows, "choiceadvantage.yaml is empty"
     for row in rows:
-        assert row["source"] == "SKYTOUCH", row["code"]
+        assert row["source"] == "CHOICEADVANTAGE", row["code"]
         assert row["review_status"] == "needs-review", row["code"]
         assert row["confidence"] == "LOW", row["code"]
         # schedule_id is a P&L schedule number or null for non-P&L codes.
@@ -43,13 +43,13 @@ def test_room_charge_and_state_tax_classifications():
     assert by_code["T1"]["schedule_id"] is None
 
 
-def test_load_mappings_lands_skytouch_room_row(db_session):
-    load_mappings(db_session, SKYTOUCH_YAML)
+def test_load_mappings_lands_choiceadvantage_room_row(db_session):
+    load_mappings(db_session, CHOICEADVANTAGE_YAML)
     db_session.commit()
 
     row = db_session.execute(
         select(UsaliMappingDictionary).where(
-            UsaliMappingDictionary.pms_source == "SKYTOUCH",
+            UsaliMappingDictionary.pms_source == "CHOICEADVANTAGE",
             UsaliMappingDictionary.pms_trx_code == "RM",
         )
     ).scalars().one()

@@ -45,8 +45,8 @@ from usali.adaptors import autoclerk_rate_plan as rate_plan
 from usali.adaptors import autoclerk_transaction_summary as autoclerk
 from usali.adaptors import hotelkey as hk
 from usali.adaptors import opera_trial_balance as opera
-from usali.adaptors import skytouch_hotel_journal as sky_journal
-from usali.adaptors import skytouch_hotel_statistics as sky_stats
+from usali.adaptors import choiceadvantage_hotel_journal as ca_journal
+from usali.adaptors import choiceadvantage_hotel_statistics as ca_stats
 from usali.adaptors.pack import split_pack
 from usali.adaptors.pdf import extract_pages_from_bytes
 from usali.adaptors.reader import ACCEPTED_FORMATS, is_pdf, is_xlsx
@@ -110,8 +110,8 @@ _DATE_FNS = {
     ("AUTOCLERK", "transaction_summary"): autoclerk.extract_business_date,
     ("AUTOCLERK", "manager_report"): mgr.extract_business_date,
     ("AUTOCLERK", "rate_plan"): rate_plan.extract_business_date,
-    ("SKYTOUCH", "hotel_journal"): sky_journal.extract_business_date,
-    ("SKYTOUCH", "hotel_statistics"): sky_stats.extract_business_date,
+    ("CHOICEADVANTAGE", "hotel_journal"): ca_journal.extract_business_date,
+    ("CHOICEADVANTAGE", "hotel_statistics"): ca_stats.extract_business_date,
     ("HOTELKEY", "hotel_statistics"): hk.extract_business_date,
     ("HOTELKEY", "settlement"): hk.extract_business_date,
     ("HOTELKEY", "all_payments"): hk.extract_business_date,

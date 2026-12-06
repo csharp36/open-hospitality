@@ -6,9 +6,9 @@
 // any of them for themselves:
 //
 //  1. Say what it can't do, on the page, unprompted. The preview reads ONE
-//     report from Opera or AutoClerk. A SkyTouch pack dropped here comes back
+//     report from Opera or AutoClerk. A choiceADVANTAGE pack dropped here comes back
 //     "unreadable" (server.py `_PREVIEW_ADAPTERS`), so this page never invites
-//     one, however much the signup form now offers SkyTouch.
+//     one, however much the signup form now offers choiceADVANTAGE.
 //  2. No jargon that only makes sense from inside. "USALI" is the standard the
 //     mapping follows; to an owner it is an acronym that explains nothing, so
 //     the page describes what it DOES — sorts charges the way a hotel
@@ -165,7 +165,7 @@ function HowItWorks() {
         <h2 className="font-display text-lg">What it can’t do yet</h2>
         <p className="mt-1 text-sm text-brand-ink-muted">
           This preview reads one report at a time, and only from Opera or AutoClerk. If you
-          run SkyTouch, or you want the whole audit pack read at once, that works inside a
+          run choiceADVANTAGE, or you want the whole audit pack read at once, that works inside a
           workspace — but not on this page, and it will tell you so rather than guess.
         </p>
       </div>

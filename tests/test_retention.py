@@ -70,7 +70,7 @@ def test_pdf_policy_keeps_all_words_after_pan_masking():
         ["Room", "Revenue", "4111", "1111", "1111", "1111"])]
     art = build_artifact(
         source_file="j.pdf", data=b"%PDF-", kind="single",
-        sections=[_section(words, "SKYTOUCH", "hotel_journal")], sections_dropped=["A/R Aging"],
+        sections=[_section(words, "CHOICEADVANTAGE", "hotel_journal")], sections_dropped=["A/R Aging"],
     )
     got = [w["text"] for w in art["sections"][0]["words"]]
     assert got == ["Room", "Revenue", "••••", "••••", "••••", "•••• 1111"]

@@ -17,7 +17,7 @@ demo_seed = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(demo_seed)
 
 SAMPLES = Path("docs/reference/samples")
-PACK = SAMPLES / "SkyTouch - Standard Audit Pack (mock).pdf"
+PACK = SAMPLES / "choiceADVANTAGE - Standard Audit Pack (mock).pdf"
 
 
 def _sha(p: Path) -> str:
@@ -34,13 +34,13 @@ def test_seed_documents_ingests_every_sample_including_the_pack(db_session):
     assert rows and {status for _, status, _ in rows} == {"transformed"}
     assert {h for h, _, _ in rows} == {_sha(p) for p in SAMPLES.glob("*.pdf")}
     pack_rows = [src for h, _, src in rows if h == _sha(PACK)]
-    assert pack_rows == ["SKYTOUCH", "SKYTOUCH"]  # journal + statistics sections
+    assert pack_rows == ["CHOICEADVANTAGE", "CHOICEADVANTAGE"]  # journal + statistics sections
     # _seed_base loads every sample's dictionary: nothing falls through to the
     # exception worklist, and the pack's journal rows become facts.
     assert db_session.scalar(select(func.count()).select_from(MappingException)) == 0
     assert db_session.scalar(
         select(func.count()).select_from(UsaliFinancialFact)
-        .where(UsaliFinancialFact.pms_source == "SKYTOUCH")
+        .where(UsaliFinancialFact.pms_source == "CHOICEADVANTAGE")
     ) > 0
 
     before = db_session.scalar(select(func.count()).select_from(IngestBatch))

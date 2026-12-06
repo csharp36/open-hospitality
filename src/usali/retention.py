@@ -34,8 +34,8 @@ RETENTION: dict[tuple[str, str], Policy] = {
     ("AUTOCLERK", "transaction_summary"): KEEP_ALL,
     ("AUTOCLERK", "manager_report"): KEEP_ALL,
     ("AUTOCLERK", "rate_plan"): KEEP_ALL,
-    ("SKYTOUCH", "hotel_journal"): KEEP_ALL,
-    ("SKYTOUCH", "hotel_statistics"): KEEP_ALL,
+    ("CHOICEADVANTAGE", "hotel_journal"): KEEP_ALL,
+    ("CHOICEADVANTAGE", "hotel_statistics"): KEEP_ALL,
     ("HOTELKEY", "hotel_statistics"): KEEP_ALL,
     # "Count" is not in the design's D5.2 list and is not a detail column; it is
     # the Summary block's, and parse_settlement reads it to check the footing, so

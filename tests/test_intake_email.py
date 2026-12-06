@@ -45,7 +45,7 @@ from usali.tenancy import bind_org_context
 
 SAMPLES = Path("docs/reference/samples")
 FLASH = SAMPLES / "Manager Flash 07.07.2026 - Opera.pdf"
-PACK = SAMPLES / "SkyTouch - Standard Audit Pack (mock).pdf"
+PACK = SAMPLES / "choiceADVANTAGE - Standard Audit Pack (mock).pdf"
 HOTELKEY_PDF = SAMPLES / "HotelKey - Hotel Statistics (mock).pdf"
 HOTELKEY_FIXTURES = Path("tests/fixtures/hotelkey")
 
@@ -413,7 +413,7 @@ def test_the_same_message_again_is_a_duplicate(db_session, client, tmp_path):
 
 
 def test_a_pack_ingests_every_recognized_section(db_session, client, tmp_path):
-    _seed(db_session, "skytouch")
+    _seed(db_session, "choiceadvantage")
     _address(db_session, STDEMO_ADDRESS, "STDEMO")
     payload = PACK.read_bytes()
     raw = _message(attachments=[("pack.pdf", payload)])

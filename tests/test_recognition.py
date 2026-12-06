@@ -39,7 +39,7 @@ def test_one_stamp_alone_names_nobody():
 
 def test_every_supported_source_has_a_display_name():
     # A source registered in detect without a spelling here would print through
-    # str.title() ("Skytouch", "Hotelkey") in the preview.
+    # str.title() ("Choiceadvantage", "Hotelkey") in the preview.
     from usali.detect import supported_pms_sources
     from usali.recognition import _DISPLAY_NAMES
 

@@ -3,7 +3,7 @@ from datetime import date
 from decimal import Decimal
 
 from usali.adaptors.pdf import Word, cluster_rows
-from usali.normalize import parse_paren_amount, parse_skytouch_date
+from usali.normalize import parse_choiceadvantage_date, parse_paren_amount
 from usali.schemas import StagedRecord
 
 _CODE_RE = re.compile(r"^\(([A-Z0-9]{1,6})\)$")
@@ -17,9 +17,9 @@ _DEFAULT_HALF_SPACING = 35.0  # used only if the header has a lone column anchor
 def extract_business_date(words: list[Word]) -> date:
     for w in words[:80]:
         if _DATE_RE.match(w.text):
-            return parse_skytouch_date(w.text)
+            return parse_choiceadvantage_date(w.text)
     raise ValueError(
-        "no SkyTouch M/D/YYYY business date found in Hotel Journal header"
+        "no choiceADVANTAGE M/D/YYYY business date found in Hotel Journal header"
     )
 
 
@@ -39,13 +39,13 @@ def _column_anchors(rows: list[list[Word]]) -> list[float]:
                 anchors = sorted(c.x0 for c in row if c.x0 >= w.x0)
                 return anchors
     raise ValueError(
-        "no 'Postings' column header in SkyTouch Hotel Journal — cannot anchor the "
+        "no 'Postings' column header in choiceADVANTAGE Hotel Journal — cannot anchor the "
         "money column"
     )
 
 
 def _nearest_column(x0: float, anchors: list[float]) -> int:
-    # NEAREST anchor by x0 (mirrors skytouch_hotel_statistics._nearest_column): the
+    # NEAREST anchor by x0 (mirrors choiceadvantage_hotel_statistics._nearest_column): the
     # column an amount belongs to is the header it sits closest to, so a value never
     # gets pinned to the wrong period/column by ordinal position.
     return min(range(len(anchors)), key=lambda i: abs(anchors[i] - x0))
@@ -118,7 +118,7 @@ def parse_hotel_journal(
         out.append(
             StagedRecord(
                 property_id=property_id,
-                pms_source="SKYTOUCH",
+                pms_source="CHOICEADVANTAGE",
                 report_type="hotel_journal",
                 business_date=business_date,
                 pms_trx_code=code,
@@ -141,7 +141,7 @@ def parse_hotel_journal(
     got = sum((r.raw_amount for r in out), Decimal("0"))
     if got != total_postings:
         raise ValueError(
-            f"SkyTouch Hotel Journal postings {got} != Today's Total "
+            f"choiceADVANTAGE Hotel Journal postings {got} != Today's Total "
             f"{total_postings} — layout changed?"
         )
     return out
