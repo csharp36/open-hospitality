@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { Card, PageHeader } from '../components/ui'
@@ -67,6 +68,14 @@ export default function NightAuditPage() {
       <PageHeader
         title="Night audit"
         subtitle="Upload the night's reports, verify the close ties to the last one, then roll the property to the next business date."
+        actions={
+          <Link
+            to="/daily-reports"
+            className="rounded-control border border-line px-3 py-1.5 text-sm font-medium text-ink hover:bg-surface-sunken"
+          >
+            View report archive →
+          </Link>
+        }
       />
 
       {property === undefined && (

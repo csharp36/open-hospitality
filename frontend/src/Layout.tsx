@@ -129,7 +129,7 @@ const SECTIONS: NavSection[] = [
       { to: '/qbo', label: 'QBO', icon: SyncIcon },
       { to: '/integrations', label: 'Integrations', icon: SyncIcon, show: isOrgAdmin },
       { to: '/coverage', label: 'Coverage', icon: CoverageIcon },
-      { label: 'Daily Reports', icon: FileIcon, soon: true },
+      { to: '/daily-reports', label: 'Daily Reports', icon: FileIcon },
       { to: '/night-audit', label: 'Night Audit', icon: MoonIcon, show: isScheduler },
       { to: '/gl', label: 'General Ledger', icon: BankIcon },
       { to: '/bank', label: 'Bank Reconciliation', icon: BanknoteIcon },

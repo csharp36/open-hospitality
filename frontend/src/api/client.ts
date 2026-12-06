@@ -12,6 +12,10 @@ import type {
   BankReconciliation,
   BankSyncResponse,
   BankTransaction,
+  DailyReportDaysResponse,
+  DailyReportDetail,
+  DailyReportsListResponse,
+  SignOffDayResponse,
   NightAuditState,
   NightAuditUploadResult,
   Department,
@@ -1411,4 +1415,71 @@ export function getBankReconciliation(
     bank_account_id: String(bankAccountId),
     period,
   })
+}
+
+// --- Night-audit report repository with sign-off (OH-24) ---------------------
+
+export function getDailyReportDays(params: {
+  property_id: string
+  from_date?: string
+  to_date?: string
+}): Promise<DailyReportDaysResponse> {
+  const query: Record<string, string> = { property_id: params.property_id }
+  if (params.from_date) query.from_date = params.from_date
+  if (params.to_date) query.to_date = params.to_date
+  return getJson('/api/daily-reports/days', query)
+}
+
+export function getDailyReports(params: {
+  property_id: string
+  from_date?: string
+  to_date?: string
+  report_type?: string
+  review_status?: string
+  q?: string
+  include_superseded?: boolean
+}): Promise<DailyReportsListResponse> {
+  const query: Record<string, string> = { property_id: params.property_id }
+  if (params.from_date) query.from_date = params.from_date
+  if (params.to_date) query.to_date = params.to_date
+  if (params.report_type) query.report_type = params.report_type
+  if (params.review_status && params.review_status !== 'all') {
+    query.review_status = params.review_status
+  }
+  if (params.q && params.q.trim() !== '') query.q = params.q.trim()
+  if (params.include_superseded) query.include_superseded = 'true'
+  return getJson('/api/daily-reports', query)
+}
+
+export function getDailyReportDetail(reportId: number): Promise<DailyReportDetail> {
+  return getJson(`/api/daily-reports/${reportId}`)
+}
+
+export async function postDailyReportReview(
+  reportId: number,
+  body: { status: 'approved' | 'flagged'; note?: string | null },
+): Promise<DailyReportDetail> {
+  const res = await fetch(`/api/daily-reports/${reportId}/review`, {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<DailyReportDetail>
+}
+
+export async function postSignOffDay(body: {
+  property_id: string
+  business_date: string
+  note?: string | null
+}): Promise<SignOffDayResponse> {
+  const res = await fetch('/api/daily-reports/sign-off-day', {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<SignOffDayResponse>
 }

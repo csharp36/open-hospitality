@@ -1640,3 +1640,110 @@ export interface BankReconciliation {
   pending_count: number
   reconciled: boolean
 }
+
+// --- Night-audit report repository with sign-off (OH-24) ---------------------
+
+export type DailyReportReviewStatus = 'unreviewed' | 'approved' | 'flagged'
+export type DailyReportIntakeChannel = 'upload' | 'night_audit' | 'email' | 'cli'
+export type DailyReportDayStatus = 'complete_approved' | 'pending_review' | 'flagged' | 'incomplete'
+
+export interface DailyReportRedactionStats {
+  pans_masked?: number
+  cells_dropped?: number
+  header_cells_dropped?: number
+}
+
+export interface DailyReportSummary {
+  report_id: number
+  property_id: string
+  ingest_batch_id: number
+  pms_source: string
+  report_type: string
+  report_label: string
+  business_date: string
+  title: string
+  source_file: string
+  file_sha256: string
+  file_bytes: number
+  kind: 'single' | 'pack'
+  intake_channel: DailyReportIntakeChannel
+  sections_dropped: string[]
+  redaction_stats: DailyReportRedactionStats
+  created_at: string
+  revision_count: number
+  is_latest: boolean
+  review_status: DailyReportReviewStatus
+  reviewed_by: string | null
+  reviewed_at: string | null
+  review_note: string | null
+}
+
+export interface DailyReportReview {
+  review_id: number
+  report_id: number
+  status: 'approved' | 'flagged'
+  note: string | null
+  reviewer_subject: string
+  reviewer_username: string
+  created_at: string
+}
+
+export interface DailyReportRevision {
+  report_id: number
+  source_file: string
+  file_sha256: string
+  intake_channel: DailyReportIntakeChannel
+  created_at: string
+  is_latest: boolean
+}
+
+export interface DailyReportWord {
+  text: string
+  x0: number
+  top: number
+}
+
+export interface DailyReportDetail extends DailyReportSummary {
+  rendered_text: string
+  words: DailyReportWord[]
+  reviews: DailyReportReview[]
+  revisions: DailyReportRevision[]
+}
+
+export interface DailyReportDayMissing {
+  report_type: string
+  label: string
+}
+
+export interface DailyReportDaySummary {
+  property_id: string
+  business_date: string
+  expected_count: number
+  received_count: number
+  approved_count: number
+  flagged_count: number
+  unreviewed_count: number
+  missing_reports: DailyReportDayMissing[]
+  day_status: DailyReportDayStatus
+  last_reviewed_by: string | null
+  last_reviewed_at: string | null
+  reports: DailyReportSummary[]
+}
+
+export interface DailyReportDaysResponse {
+  property_id: string
+  pms_source: string
+  days: DailyReportDaySummary[]
+}
+
+export interface DailyReportsListResponse {
+  property_id: string
+  reports: DailyReportSummary[]
+}
+
+export interface SignOffDayResponse {
+  property_id: string
+  business_date: string
+  signed_off_count: number
+  already_approved_count: number
+}

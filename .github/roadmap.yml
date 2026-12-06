@@ -293,7 +293,7 @@ roadmap:
     summary: >
       Every recognized report is kept as a redacted extract, searchable by
       business date and report, with a record of who reviewed it and when.
-    status: planned
+    status: shipped  # 2026-12-06; migration r1a0dailyrep, /api/daily-reports, and /daily-reports UI with append-only sign-off
     tags: [reporting, compliance]
 
   # (There is no OH-25: the id was allocated and retired in the analysis that
