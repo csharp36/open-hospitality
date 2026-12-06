@@ -199,6 +199,9 @@ def test_l1_round_trips_on_an_empty_database():
                 # appear here — it carries org_id without the OrgScoped
                 # mixin, so no ix_ index is declared for it.
                 "ix_email_intake_event_org_id",
+                # p2a0mapovr (OH-20 / ADR-013): per-org overlay on the shared
+                # usali_mapping_dictionary global base.
+                "ix_org_mapping_override_org_id",
             }
             assert set(_l1._ORG_TABLES) | {"property"} <= org_id_tables()
 

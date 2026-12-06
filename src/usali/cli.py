@@ -18,7 +18,7 @@ from usali.db import make_engine, make_session_factory
 from usali.ingestion import ProcessingError, process_file
 from usali.labor import promote_timecard
 from usali.mapping.draft_gen import generate_draft
-from usali.mapping.loader import load_mappings
+from usali.mapping.loader import load_all_base_mappings, load_mappings
 from usali.mapping.property_registry import seed_properties
 from usali.mapping.schedules import seed_schedules
 from usali.models import JournalEntry, Timecard
@@ -95,9 +95,21 @@ def seed_schedules_cmd(
 
 
 @app.command("seed-mappings")
-def seed_mappings_cmd(yaml_path: str = typer.Argument("mapping/opera.yaml")) -> None:
-    """Load a curated PMS->USALI mapping file into the dictionary."""
+def seed_mappings_cmd(
+    yaml_path: str = typer.Argument("mapping/opera.yaml"),
+    all_sources: bool = typer.Option(
+        False, "--all", help="Load every registered PMS's global base mapping YAML."
+    ),
+) -> None:
+    """Load curated PMS->USALI global base mapping(s) into the dictionary."""
     with _session_factory()() as s:
+        if all_sources:
+            counts = load_all_base_mappings(s)
+            s.commit()
+            total = sum(counts.values())
+            summary = ", ".join(f"{src}={n}" for src, n in counts.items())
+            typer.echo(f"Loaded {total} mapping entries ({summary})")
+            return
         n = load_mappings(s, yaml_path)
         s.commit()
     typer.echo(f"Loaded {n} mapping entries")

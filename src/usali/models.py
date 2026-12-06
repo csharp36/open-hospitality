@@ -143,10 +143,22 @@ class UsaliSchedule(Base):
     name: Mapped[str] = mapped_column(String(100))
 
 
+MAPPING_CONFIDENCES: tuple[str, ...] = ("HIGH", "MEDIUM", "LOW")
+MAPPING_REVIEW_STATUSES: tuple[str, ...] = ("reviewed", "needs-review", "unreviewed")
+
+
 class UsaliMappingDictionary(Base):
     __tablename__ = "usali_mapping_dictionary"
     __table_args__ = (
         UniqueConstraint("pms_source", "pms_trx_code", "usali_edition"),
+        CheckConstraint(
+            "confidence IN ('HIGH', 'MEDIUM', 'LOW')",
+            name="ck_usali_mapping_dictionary_confidence",
+        ),
+        CheckConstraint(
+            "review_status IN ('reviewed', 'needs-review', 'unreviewed')",
+            name="ck_usali_mapping_dictionary_review_status",
+        ),
     )
 
     mapping_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -161,6 +173,41 @@ class UsaliMappingDictionary(Base):
     confidence: Mapped[str] = mapped_column(String(10), default="MEDIUM")
     review_status: Mapped[str] = mapped_column(String(20), default="unreviewed")
     notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
+class OrgMappingOverride(OrgScoped, Base):
+    """Per-org overlay on `usali_mapping_dictionary` (ADR-013, OH-20).
+
+    Overrides a global base row or maps a franchise-specific code absent from
+    the base. Protected by the L2 FORCE RLS `org_wall` policy; deleting a row
+    reverts the org to the global base (or back to unmapped).
+    """
+
+    __tablename__ = "org_mapping_override"
+    __table_args__ = (
+        UniqueConstraint(
+            "org_id", "pms_source", "pms_trx_code", "usali_edition",
+            name="uq_org_mapping_override_key",
+        ),
+        CheckConstraint(
+            "review_status IN ('reviewed', 'needs-review', 'unreviewed')",
+            name="ck_org_mapping_override_review_status",
+        ),
+    )
+
+    override_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    pms_source: Mapped[str] = mapped_column(String(20))
+    pms_trx_code: Mapped[str] = mapped_column(String(50))
+    usali_edition: Mapped[int] = mapped_column(Integer)
+    usali_schedule_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    usali_major_category: Mapped[str] = mapped_column(String(100))
+    usali_sub_category: Mapped[str] = mapped_column(String(100))
+    usali_line_item: Mapped[str] = mapped_column(String(100))
+    gl_account_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    review_status: Mapped[str] = mapped_column(String(20), default="reviewed")
+    notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_by: Mapped[str] = mapped_column(String(200))
 
 
 class UsaliFinancialFact(OrgScoped, Base):

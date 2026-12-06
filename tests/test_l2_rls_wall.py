@@ -94,6 +94,7 @@ _n2 = _load_migration(
     "n2a0nightadjust", "migrations/versions/n2a0nightadjust_night_audit_adjustment.py"
 )
 _o1 = _load_migration("o1a0intake", "migrations/versions/o1a0intake_email_intake_tables.py")
+_p2 = _load_migration("p2a0mapovr", "migrations/versions/p2a0mapovr_org_mapping_override.py")
 
 _VERSIONS_DIR = Path(__file__).resolve().parents[1] / "migrations" / "versions"
 _ORG_WALL_DECL = re.compile(
@@ -115,6 +116,7 @@ _STACKED_ORG_WALL = {
     "n1a0nightaudit": _n1,
     "n2a0nightadjust": _n2,
     "o1a0intake": _o1,
+    "p2a0mapovr": _p2,
 }
 
 
@@ -495,6 +497,7 @@ def test_the_rls_inventory_is_complete_and_forced(db_engine):
         "gl_posting_ledger", "gl_period_event",
         "night_audit_state", "night_audit_adjustment",
         "email_intake_event",
+        "org_mapping_override",
     }
     with db_engine.connect() as conn:
         policied = {

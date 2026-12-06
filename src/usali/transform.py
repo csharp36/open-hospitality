@@ -8,11 +8,11 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from usali.detect import SOURCE_NOTICES
+from usali.mapping_service import effective_mappings
 from usali.models import (
     MappingException,
     PmsDailyFinancialStage,
     UsaliFinancialFact,
-    UsaliMappingDictionary,
 )
 
 
@@ -60,15 +60,7 @@ def transform(
         .all()
     )
 
-    mappings = {
-        m.pms_trx_code: m
-        for m in session.execute(
-            select(UsaliMappingDictionary).where(
-                UsaliMappingDictionary.pms_source == source,
-                UsaliMappingDictionary.usali_edition == edition,
-            )
-        ).scalars()
-    }
+    mappings = effective_mappings(session, source=source, edition=edition)
 
     # A stage row is "processed" if a prior run produced either a fact or an
     # exception for it — hence the union across both output tables.

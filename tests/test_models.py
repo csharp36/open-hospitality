@@ -77,6 +77,7 @@ def test_tables_registered():
         "gl_period_event",
         "property_intake_address",
         "email_intake_event",
+        "org_mapping_override",
     }
 
 

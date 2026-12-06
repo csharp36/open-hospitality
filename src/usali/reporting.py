@@ -77,10 +77,10 @@ from usali.models import (
     UsaliFinancialFact,
     UsaliLaborFact,
     UsaliLedgerBalanceFact,
-    UsaliMappingDictionary,
     UsaliSegmentFact,
     UsaliStatisticFact,
 )
+from usali.mapping_service import effective_mappings
 from usali.segment_promote import SegmentMapping
 from usali.stats_promote import MetricMapping
 
@@ -1409,22 +1409,15 @@ def _ordered_counts(values: Iterable[str], preferred: Sequence[str]) -> dict[str
 
 
 def _financial_coverage(session: Session, source: str, edition: int) -> FinancialCoverage:
-    """Coverage against `usali_mapping_dictionary` — the rows the transform mapped with.
+    """Coverage against the active org's effective dictionary (global base
+    overlaid with `org_mapping_override` via `mapping_service.effective_mappings`)
+    — the exact rows `transform()` maps with.
 
-    Scoped to one USALI edition exactly like `transform()`: the dictionary is keyed on
+    Scoped to one USALI edition exactly like `transform()`: keyed on
     (pms_source, pms_trx_code, usali_edition), so an edition-blind query would
     double-count codes once a second edition's rows coexist.
     """
-    entries = (
-        session.execute(
-            select(UsaliMappingDictionary).where(
-                UsaliMappingDictionary.pms_source == source,
-                UsaliMappingDictionary.usali_edition == edition,
-            )
-        )
-        .scalars()
-        .all()
-    )
+    entries = list(effective_mappings(session, source=source, edition=edition).values())
 
     staged = set(
         session.scalars(
