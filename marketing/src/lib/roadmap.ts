@@ -32,9 +32,9 @@ export const FEATURED: FeaturedCopy[] = [
     blurb: "A daily and weekly flash when a number moves in a way you'd want to know about.",
   },
   {
-    id: 'OH-8',
-    heading: 'Budget vs. actual',
-    blurb: 'Import the budget, see variance by department, every month.',
+    id: 'OH-29',
+    heading: 'Receivables & payables',
+    blurb: 'City-ledger AR aging and USALI-coded vendor bills with approvals, tied right into the books.',
   },
   {
     id: 'OH-22',

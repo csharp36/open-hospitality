@@ -35,6 +35,7 @@ import SignupPage from './pages/SignupPage'
 import GlPage from './pages/GlPage'
 import BankPage from './pages/BankPage'
 import DailyReportsPage from './pages/DailyReportsPage'
+import BudgetPage from './pages/BudgetPage'
 import RouteErrorCard from './components/RouteErrorCard'
 import { CallbackPage, RootShell } from './RootShell'
 
@@ -304,6 +305,12 @@ const dailyReportsRoute = createRoute({
   component: DailyReportsPage,
 })
 
+const budgetsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/budgets',
+  component: BudgetPage,
+})
+
 const childRoutes = [
   callbackRoute,
   entryRoute,
@@ -322,6 +329,7 @@ const childRoutes = [
   checklistRoute,
   nightAuditRoute,
   dailyReportsRoute,
+  budgetsRoute,
   performanceRoute,
   payrollRoute,
   payrollDashboardRoute,

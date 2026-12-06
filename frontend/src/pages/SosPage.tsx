@@ -5,7 +5,7 @@
 
 import { useEffect, useState } from 'react'
 import { skipToken, useQuery } from '@tanstack/react-query'
-import { getRouteApi } from '@tanstack/react-router'
+import { getRouteApi, Link } from '@tanstack/react-router'
 
 import {
   getLineTransactions,
@@ -92,7 +92,17 @@ export default function SosPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Summary Operating Statement" />
+      <PageHeader
+        title="Summary Operating Statement"
+        actions={
+          <Link
+            to="/budgets"
+            className="rounded-control border border-line px-3 py-1.5 text-sm font-medium text-ink hover:bg-surface-sunken"
+          >
+            Budget vs. Actual →
+          </Link>
+        }
+      />
 
       <Card>
         <PickerBar

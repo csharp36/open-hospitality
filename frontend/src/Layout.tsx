@@ -132,6 +132,7 @@ const SECTIONS: NavSection[] = [
       { to: '/daily-reports', label: 'Daily Reports', icon: FileIcon },
       { to: '/night-audit', label: 'Night Audit', icon: MoonIcon, show: isScheduler },
       { to: '/gl', label: 'General Ledger', icon: BankIcon },
+      { to: '/budgets', label: 'Budgets', icon: StatementIcon },
       { to: '/bank', label: 'Bank Reconciliation', icon: BanknoteIcon },
     ],
   },

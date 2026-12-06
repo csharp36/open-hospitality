@@ -113,7 +113,7 @@ roadmap:
       lines, including labor-hours budgets) and render the operating statement
       with actual / budget / variance / variance% columns — money and
       labor-hours variance alike. Versioned budgets with one reporting baseline.
-    status: planned
+    status: shipped  # 2026-12-06; migration s1a0budget, /api/budgets CSV/XLSX import & variance engine, and /budgets UI
     tags: [analytics, ingestion, reporting]
     issue: 10
 

@@ -1747,3 +1747,72 @@ export interface SignOffDayResponse {
   signed_off_count: number
   already_approved_count: number
 }
+
+// --- Budgets and variance reporting (OH-8) -----------------------------------
+
+export type BudgetVersionStatus = 'draft' | 'active' | 'archived'
+export type BudgetLineKind = 'account' | 'statistic' | 'labor_hours'
+
+export interface BudgetVersionSummary {
+  budget_version_id: number
+  property_id: string
+  fiscal_year: number
+  name: string
+  status: BudgetVersionStatus
+  is_baseline: boolean
+  notes: string | null
+  created_by: string
+  created_at: string
+  activated_at: string | null
+  line_count: number
+}
+
+export interface BudgetMatrixLine {
+  line_kind: BudgetLineKind
+  line_code: string
+  label: string
+  account_type: string | null
+  periods: Record<string, string | null>
+  annual_total: string | null
+}
+
+export interface BudgetVersionDetail extends BudgetVersionSummary {
+  lines: BudgetMatrixLine[]
+}
+
+export interface BudgetVersionsResponse {
+  property_id: string
+  versions: BudgetVersionSummary[]
+}
+
+export interface BudgetVarianceRow {
+  line_kind: string
+  line_code: string
+  label: string
+  account_type: string | null
+  actual: string | null
+  budget: string | null
+  variance: string | null
+  variance_pct: string | null
+  favorable: boolean | null
+}
+
+export interface BudgetVarianceResponse {
+  property_id: string
+  fiscal_year: number
+  from_period: number
+  to_period: number
+  period_label: string
+  window_start: string
+  window_end: string
+  version: BudgetVersionSummary
+  labor_basis: 'actual' | 'estimated' | 'none'
+  money: BudgetVarianceRow[]
+  totals: {
+    total_operating_revenue: BudgetVarianceRow
+    total_operating_expenses: BudgetVarianceRow
+    net_operating_contribution: BudgetVarianceRow
+  }
+  statistics: BudgetVarianceRow[]
+  labor_hours: BudgetVarianceRow[]
+}

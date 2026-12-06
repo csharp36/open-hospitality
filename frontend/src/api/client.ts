@@ -12,6 +12,9 @@ import type {
   BankReconciliation,
   BankSyncResponse,
   BankTransaction,
+  BudgetVarianceResponse,
+  BudgetVersionDetail,
+  BudgetVersionsResponse,
   DailyReportDaysResponse,
   DailyReportDetail,
   DailyReportsListResponse,
@@ -1482,4 +1485,121 @@ export async function postSignOffDay(body: {
   if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
   if (!res.ok) await raiseApiError(res)
   return res.json() as Promise<SignOffDayResponse>
+}
+
+// --- Budgets and variance reporting (OH-8) -----------------------------------
+
+export function getBudgetVersions(params: {
+  property_id: string
+  fiscal_year?: number
+}): Promise<BudgetVersionsResponse> {
+  const query: Record<string, string> = { property_id: params.property_id }
+  if (params.fiscal_year !== undefined) query.fiscal_year = String(params.fiscal_year)
+  return getJson('/api/budgets', query)
+}
+
+export function getBudgetVersionDetail(versionId: number): Promise<BudgetVersionDetail> {
+  return getJson(`/api/budgets/${versionId}`)
+}
+
+export function getBudgetVariance(params: {
+  property_id: string
+  fiscal_year: number
+  from_period?: number
+  to_period?: number
+  budget_version_id?: number
+}): Promise<BudgetVarianceResponse> {
+  const query: Record<string, string> = {
+    property_id: params.property_id,
+    fiscal_year: String(params.fiscal_year),
+    from_period: String(params.from_period ?? 1),
+    to_period: String(params.to_period ?? 12),
+  }
+  if (params.budget_version_id !== undefined) {
+    query.budget_version_id = String(params.budget_version_id)
+  }
+  return getJson('/api/budgets/variance', query)
+}
+
+export async function downloadBudgetTemplate(propertyId: string): Promise<string> {
+  const params = new URLSearchParams({ property_id: propertyId })
+  const res = await fetch(`/api/budgets/template?${params.toString()}`, {
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.text()
+}
+
+export async function importBudgetFile(body: {
+  property_id: string
+  fiscal_year: number
+  name: string
+  notes?: string
+  set_as_baseline: boolean
+  file: File
+}): Promise<BudgetVersionDetail> {
+  const form = new FormData()
+  form.append('property_id', body.property_id)
+  form.append('fiscal_year', String(body.fiscal_year))
+  form.append('name', body.name)
+  if (body.notes && body.notes.trim() !== '') form.append('notes', body.notes.trim())
+  form.append('set_as_baseline', body.set_as_baseline ? 'true' : 'false')
+  form.append('file', body.file, body.file.name)
+  const res = await fetch('/api/budgets/import', {
+    method: 'POST',
+    headers: await authHeaders(),
+    body: form,
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<BudgetVersionDetail>
+}
+
+export async function updateBudgetDraftLines(
+  versionId: number,
+  cells: Array<{ line_kind: string; line_code: string; period_num: number; amount: string }>,
+): Promise<BudgetVersionDetail> {
+  const res = await fetch(`/api/budgets/${versionId}/lines`, {
+    method: 'PUT',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ cells }),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<BudgetVersionDetail>
+}
+
+export async function cloneBudgetVersion(
+  versionId: number,
+  body: { name: string; notes?: string },
+): Promise<BudgetVersionDetail> {
+  const res = await fetch(`/api/budgets/${versionId}/clone`, {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<BudgetVersionDetail>
+}
+
+export async function activateBudgetVersion(versionId: number): Promise<BudgetVersionDetail> {
+  const res = await fetch(`/api/budgets/${versionId}/activate`, {
+    method: 'POST',
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<BudgetVersionDetail>
+}
+
+export async function archiveBudgetVersion(versionId: number): Promise<BudgetVersionDetail> {
+  const res = await fetch(`/api/budgets/${versionId}/archive`, {
+    method: 'POST',
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<BudgetVersionDetail>
 }
