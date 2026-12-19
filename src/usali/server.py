@@ -15,6 +15,7 @@ from usali import integrations
 from usali.adaptors import autoclerk_transaction_summary, opera_trial_balance
 from usali.adaptors.pdf import extract_words_from_bytes
 from usali.adaptors.reader import ACCEPTED_FORMATS, is_pdf, is_xlsx
+from usali.ai_api import router as ai_router
 from usali.auth import (
     TokenVerifier,
     request_session_factory,
@@ -47,6 +48,7 @@ from usali.mapping_api import router as mapping_router
 from usali.plaid_adapter import PlaidAdapter
 from usali.kiosk import admin_router as kiosk_admin_router
 from usali.kiosk import kiosk_router
+from usali.llm_provider import LLMProvider, llm_provider_from_settings
 from usali.notifications import Notifier, notifier_from_settings
 from usali.opener import Opener, SoftwareOpener
 from usali.otp import OtpService
@@ -319,6 +321,7 @@ def create_app(
     ) = None,
     exchange_qbo_code: Callable[[str], str] | None = None,
     bank_provider: BankFeedProvider | None = None,
+    llm_provider: LLMProvider | None = None,
 ) -> FastAPI:
     settings = get_settings()
     # There is NO provider-name fail-fast here any more (OH-17). Two used to
@@ -467,11 +470,16 @@ def create_app(
     app.state.get_face_engine = _shared(
         face_engine_factory or _face_engine_from_settings
     )
+    # AI Owner Copilot & Morning Briefing LLM provider seam (OH-21).
+    # Defaults to deterministic mode unless USALI_LLM_PROVIDER=gemini with a
+    # configured API key; tests inject a deterministic or mocked provider.
+    app.state.llm_provider = llm_provider or llm_provider_from_settings(settings)
     # Every operator router: authentication+role gate first, then the
     # active-org resolution (L3) — its 400/403 refusals fire before any
     # handler, and it stashes the request's org-bound session factory.
     operator_gates = [Depends(require_operator), Depends(require_active_org)]
     app.include_router(portal_router, dependencies=operator_gates)
+    app.include_router(ai_router, dependencies=operator_gates)
     app.include_router(workforce_router, dependencies=operator_gates)
     app.include_router(property_config_router, dependencies=operator_gates)
     # The night-audit email address and its event log (D-OH23.8): the same

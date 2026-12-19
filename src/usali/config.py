@@ -45,6 +45,7 @@ _CREDENTIAL_URL_FIELDS = (
     "tripleseat_base_url",
     "plaid_base_url",
     "kc_admin_base_url",
+    "llm_base_url",
 )
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
@@ -256,6 +257,16 @@ class Settings(BaseSettings):
     email_intake_domain: str = "intake.example.test"
     email_intake_max_bytes: int = 25 * 1024 * 1024
     email_intake_window_seconds: int = 300
+
+    # AI Owner Copilot & Morning Briefing LLM provider (OH-21).
+    # "deterministic" (default) synthesizes prose locally from computed Python
+    # facts with zero outbound HTTP calls; "gemini" sends compact, disclosure-safe
+    # JSON facts to Google's Generative Language API via the `x-goog-api-key`
+    # header. `llm_base_url` is guarded by `_CREDENTIAL_URL_FIELDS` (HTTPS in prod).
+    llm_provider: str = "deterministic"  # "deterministic" | "gemini"
+    llm_model: str = "gemini-2.5-flash"
+    llm_api_key: str = ""
+    llm_base_url: str = "https://generativelanguage.googleapis.com"
 
     @property
     def is_production(self) -> bool:
