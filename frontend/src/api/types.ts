@@ -2174,3 +2174,79 @@ export interface NotificationDelivery {
   triggered_by: string
   created_at: string
 }
+
+// --- AI Owner Copilot & Morning Briefing (OH-21 / OH-9 / OH-12 / OH-15) ------
+
+export type AiProviderMode = 'gemini' | 'deterministic' | 'deterministic_fallback'
+
+export interface AiStatus {
+  provider: 'gemini' | 'deterministic'
+  model: string
+  live_llm_configured: boolean
+}
+
+export interface BriefingAlert {
+  id: string
+  severity: 'critical' | 'warning' | 'info' | 'positive'
+  category: string
+  title: string
+  detail: string
+  metric_label: string | null
+  deep_link: string
+  ask_prompt: string
+}
+
+export interface BriefingHighlight {
+  label: string
+  value: string
+  tone: 'neutral' | 'positive' | 'warning' | 'critical'
+}
+
+export interface AiBriefing {
+  property_id: string
+  property_name: string | null
+  as_of_date: string
+  provider_mode: AiProviderMode
+  model: string
+  provider_warning: string | null
+  headline: string
+  narrative: string
+  disclosure_redacted: boolean
+  disclosure_notes: string[]
+  grounding_verified: boolean
+  grounding_warnings: string[]
+  alerts: BriefingAlert[]
+  highlights: BriefingHighlight[]
+}
+
+export interface AiChatMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export interface AiAskRequest {
+  question: string
+  property_id?: string
+  as_of_date?: string
+  history?: AiChatMessage[]
+}
+
+export interface AiEvidence {
+  tool: string
+  label: string
+  deep_link: string
+  highlights: string[]
+}
+
+export interface AiAskResponse {
+  answer_markdown: string
+  provider_mode: AiProviderMode
+  model: string
+  provider_warning: string | null
+  grounding_verified: boolean
+  grounding_warnings: string[]
+  disclosure_redacted: boolean
+  disclosure_notes: string[]
+  evidence: AiEvidence[]
+  suggested_followups: string[]
+}

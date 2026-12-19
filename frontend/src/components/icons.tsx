@@ -240,3 +240,41 @@ export const ChecklistIcon = (p: IconProps) => (
     <path d="M8.75 13.5l2.25 2.25 4.25-5" />
   </Icon>
 )
+
+export const BellIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M18 14.5V10a6 6 0 1 0-12 0v4.5L4.5 17h15z" />
+    <path d="M10 20a2 2 0 0 0 4 0" />
+  </Icon>
+)
+
+export const BuildingIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M4 20h16" />
+    <path d="M6 20V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v15" />
+    <path d="M9.5 8.5h1M13.5 8.5h1M9.5 12h1M13.5 12h1M10.5 20v-4h3v4" />
+  </Icon>
+)
+
+export const LayersIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M12 3.5L3.5 8 12 12.5 20.5 8z" />
+    <path d="M3.5 12.5L12 17l8.5-4.5" />
+    <path d="M3.5 16.5L12 21l8.5-4.5" />
+  </Icon>
+)
+
+export const TargetIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <circle cx="12" cy="12" r="8.5" />
+    <circle cx="12" cy="12" r="4.5" />
+    <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" />
+  </Icon>
+)
+
+export const SparklesIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" />
+    <path d="M18.5 16.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z" />
+  </Icon>
+)

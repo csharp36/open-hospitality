@@ -12,24 +12,28 @@
 // The Setup link is the one nav entry whose accessible name carries data —
 // match it with { name: /^Setup/ } unless you are pinning the count.
 
-import { useState, type ComponentType, type SVGProps } from 'react'
+import { useEffect, useMemo, useState, type ComponentType, type SVGProps } from 'react'
 import { Link, Outlet } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 
 import { currentTheme, toggleTheme, type Theme } from './lib/theme'
 import { GlobalPropertyProvider } from './lib/GlobalPropertyProvider'
 import { useGlobalProperty } from './lib/propertyContext'
+import { AiDrawerProvider, useAiDrawer } from './lib/aiDrawerContext'
 import { hasRole } from './lib/roles'
 import { badgeLabel, useChecklist, type ChecklistBadge } from './lib/useChecklist'
 import { useAuth } from './auth/authContext'
 import { getMe } from './api/client'
 import type { Me } from './api/types'
+import AskDrawer, { type QuickJumpRoute } from './components/AskDrawer'
 import BuildStamp from './components/BuildStamp'
 import OrgPicker from './components/OrgPicker'
 import { badgeToneClasses } from './lib/badgeTones'
 import {
   BankIcon,
   BanknoteIcon,
+  BellIcon,
+  BuildingIcon,
   CalendarIcon,
   ChecklistIcon,
   ClockIcon,
@@ -41,14 +45,17 @@ import {
   GaugeIcon,
   GridIcon,
   KioskIcon,
+  LayersIcon,
   LogoutIcon,
   MenuIcon,
   MoonIcon,
   PeopleIcon,
   ReportsIcon,
-  SearchIcon,
+  SparklesIcon,
   StatementIcon,
   SyncIcon,
+  TargetIcon,
+  TrendUpIcon,
   UploadIcon,
   WalletIcon,
 } from './components/icons'
@@ -88,56 +95,55 @@ const isOrgAdmin = (me: Me | undefined) => hasRole(me, 'org_admin')
 
 const SECTIONS: NavSection[] = [
   {
-    label: null,
-    items: [{ to: '/dashboard', label: 'Dashboard', icon: GaugeIcon }],
-  },
-  // Ungrouped and second, above both sections: setup belongs to neither
-  // Accounting nor Employee Management, and it never hides — the badge
-  // retires at all_clear but the page stays the home for reconnecting an
-  // integration later. No `show`: reading the checklist needs only the
-  // router's operator gate; the dismiss controls inside are gated separately.
-  {
-    label: null,
-    items: [{ to: SETUP_PATH, label: 'Setup', icon: ChecklistIcon }],
+    label: 'Executive',
+    items: [
+      { to: '/dashboard', label: 'Dashboard', icon: GaugeIcon },
+      { to: '/portfolio', label: 'Portfolio', icon: BuildingIcon },
+      { to: '/performance', label: 'Performance', icon: TrendUpIcon },
+      { to: '/bridge', label: 'GOP Bridge & DSCR', icon: LayersIcon },
+    ],
   },
   {
-    label: 'Employee Management',
+    label: 'Financials',
+    items: [
+      { to: '/sos', label: 'SOS', icon: StatementIcon, exact: true },
+      { to: '/budgets', label: 'Budgets', icon: TargetIcon },
+      { to: '/reports', label: 'Reports', icon: ReportsIcon },
+      { to: '/gl', label: 'General Ledger', icon: BankIcon },
+      { to: '/arap', label: 'AR / AP', icon: WalletIcon },
+      { to: '/bank', label: 'Bank Reconciliation', icon: BanknoteIcon },
+    ],
+  },
+  {
+    label: 'Operations & Labor',
     items: [
       { to: '/payroll-dashboard', label: 'Payroll Dashboard', icon: GridIcon },
-      { to: '/employees', label: 'Employees', icon: PeopleIcon, show: isScheduler },
       // The schedule page IS the weekly schedule — one entry, not a live route
       // beside a placeholder promising the same thing.
       { to: '/schedule', label: 'Weekly Schedule', icon: CalendarIcon, show: isScheduler },
+      { to: '/timecards', label: 'Timecards', icon: ClockIcon, show: isScheduler },
+      { to: '/employees', label: 'Employees', icon: PeopleIcon, show: isScheduler },
       { to: '/payroll', label: 'Pay runs', icon: BanknoteIcon, show: isPayroll },
       // Payroll-gated even though it is only a placeholder: a nav entry is a
       // promise about what this account can do, and a GM will never be the one
       // setting compensation.
       { label: 'Payroll & Compensation', icon: WalletIcon, soon: true, show: isPayroll },
-      { to: '/timecards', label: 'Timecards', icon: ClockIcon, show: isScheduler },
-      { to: '/kiosk', label: 'Kiosk', icon: KioskIcon },
-      { to: '/kiosk-devices', label: 'Kiosks', icon: KioskIcon, show: isScheduler },
-      { to: '/property-config', label: 'Property config', icon: FileIcon, show: isScheduler },
+      { to: '/night-audit', label: 'Night Audit', icon: MoonIcon, show: isScheduler },
+      { to: '/daily-reports', label: 'Daily Reports', icon: FileIcon },
+      { to: '/upload', label: 'Upload', icon: UploadIcon },
     ],
   },
   {
-    label: 'Accounting',
+    label: 'Workspace & Feeds',
     items: [
-      { to: '/sos', label: 'SOS', icon: StatementIcon, exact: true },
-      { to: '/upload', label: 'Upload', icon: UploadIcon },
-      { to: '/reports', label: 'Reports', icon: ReportsIcon },
-      { to: '/portfolio', label: 'Portfolio', icon: GridIcon },
-      { to: '/bridge', label: 'GOP Bridge & DSCR', icon: StatementIcon },
-      { to: '/performance', label: 'Performance', icon: GaugeIcon },
+      { to: SETUP_PATH, label: 'Setup', icon: ChecklistIcon },
+      { to: '/coverage', label: 'Coverage', icon: CoverageIcon },
       { to: '/qbo', label: 'QBO', icon: SyncIcon },
       { to: '/integrations', label: 'Integrations', icon: SyncIcon, show: isOrgAdmin },
-      { to: '/coverage', label: 'Coverage', icon: CoverageIcon },
-      { to: '/daily-reports', label: 'Daily Reports', icon: FileIcon },
-      { to: '/night-audit', label: 'Night Audit', icon: MoonIcon, show: isScheduler },
-      { to: '/gl', label: 'General Ledger', icon: BankIcon },
-      { to: '/budgets', label: 'Budgets', icon: StatementIcon },
-      { to: '/arap', label: 'AR / AP', icon: WalletIcon },
-      { to: '/bank', label: 'Bank Reconciliation', icon: BanknoteIcon },
-      { to: '/notifications', label: 'Notifications', icon: SyncIcon },
+      { to: '/notifications', label: 'Notifications', icon: BellIcon },
+      { to: '/property-config', label: 'Property config', icon: FileIcon, show: isScheduler },
+      { to: '/kiosk', label: 'Kiosk', icon: KioskIcon },
+      { to: '/kiosk-devices', label: 'Kiosks', icon: KioskIcon, show: isScheduler },
     ],
   },
 ]
@@ -429,6 +435,52 @@ function GlobalPropertySelect() {
   )
 }
 
+function AskTopBarButton() {
+  const { isOpen, openAskDrawer, closeAskDrawer } = useAiDrawer()
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        if (isOpen) closeAskDrawer()
+        else openAskDrawer()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isOpen, openAskDrawer, closeAskDrawer])
+
+  return (
+    <button
+      type="button"
+      onClick={() => openAskDrawer()}
+      aria-label="Ask Open Hospitality or jump to a page"
+      className="group flex max-w-md flex-1 items-center gap-2.5 rounded-full border border-line bg-surface px-3.5 py-1.5 text-left text-sm text-ink-muted transition-colors hover:border-accent/60 hover:bg-surface-raised hover:text-ink"
+    >
+      <SparklesIcon width={16} height={16} className="shrink-0 text-accent" />
+      <span className="min-w-0 flex-1 truncate">
+        Ask Open Hospitality or jump to a page…
+      </span>
+      <kbd className="hidden shrink-0 rounded-md border border-line bg-surface-raised px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-ink-faint group-hover:border-accent/40 group-hover:text-accent sm:inline-block">
+        ⌘K
+      </kbd>
+    </button>
+  )
+}
+
+function AskDrawerHost({ quickJumpRoutes }: { quickJumpRoutes: QuickJumpRoute[] }) {
+  const { isOpen, pendingPrompt, closeAskDrawer, consumePendingPrompt } = useAiDrawer()
+  return (
+    <AskDrawer
+      open={isOpen}
+      onClose={closeAskDrawer}
+      pendingPrompt={pendingPrompt}
+      onConsumePendingPrompt={consumePendingPrompt}
+      quickJumpRoutes={quickJumpRoutes}
+    />
+  )
+}
+
 export default function Layout() {
   const [theme, setTheme] = useState<Theme>(currentTheme)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -438,6 +490,19 @@ export default function Layout() {
   const { user, logout } = useAuth()
   const me = useQuery({ queryKey: ['me'], queryFn: getMe })
   const username = user?.profile.preferred_username
+
+  const quickJumpRoutes: QuickJumpRoute[] = useMemo(() => {
+    const out: QuickJumpRoute[] = []
+    for (const sec of SECTIONS) {
+      const sectionName = sec.label ?? 'Navigation'
+      for (const item of sec.items) {
+        if (item.soon === true || item.to === undefined) continue
+        if (item.show !== undefined && !item.show(me.data)) continue
+        out.push({ label: item.label, to: item.to, section: sectionName })
+      }
+    }
+    return out
+  }, [me.data])
 
   function handleToggleCollapse() {
     setCollapsed((prev) => {
@@ -457,83 +522,73 @@ export default function Layout() {
 
   return (
     <GlobalPropertyProvider>
-    <div
-      className={`min-h-screen transition-[grid-template-columns] duration-200 md:grid ${
-        collapsed ? 'md:grid-cols-[4.75rem_minmax(0,1fr)]' : 'md:grid-cols-[16.5rem_minmax(0,1fr)]'
-      }`}
-    >
-      <aside className="sticky top-0 hidden h-screen border-r border-line bg-surface-raised md:block print:hidden">
-        <SidebarContent
-          {...sidebarProps}
-          collapsed={collapsed}
-          onToggleCollapse={handleToggleCollapse}
-        />
-      </aside>
+      <AiDrawerProvider>
+        <div
+          className={`min-h-screen transition-[grid-template-columns] duration-200 md:grid ${
+            collapsed ? 'md:grid-cols-[4.75rem_minmax(0,1fr)]' : 'md:grid-cols-[16.5rem_minmax(0,1fr)]'
+          }`}
+        >
+          <aside className="sticky top-0 hidden h-screen border-r border-line bg-surface-raised md:block print:hidden">
+            <SidebarContent
+              {...sidebarProps}
+              collapsed={collapsed}
+              onToggleCollapse={handleToggleCollapse}
+            />
+          </aside>
 
-      {menuOpen && (
-        <div className="fixed inset-0 z-40 md:hidden print:hidden">
-          <button
-            type="button"
-            aria-label="Close menu"
-            className="absolute inset-0 bg-scrim"
-            onClick={() => setMenuOpen(false)}
-          />
-          <div className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-surface-raised shadow-overlay">
-            <div className="flex justify-end p-2">
+          {menuOpen && (
+            <div className="fixed inset-0 z-40 md:hidden print:hidden">
               <button
                 type="button"
                 aria-label="Close menu"
+                className="absolute inset-0 bg-scrim"
                 onClick={() => setMenuOpen(false)}
-                className="rounded-lg p-2 text-ink-muted hover:bg-surface-sunken hover:text-ink"
+              />
+              <div className="absolute inset-y-0 left-0 flex w-72 max-w-[85vw] flex-col bg-surface-raised shadow-overlay">
+                <div className="flex justify-end p-2">
+                  <button
+                    type="button"
+                    aria-label="Close menu"
+                    onClick={() => setMenuOpen(false)}
+                    className="rounded-lg p-2 text-ink-muted hover:bg-surface-sunken hover:text-ink"
+                  >
+                    <CloseIcon />
+                  </button>
+                </div>
+                <div className="min-h-0 flex-1">
+                  <SidebarContent {...sidebarProps} onNavigate={() => setMenuOpen(false)} />
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="min-w-0">
+            <header className="flex items-center gap-3 border-b border-line bg-surface-raised px-4 py-2.5 md:px-6 print:hidden">
+              <button
+                type="button"
+                aria-label="Open menu"
+                onClick={() => setMenuOpen(true)}
+                className="rounded-lg p-2 text-ink-muted hover:bg-surface-sunken hover:text-ink md:hidden"
               >
-                <CloseIcon />
+                <MenuIcon />
               </button>
-            </div>
-            <div className="min-h-0 flex-1">
-              <SidebarContent {...sidebarProps} onNavigate={() => setMenuOpen(false)} />
-            </div>
+              <AskTopBarButton />
+              {/* Active org then property — the two selectors that scope every
+                  page, outermost first: an org switch invalidates the property. */}
+              <div className="ml-auto flex items-center gap-3">
+                <OrgPicker />
+                <GlobalPropertySelect />
+                {/* Pages portal their contextual filters here. */}
+                <div id="topbar-slot" className="flex items-center gap-3" />
+              </div>
+            </header>
+            <main className="mx-auto w-full max-w-[96rem] px-6 py-6">
+              <Outlet />
+            </main>
           </div>
         </div>
-      )}
-
-      <div className="min-w-0">
-        <header className="flex items-center gap-3 border-b border-line bg-surface-raised px-4 py-2.5 md:px-6 print:hidden">
-          <button
-            type="button"
-            aria-label="Open menu"
-            onClick={() => setMenuOpen(true)}
-            className="rounded-lg p-2 text-ink-muted hover:bg-surface-sunken hover:text-ink md:hidden"
-          >
-            <MenuIcon />
-          </button>
-          {/* Search is a visual stub until a search API exists. */}
-          <div className="relative max-w-md flex-1">
-            <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-ink-faint">
-              <SearchIcon />
-            </span>
-            <input
-              type="search"
-              disabled
-              aria-label="Search"
-              title="Search is coming soon"
-              placeholder="Search staff, reports… (soon)"
-              className="w-full rounded-full border border-line bg-surface py-1.5 pl-10 pr-4 text-sm text-ink placeholder:text-ink-faint disabled:cursor-not-allowed"
-            />
-          </div>
-          {/* Active org then property — the two selectors that scope every
-              page, outermost first: an org switch invalidates the property. */}
-          <div className="ml-auto flex items-center gap-3">
-            <OrgPicker />
-            <GlobalPropertySelect />
-            {/* Pages portal their contextual filters here. */}
-            <div id="topbar-slot" className="flex items-center gap-3" />
-          </div>
-        </header>
-        <main className="mx-auto w-full max-w-[96rem] px-6 py-6">
-          <Outlet />
-        </main>
-      </div>
-    </div>
+        <AskDrawerHost quickJumpRoutes={quickJumpRoutes} />
+      </AiDrawerProvider>
     </GlobalPropertyProvider>
   )
 }

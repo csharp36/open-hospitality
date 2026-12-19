@@ -16,13 +16,23 @@ import { createPortal } from 'react-dom'
 import { Link } from '@tanstack/react-router'
 import { useQueries, useQuery } from '@tanstack/react-query'
 
-import { getSos } from '../api/client'
-import type { MetricRow, PropertyInfo, SosReport } from '../api/types'
-import { Badge, Card, controlClass, sectionHeadClass } from '../components/ui'
+import { getAiBriefing, getSos } from '../api/client'
+import type { AiBriefing, BriefingAlert, MetricRow, PropertyInfo, SosReport } from '../api/types'
+import { Badge, Card, controlClass, sectionHeadClass, type BadgeTone } from '../components/ui'
 import BarGradients from '../components/BarGradients'
 import { barFill, barRampCss, barWidth, topRoundedBar } from '../lib/chartBars'
-import { BanknoteIcon, ClockIcon, ReportsIcon, UploadIcon } from '../components/icons'
+import {
+  AlertIcon,
+  BanknoteIcon,
+  BuildingIcon,
+  ClockIcon,
+  CoverageIcon,
+  LayersIcon,
+  ReportsIcon,
+  SparklesIcon,
+} from '../components/icons'
 import { useAuth } from '../auth/authContext'
+import { useAiDrawer } from '../lib/aiDrawerContext'
 import { useGlobalProperty } from '../lib/propertyContext'
 import { badgeLabel, useChecklist } from '../lib/useChecklist'
 
@@ -85,6 +95,7 @@ function propertyDisplayName(p: PropertyInfo | undefined): string | null {
 type TrendPoint = { date: string; revenue: number | null; labor: number | null }
 
 function TrendChart({ points }: { points: TrendPoint[] }) {
+  const [activeIdx, setActiveIdx] = useState<number | null>(null)
   const W = 560
   const H = 210
   const PAD = { top: 12, right: 8, bottom: 26, left: 46 }
@@ -103,67 +114,134 @@ function TrendChart({ points }: { points: TrendPoint[] }) {
     .filter((s): s is string => s !== null)
     .map((coord, i) => `${i === 0 ? 'M' : 'L'}${coord}`)
     .join(' ')
+
+  const activePoint = activeIdx !== null ? points[activeIdx] : undefined
+  const laborPct =
+    activePoint !== undefined &&
+    activePoint.revenue !== null &&
+    activePoint.revenue > 0 &&
+    activePoint.labor !== null
+      ? ((activePoint.labor / activePoint.revenue) * 100).toFixed(1)
+      : null
+  const tooltipLeftPct =
+    activeIdx !== null ? ((PAD.left + activeIdx * step + step / 2) / W) * 100 : 50
+
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Daily revenue and estimated labor cost, last 14 days">
-      <BarGradients prefix="trend" colors={['var(--color-chart-1)']} />
-      {gridVals.map((v) => (
-        <g key={v}>
-          <line x1={PAD.left} x2={W - PAD.right} y1={y(v)} y2={y(v)} className="stroke-line" strokeWidth="1" />
-          <text x={PAD.left - 6} y={y(v) + 3.5} textAnchor="end" className="fill-ink-faint text-[10px] tabular-nums">
-            {v >= 1000 ? `${Math.round(v / 1000)}k` : Math.round(v)}
-          </text>
-        </g>
-      ))}
-      <line x1={PAD.left} x2={W - PAD.right} y1={PAD.top + innerH} y2={PAD.top + innerH} className="stroke-line-strong" strokeWidth="1" />
-      {points.map((p, i) => {
-        const cx = PAD.left + i * step + step / 2
-        const label = p.date.slice(5).replace('-', '/')
-        return (
-          <g key={p.date}>
-            {p.revenue !== null && (
-              <path
-                d={topRoundedBar(
-                  cx - barW / 2,
-                  y(p.revenue),
-                  barW,
-                  Math.max(2, PAD.top + innerH - y(p.revenue)),
-                )}
-                fill={barFill('trend', 'var(--color-chart-1)')}
-              >
-                <title>{`${p.date} · revenue ${money2.format(p.revenue)}`}</title>
-              </path>
+    <div className="relative" onMouseLeave={() => setActiveIdx(null)}>
+      {activePoint !== undefined && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{ left: `${Math.min(78, Math.max(22, tooltipLeftPct))}%` }}
+          className="pointer-events-none absolute top-1 z-10 -translate-x-1/2 rounded-lg border border-line bg-surface-raised/95 px-3 py-2 text-xs shadow-card backdrop-blur"
+        >
+          <p className="font-semibold tabular-nums text-ink">{activePoint.date}</p>
+          <div className="mt-1 flex flex-col gap-0.5 tabular-nums text-ink-muted">
+            <span className="flex items-center justify-between gap-4">
+              <span>Revenue</span>
+              <strong className="font-semibold text-ink">
+                {activePoint.revenue === null ? 'No data' : money2.format(activePoint.revenue)}
+              </strong>
+            </span>
+            <span className="flex items-center justify-between gap-4">
+              <span>Labor (est)</span>
+              <strong className="font-semibold text-ink">
+                {activePoint.labor === null ? '—' : money2.format(activePoint.labor)}
+              </strong>
+            </span>
+            {laborPct !== null && (
+              <span className="flex items-center justify-between gap-4 border-t border-line pt-0.5">
+                <span>Labor %</span>
+                <strong className="font-semibold text-accent-ink">{laborPct}%</strong>
+              </span>
             )}
-            {p.revenue === null && (
-              <circle cx={cx} cy={PAD.top + innerH - 3} r="1.5" className="fill-ink-faint">
-                <title>{`${p.date} · no data`}</title>
-              </circle>
-            )}
-            {i % 2 === points.length % 2 && (
-              <text x={cx} y={H - 8} textAnchor="middle" className="fill-ink-faint text-[9.5px] tabular-nums">
-                {label}
-              </text>
-            )}
+          </div>
+        </div>
+      )}
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className="w-full"
+        role="img"
+        aria-label="Daily revenue and estimated labor cost, last 14 days"
+      >
+        <BarGradients prefix="trend" colors={['var(--color-chart-1)']} />
+        {gridVals.map((v) => (
+          <g key={v}>
+            <line x1={PAD.left} x2={W - PAD.right} y1={y(v)} y2={y(v)} className="stroke-line" strokeWidth="1" />
+            <text x={PAD.left - 6} y={y(v) + 3.5} textAnchor="end" className="fill-ink-faint text-[10px] tabular-nums">
+              {v >= 1000 ? `${Math.round(v / 1000)}k` : Math.round(v)}
+            </text>
           </g>
-        )
-      })}
-      {laborPath !== '' && (
-        <path d={laborPath} fill="none" strokeWidth="2" strokeDasharray="5 4" strokeLinecap="round" className="stroke-chart-2" />
-      )}
-      {points.map(
-        (p, i) =>
-          p.labor !== null && (
-            <circle
-              key={`l-${p.date}`}
-              cx={PAD.left + i * step + step / 2}
-              cy={y(p.labor)}
-              r="3"
-              className="fill-chart-2"
+        ))}
+        <line x1={PAD.left} x2={W - PAD.right} y1={PAD.top + innerH} y2={PAD.top + innerH} className="stroke-line-strong" strokeWidth="1" />
+        {points.map((p, i) => {
+          const cx = PAD.left + i * step + step / 2
+          const label = p.date.slice(5).replace('-', '/')
+          const isActive = activeIdx === i
+          return (
+            <g
+              key={p.date}
+              tabIndex={0}
+              onMouseEnter={() => setActiveIdx(i)}
+              onFocus={() => setActiveIdx(i)}
+              onBlur={() => setActiveIdx((cur) => (cur === i ? null : cur))}
+              className="cursor-pointer focus:outline-none"
             >
-              <title>{`${p.date} · est labor ${money2.format(p.labor)}`}</title>
-            </circle>
-          ),
-      )}
-    </svg>
+              <rect
+                x={PAD.left + i * step}
+                y={PAD.top}
+                width={step}
+                height={innerH}
+                fill={isActive ? 'var(--color-accent-soft)' : 'transparent'}
+                opacity={isActive ? 0.45 : 0}
+                rx={4}
+              />
+              {p.revenue !== null && (
+                <path
+                  d={topRoundedBar(
+                    cx - barW / 2,
+                    y(p.revenue),
+                    barW,
+                    Math.max(2, PAD.top + innerH - y(p.revenue)),
+                  )}
+                  fill={barFill('trend', 'var(--color-chart-1)')}
+                  opacity={activeIdx === null || isActive ? 1 : 0.72}
+                >
+                  <title>{`${p.date} · revenue ${money2.format(p.revenue)}`}</title>
+                </path>
+              )}
+              {p.revenue === null && (
+                <circle cx={cx} cy={PAD.top + innerH - 3} r="1.5" className="fill-ink-faint">
+                  <title>{`${p.date} · no data`}</title>
+                </circle>
+              )}
+              {i % 2 === points.length % 2 && (
+                <text x={cx} y={H - 8} textAnchor="middle" className="fill-ink-faint text-[9.5px] tabular-nums">
+                  {label}
+                </text>
+              )}
+            </g>
+          )
+        })}
+        {laborPath !== '' && (
+          <path d={laborPath} fill="none" strokeWidth="2" strokeDasharray="5 4" strokeLinecap="round" className="pointer-events-none stroke-chart-2" />
+        )}
+        {points.map(
+          (p, i) =>
+            p.labor !== null && (
+              <circle
+                key={`l-${p.date}`}
+                cx={PAD.left + i * step + step / 2}
+                cy={y(p.labor)}
+                r={activeIdx === i ? '4.5' : '3'}
+                className="pointer-events-none fill-chart-2"
+              >
+                <title>{`${p.date} · est labor ${money2.format(p.labor)}`}</title>
+              </circle>
+            ),
+        )}
+      </svg>
+    </div>
   )
 }
 
@@ -401,6 +479,180 @@ function SetupCard() {
   )
 }
 
+// --- owner morning briefing & anomaly radar ----------------------------------
+
+function alertSeverityMeta(severity: BriefingAlert['severity']): {
+  tone: BadgeTone
+  border: string
+  label: string
+} {
+  if (severity === 'critical') {
+    return { tone: 'danger', border: 'border-l-danger-red', label: 'Critical' }
+  }
+  if (severity === 'warning') {
+    return { tone: 'warn', border: 'border-l-warn-amber', label: 'Watch' }
+  }
+  if (severity === 'positive') {
+    return { tone: 'ok', border: 'border-l-ok-green', label: 'Positive' }
+  }
+  return { tone: 'info', border: 'border-l-info-blue', label: 'Insight' }
+}
+
+function parseBriefingLink(deepLink: string): { to: string; search?: Record<string, string> } {
+  const [rawPath, qs] = deepLink.split('?')
+  const to = rawPath !== undefined && rawPath.startsWith('/') ? rawPath : '/dashboard'
+  if (qs === undefined || qs === '') return { to }
+  const search: Record<string, string> = {}
+  const params = new URLSearchParams(qs)
+  params.forEach((v, k) => {
+    search[k] = v
+  })
+  return { to, search }
+}
+
+function MorningBriefingCard({
+  briefing,
+  onAsk,
+}: {
+  briefing: AiBriefing
+  onAsk: (prompt: string) => void
+}) {
+  const providerBadge: { text: string; tone: BadgeTone } =
+    briefing.provider_mode === 'gemini'
+      ? { text: 'Gemini · Grounded', tone: 'info' }
+      : briefing.provider_mode === 'deterministic_fallback'
+        ? { text: 'Deterministic Fallback', tone: 'warn' }
+        : { text: 'Deterministic Engine', tone: 'neutral' }
+
+  return (
+    <Card
+      role="region"
+      aria-label="Owner Morning Briefing"
+      className="border-accent/25 bg-surface-raised"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent-ink">
+            <SparklesIcon width={18} height={18} />
+          </span>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className={sectionHeadClass}>Owner Morning Briefing &amp; Anomaly Radar</h2>
+              <Badge tone={providerBadge.tone}>{providerBadge.text}</Badge>
+              {briefing.disclosure_redacted && (
+                <Badge tone="info">
+                  <span className="inline-flex items-center gap-1">
+                    <CoverageIcon width={12} height={12} />
+                    ADR-006 Protected
+                  </span>
+                </Badge>
+              )}
+            </div>
+            <p className="mt-1.5 text-base font-semibold tracking-tight text-ink">
+              {briefing.headline}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() =>
+            onAsk(
+              `Walk me through today's morning briefing for ${briefing.property_id} as of ${briefing.as_of_date} and what needs attention first.`,
+            )
+          }
+          className="inline-flex items-center gap-1.5 rounded-control border border-accent/40 bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent hover:text-accent-contrast"
+        >
+          <SparklesIcon width={14} height={14} />
+          Ask AI about briefing
+        </button>
+      </div>
+
+      {briefing.provider_warning !== null && (
+        <div className="mt-3 flex items-center gap-2 rounded-lg border border-warn-amber/30 bg-warn-amber-soft px-3 py-2 text-xs text-warn-amber">
+          <AlertIcon width={14} height={14} className="shrink-0" />
+          <span>{briefing.provider_warning}</span>
+        </div>
+      )}
+
+      <p className="mt-3 text-sm leading-relaxed text-ink-muted">{briefing.narrative}</p>
+
+      {briefing.highlights.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {briefing.highlights.map((h) => {
+            const toneClass =
+              h.tone === 'positive'
+                ? 'border-ok-green/30 bg-ok-green-soft text-ok-green'
+                : h.tone === 'warning'
+                  ? 'border-warn-amber/30 bg-warn-amber-soft text-warn-amber'
+                  : h.tone === 'critical'
+                    ? 'border-danger-red/30 bg-danger-red-soft text-danger-red'
+                    : 'border-line bg-surface text-ink'
+            return (
+              <span
+                key={h.label}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs ${toneClass}`}
+              >
+                <span className="opacity-80">{h.label}:</span>
+                <strong className="font-semibold tabular-nums">{h.value}</strong>
+              </span>
+            )
+          })}
+        </div>
+      )}
+
+      {briefing.alerts.length > 0 && (
+        <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {briefing.alerts.map((alert) => {
+            const meta = alertSeverityMeta(alert.severity)
+            const link = parseBriefingLink(alert.deep_link)
+            return (
+              <div
+                key={alert.id}
+                className={`flex flex-col justify-between gap-2.5 rounded-xl border border-line border-l-4 ${meta.border} bg-surface p-3.5`}
+              >
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <Badge tone={meta.tone}>{meta.label}</Badge>
+                      <span className="text-[11px] font-medium uppercase tracking-wide text-ink-faint">
+                        {alert.category}
+                      </span>
+                    </div>
+                    {alert.metric_label !== null && (
+                      <span className="rounded bg-surface-raised px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-ink">
+                        {alert.metric_label}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-2 text-sm font-semibold text-ink">{alert.title}</p>
+                  <p className="mt-1 text-xs leading-relaxed text-ink-muted">{alert.detail}</p>
+                </div>
+                <div className="flex items-center justify-between gap-2 border-t border-line pt-2 text-xs">
+                  <Link
+                    to={link.to as '/dashboard'}
+                    search={link.search as never}
+                    className="font-medium text-accent hover:underline"
+                  >
+                    Inspect details →
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => onAsk(alert.ask_prompt)}
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold text-accent-ink hover:bg-accent-soft"
+                  >
+                    <SparklesIcon width={12} height={12} />
+                    Ask AI
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </Card>
+  )
+}
+
 // --- page -------------------------------------------------------------------
 
 const TREND_DAYS = 14
@@ -408,6 +660,7 @@ const TREND_DAYS = 14
 export default function DashboardPage() {
   const { user } = useAuth()
   const username = user?.profile.preferred_username
+  const { openAskDrawer } = useAiDrawer()
   // Property is GLOBAL (top-bar selector); only the date is page-local.
   const { property, selected } = useGlobalProperty()
   const [pickedDate, setPickedDate] = useState<string | undefined>(undefined)
@@ -417,9 +670,20 @@ export default function DashboardPage() {
     setSlot(document.getElementById('topbar-slot'))
   }, [])
 
-  const date = pickedDate ?? todayIso()
+  // Default to the property's latest available business date so first load
+  // lands directly on live numbers instead of an empty "today".
+  const date = pickedDate ?? selected?.last_date ?? todayIso()
+  const isLatestClosed = selected !== undefined && date === selected.last_date
 
   const ready = property !== undefined
+
+  const briefingQuery = useQuery({
+    queryKey: ['ai-briefing', property, date],
+    queryFn: () => getAiBriefing({ property_id: property!, date }),
+    enabled: ready,
+    retry: false,
+    staleTime: 60_000,
+  })
 
   const dayQuery = useQuery({
     queryKey: ['sos', property, date],
@@ -511,36 +775,57 @@ export default function DashboardPage() {
       {slot !== null && createPortal(filters, slot)}
 
       {/* hero */}
-      <div className="dash-hero flex flex-wrap items-start justify-between gap-8 rounded-2xl px-8 py-10 text-white shadow-card">
+      <div className="dash-hero flex flex-wrap items-start justify-between gap-8 rounded-2xl px-8 py-9 text-white shadow-card">
         <div className="min-w-0 flex-1">
-        <span className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/15 px-4 py-1.5 text-sm font-semibold backdrop-blur">
-          <span aria-hidden="true">👋</span>
-          {greeting()}
-          {username === undefined ? '' : `, ${username}`}
-        </span>
-        <h1 className="mt-4 text-3xl font-bold tracking-tight">
-          {propertyDisplayName(selected) ?? 'Hotel overview'}
-        </h1>
-        <p className="mt-2 max-w-2xl text-[15px] text-white/85">
-          Business date {date}. Revenue, occupancy, and labor at a glance, with the full statement
-          one click away.
-        </p>
-        <div className="mt-6 flex flex-wrap gap-2.5">
-          <Link
-            to="/sos"
-            search={{ property, date }}
-            className="rounded-full bg-white px-5 py-2.5 text-sm font-semibold text-indigo-700 shadow-sm transition-colors hover:bg-indigo-50"
-          >
-            View statement
-          </Link>
-          <Link
-            to="/upload"
-            className="flex items-center gap-2 rounded-full border border-white/40 bg-white/10 px-5 py-2.5 text-sm font-semibold text-white backdrop-blur transition-colors hover:bg-white/20"
-          >
-            <UploadIcon width={15} height={15} />
-            Upload report
-          </Link>
-        </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3.5 py-1 text-xs font-semibold tracking-wide text-white/95 backdrop-blur">
+              Executive Overview
+              {selected !== undefined ? ` · ${selected.property_id}` : ''}
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/30 bg-amber-400/15 px-3 py-1 font-mono text-xs font-medium text-amber-100 backdrop-blur">
+              <span aria-hidden="true" className="inline-block size-1.5 rounded-full bg-amber-300" />
+              {isLatestClosed ? 'Latest closed' : 'Business date'} · {date}
+            </span>
+          </div>
+          <h1 className="mt-4 text-3xl font-bold tracking-tight">
+            {propertyDisplayName(selected) ?? 'Hotel overview'}
+          </h1>
+          <p className="mt-2 max-w-2xl text-[15px] text-white/80">
+            {greeting()}
+            {username === undefined ? '' : `, ${username}`}. Daily operating revenue, occupancy,
+            labor productivity, and AI-monitored covenant signals in one view.
+          </p>
+          <div className="mt-6 flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              onClick={() => openAskDrawer()}
+              className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 shadow-sm transition-colors hover:bg-indigo-50"
+            >
+              <SparklesIcon width={15} height={15} className="text-indigo-600" />
+              Ask AI
+            </button>
+            <Link
+              to="/portfolio"
+              className="inline-flex items-center gap-2 rounded-full border border-white/30 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur transition-colors hover:bg-white/20"
+            >
+              <BuildingIcon width={15} height={15} />
+              Portfolio
+            </Link>
+            <Link
+              to="/bridge"
+              className="inline-flex items-center gap-2 rounded-full border border-white/30 bg-white/10 px-4 py-2.5 text-sm font-semibold text-white backdrop-blur transition-colors hover:bg-white/20"
+            >
+              <LayersIcon width={15} height={15} />
+              GOP Bridge
+            </Link>
+            <Link
+              to="/sos"
+              search={{ property, date }}
+              className="inline-flex items-center rounded-full border border-white/25 bg-white/5 px-4 py-2.5 text-sm font-semibold text-white/95 backdrop-blur transition-colors hover:bg-white/15"
+            >
+              View statement
+            </Link>
+          </div>
         </div>
 
         <HeroPulse
@@ -557,6 +842,10 @@ export default function DashboardPage() {
       {/* Directly under the hero, above the KPI grid: a first-run operator has
           no KPIs yet, so a card below an empty grid is a card below the fold. */}
       <SetupCard />
+
+      {briefingQuery.data !== undefined && (
+        <MorningBriefingCard briefing={briefingQuery.data} onAsk={openAskDrawer} />
+      )}
 
       {ready && dayQuery.isError && (
         <Card className="flex flex-wrap items-center justify-between gap-3">

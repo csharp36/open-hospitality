@@ -126,9 +126,36 @@ export default function SosPage() {
       </Card>
 
       {sosParams === null ? (
-        <p className="text-sm text-ink-muted">
-          Pick {mode === 'single' ? 'a business date' : 'a date range'} to view the statement.
-        </p>
+        <Card className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-medium text-ink">
+              Pick {mode === 'single' ? 'a business date' : 'a date range'} to view the statement.
+            </p>
+            {selected !== undefined && (
+              <p className="mt-0.5 text-xs text-ink-muted">
+                Available for {selected.property_id}: {selected.first_date} to {selected.last_date}.
+              </p>
+            )}
+          </div>
+          {selected !== undefined && (
+            <button
+              type="button"
+              onClick={() => {
+                if (mode === 'single') {
+                  updateSearch({ date: selected.last_date, from: undefined, to: undefined })
+                } else {
+                  const monthStart = `${selected.last_date.slice(0, 7)}-01`
+                  const fromDate =
+                    selected.first_date > monthStart ? selected.first_date : monthStart
+                  updateSearch({ date: undefined, from: fromDate, to: selected.last_date })
+                }
+              }}
+              className="rounded-control bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-contrast transition-opacity hover:opacity-90"
+            >
+              Load latest ({selected.last_date})
+            </button>
+          )}
+        </Card>
       ) : (
         <>
           {sosQuery.isPending && <p className="text-sm text-ink-muted">Loading statement…</p>}

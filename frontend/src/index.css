@@ -157,45 +157,44 @@
 }
 
 @layer components {
-  /* Dashboard hero: a LIVE liquid mesh. A blurred oversized color layer
-     (blue, violet, green, amber, cyan, pink fields) slowly rotates and
-     breathes behind the content, so every hue sweeps across the whole bar —
-     nothing is pinned to a corner. A soft dark veil keeps the white copy
-     readable wherever the colors happen to be. Identical in both themes:
-     it's the one vivid element on the page. */
+  /* Dashboard hero: refined institutional Midnight Slate -> Royal Indigo
+     luminous gradient with a subtle warm hospitality terracotta/amber glow.
+     Identical in both themes so it anchors the executive overview with calm
+     authority rather than neon noise. */
   .dash-hero {
     position: relative;
     isolation: isolate;
     overflow: hidden;
-    background: #4f56d3;
+    background: linear-gradient(125deg, #141937 0%, #1e2352 46%, #272b6f 100%);
   }
   .dash-hero::before {
     content: '';
     position: absolute;
     z-index: -2;
-    inset: -70%;
+    inset: -35%;
     background:
-      radial-gradient(32% 28% at 22% 30%, #3b5bdb 0%, transparent 62%),
-      radial-gradient(28% 30% at 72% 22%, #0ca678 0%, transparent 60%),
-      radial-gradient(26% 26% at 46% 68%, #f5b301 0%, transparent 58%),
-      radial-gradient(30% 30% at 86% 70%, #f06595 0%, transparent 62%),
-      radial-gradient(24% 26% at 56% 34%, #66d9e8 0%, transparent 58%),
-      radial-gradient(30% 28% at 16% 76%, #9775fa 0%, transparent 62%),
-      linear-gradient(120deg, #4263eb 0%, #9775fa 50%, #f783ac 100%);
-    filter: blur(44px) saturate(1.2);
-    animation: dash-hero-flow 9s ease-in-out infinite alternate;
+      radial-gradient(42% 48% at 16% 24%, rgba(79, 70, 229, 0.42) 0%, transparent 68%),
+      radial-gradient(36% 42% at 84% 18%, rgba(194, 109, 74, 0.28) 0%, transparent 64%),
+      radial-gradient(34% 38% at 68% 84%, rgba(217, 119, 6, 0.22) 0%, transparent 62%),
+      radial-gradient(38% 40% at 38% 72%, rgba(55, 65, 168, 0.34) 0%, transparent 65%);
+    filter: blur(36px);
+    animation: dash-hero-flow 16s ease-in-out infinite alternate;
   }
   .dash-hero::after {
     content: '';
     position: absolute;
     z-index: -1;
     inset: 0;
-    background: linear-gradient(95deg, rgba(20, 16, 52, 0.45), rgba(20, 16, 52, 0.12) 55%, transparent);
+    background: linear-gradient(
+      100deg,
+      rgba(12, 16, 38, 0.52) 0%,
+      rgba(20, 25, 55, 0.22) 56%,
+      rgba(194, 109, 74, 0.08) 100%
+    );
   }
   @keyframes dash-hero-flow {
-    0%   { transform: rotate(0deg) scale(1); }
-    50%  { transform: rotate(95deg) scale(1.18); }
-    100% { transform: rotate(185deg) scale(1); }
+    0%   { transform: translate3d(0, 0, 0) scale(1); }
+    100% { transform: translate3d(-2%, 2%, 0) scale(1.06); }
   }
   @media (prefers-reduced-motion: reduce) {
     .dash-hero::before { animation: none; }

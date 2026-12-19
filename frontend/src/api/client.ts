@@ -4,6 +4,10 @@
 
 import type {
   AdrRoomBasis,
+  AiAskRequest,
+  AiAskResponse,
+  AiBriefing,
+  AiStatus,
   ApAgingResponse,
   ApBill,
   ApVendor,
@@ -2002,4 +2006,31 @@ export async function dispatchDailyDigest(body: {
   if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
   if (!res.ok) await raiseApiError(res)
   return res.json() as Promise<{ dispatched_count: number; deliveries: NotificationDelivery[] }>
+}
+
+// --- AI Owner Copilot & Morning Briefing (OH-21) -----------------------------
+
+export function getAiStatus(): Promise<AiStatus> {
+  return getJson('/api/ai/status')
+}
+
+export function getAiBriefing(params: {
+  property_id: string
+  date?: string
+}): Promise<AiBriefing> {
+  return getJson('/api/ai/briefing', {
+    property_id: params.property_id,
+    date: params.date,
+  })
+}
+
+export async function postAiAsk(body: AiAskRequest): Promise<AiAskResponse> {
+  const res = await fetch('/api/ai/ask', {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<AiAskResponse>
 }

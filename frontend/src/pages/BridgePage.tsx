@@ -30,6 +30,288 @@ function fmtDscr(v: string | null): string {
   return `${n.toFixed(2)}x`
 }
 
+function fmtCompactMoney(n: number): string {
+  const sign = n < 0 ? '-' : ''
+  const abs = Math.abs(n)
+  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(1)}M`
+  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(1)}k`
+  return `${sign}$${Math.round(abs)}`
+}
+
+type WaterfallStep = {
+  key: string
+  label: string
+  value: number
+  start: number
+  end: number
+  kind: 'subtotal' | 'deduction' | 'final'
+}
+
+function GopWaterfallChart({ summary }: { summary: GopBridgeResponse['summary'] }) {
+  const gop = summary.gop !== null ? Number(summary.gop) : null
+  if (gop === null || !Number.isFinite(gop)) return null
+
+  const mgmt = Math.abs(Number(summary.management_fees ?? 0))
+  const fixed = Math.abs(Number(summary.fixed_charges ?? 0))
+  const ebitda = summary.ebitda !== null ? Number(summary.ebitda) : gop - mgmt - fixed
+  const ffe = Math.abs(Number(summary.ffe_reserve ?? 0))
+  const noi = summary.noi !== null ? Number(summary.noi) : ebitda - ffe
+  const interest = Math.abs(Number(summary.interest_expense ?? 0))
+  const depr = Math.abs(Number(summary.depreciation ?? 0))
+  const netIncome = summary.net_income !== null ? Number(summary.net_income) : noi - interest - depr
+
+  const steps: WaterfallStep[] = [
+    { key: 'gop', label: 'GOP', value: gop, start: 0, end: gop, kind: 'subtotal' },
+    { key: 'mgmt', label: 'Mgmt Fees', value: -mgmt, start: gop, end: gop - mgmt, kind: 'deduction' },
+    {
+      key: 'fixed',
+      label: 'Fixed Chg',
+      value: -fixed,
+      start: gop - mgmt,
+      end: ebitda,
+      kind: 'deduction',
+    },
+    { key: 'ebitda', label: 'EBITDA', value: ebitda, start: 0, end: ebitda, kind: 'subtotal' },
+    { key: 'ffe', label: 'FF&E Res', value: -ffe, start: ebitda, end: noi, kind: 'deduction' },
+    { key: 'noi', label: 'NOI', value: noi, start: 0, end: noi, kind: 'subtotal' },
+    {
+      key: 'interest',
+      label: 'Interest',
+      value: -interest,
+      start: noi,
+      end: noi - interest,
+      kind: 'deduction',
+    },
+    {
+      key: 'depr',
+      label: 'Depr.',
+      value: -depr,
+      start: noi - interest,
+      end: netIncome,
+      kind: 'deduction',
+    },
+    { key: 'net', label: 'Net Income', value: netIncome, start: 0, end: netIncome, kind: 'final' },
+  ]
+
+  const allVals = [0, ...steps.flatMap((st) => [st.start, st.end])]
+  const rawMax = Math.max(...allVals, 1)
+  const rawMin = Math.min(...allVals, 0)
+  const pad = Math.max((rawMax - rawMin) * 0.16, 1)
+  const yMax = rawMax + pad
+  const yMin = rawMin < 0 ? rawMin - pad : 0
+  const span = Math.max(1, yMax - yMin)
+
+  const W = 760
+  const H = 228
+  const PAD = { top: 24, right: 16, bottom: 32, left: 56 }
+  const innerW = W - PAD.left - PAD.right
+  const innerH = H - PAD.top - PAD.bottom
+  const toY = (v: number) => PAD.top + ((yMax - v) / span) * innerH
+  const zeroY = toY(0)
+  const colW = innerW / steps.length
+  const barW = Math.min(52, colW * 0.62)
+
+  const gridTicks = [yMax * 0.85, yMax * 0.45, 0].filter((v, idx, arr) =>
+    arr.findIndex((x) => Math.abs(x - v) < span * 0.1) === idx,
+  )
+
+  const fillFor = (st: WaterfallStep) => {
+    if (st.kind === 'final') {
+      return st.value >= 0 ? 'var(--color-ok-green)' : 'var(--color-danger-red)'
+    }
+    if (st.kind === 'subtotal') {
+      return st.key === 'noi' ? 'var(--color-ok-green)' : 'var(--color-accent)'
+    }
+    return st.key === 'interest' || st.key === 'mgmt'
+      ? 'var(--color-danger-red)'
+      : 'var(--color-warn-amber)'
+  }
+
+  return (
+    <div className="mb-5 rounded-xl border border-line bg-surface p-4">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+          Below-GOP Flow Bridge
+        </span>
+        <div className="flex flex-wrap items-center gap-3 text-[11px] text-ink-muted">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block size-2.5 rounded-sm bg-accent" />
+            Subtotal
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block size-2.5 rounded-sm bg-ok-green" />
+            NOI / Net Income
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block size-2.5 rounded-sm bg-danger-red" />
+            Fees &amp; Interest
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block size-2.5 rounded-sm bg-warn-amber" />
+            Fixed / Reserves / Depr
+          </span>
+        </div>
+      </div>
+
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className="w-full"
+        role="img"
+        aria-label="GOP to Net Income waterfall chart"
+      >
+        {gridTicks.map((tick) => (
+          <g key={tick}>
+            <line
+              x1={PAD.left}
+              x2={W - PAD.right}
+              y1={toY(tick)}
+              y2={toY(tick)}
+              className={tick === 0 ? 'stroke-line-strong' : 'stroke-line'}
+              strokeWidth={tick === 0 ? 1.2 : 1}
+              strokeDasharray={tick === 0 ? undefined : '3 3'}
+            />
+            <text
+              x={PAD.left - 8}
+              y={toY(tick) + 3.5}
+              textAnchor="end"
+              className="fill-ink-faint text-[10px] tabular-nums"
+            >
+              {fmtCompactMoney(tick)}
+            </text>
+          </g>
+        ))}
+
+        {steps.map((st, i) => {
+          const cx = PAD.left + i * colW + colW / 2
+          const x = cx - barW / 2
+          const topVal = Math.max(st.start, st.end)
+          const botVal = Math.min(st.start, st.end)
+          const yTop = toY(topVal)
+          const yBot = toY(botVal)
+          const h = Math.max(3, yBot - yTop)
+          const next = steps[i + 1]
+          const nextX = next !== undefined ? PAD.left + (i + 1) * colW + colW / 2 - barW / 2 : 0
+          const connectorY = toY(st.end)
+          const labelY = st.value >= 0 ? yTop - 6 : Math.min(H - PAD.bottom - 2, yBot + 12)
+
+          return (
+            <g key={st.key}>
+              {next !== undefined && (
+                <line
+                  x1={x + barW}
+                  x2={nextX}
+                  y1={connectorY}
+                  y2={connectorY}
+                  className="stroke-line-strong"
+                  strokeWidth="1"
+                  strokeDasharray="3 2"
+                />
+              )}
+              <rect
+                x={x}
+                y={yTop}
+                width={barW}
+                height={h}
+                rx={4}
+                fill={fillFor(st)}
+                opacity={st.kind === 'deduction' ? 0.88 : 1}
+              >
+                <title>{`${st.label}: ${fmtMoney(String(st.value))}`}</title>
+              </rect>
+              <text
+                x={cx}
+                y={Math.max(12, labelY)}
+                textAnchor="middle"
+                className="fill-ink text-[10px] font-semibold tabular-nums"
+              >
+                {fmtCompactMoney(st.value)}
+              </text>
+              <text
+                x={cx}
+                y={H - 10}
+                textAnchor="middle"
+                className="fill-ink-muted text-[10px] font-medium"
+              >
+                {st.label}
+              </text>
+            </g>
+          )
+        })}
+        <line
+          x1={PAD.left}
+          x2={W - PAD.right}
+          y1={zeroY}
+          y2={zeroY}
+          className="stroke-line-strong"
+          strokeWidth="1"
+        />
+      </svg>
+    </div>
+  )
+}
+
+function DscrCovenantGauge({
+  dscr,
+  covenant,
+  status,
+}: {
+  dscr: string | null
+  covenant: string | null
+  status: GopBridgeResponse['summary']['covenant_status']
+}) {
+  const actual = dscr !== null ? Number(dscr) : null
+  const floor = covenant !== null ? Number(covenant) : null
+  if (actual === null || !Number.isFinite(actual)) return null
+
+  const scaleMax = Math.max(2.5, actual * 1.25, floor !== null && Number.isFinite(floor) ? floor * 1.6 : 0)
+  const actualPct = Math.max(0, Math.min(100, (actual / scaleMax) * 100))
+  const floorPct =
+    floor !== null && Number.isFinite(floor) ? Math.max(0, Math.min(100, (floor / scaleMax) * 100)) : null
+  const headroom = floor !== null && Number.isFinite(floor) ? actual - floor : null
+
+  const fillClass =
+    status === 'compliant'
+      ? 'bg-ok-green'
+      : status === 'breach'
+        ? 'bg-danger-red'
+        : 'bg-accent'
+
+  return (
+    <div className="mt-2.5" aria-label="DSCR covenant headroom gauge">
+      <div className="relative h-2.5 w-full overflow-visible rounded-full bg-surface-sunken">
+        <div
+          className={`h-full rounded-full transition-all ${fillClass}`}
+          style={{ width: `${actualPct}%` }}
+        />
+        {floorPct !== null && (
+          <span
+            aria-hidden="true"
+            title={`Covenant floor ${fmtDscr(covenant)}`}
+            style={{ left: `${floorPct}%` }}
+            className="absolute -top-1 bottom-0 h-4 w-0.5 -translate-x-1/2 rounded-full bg-ink"
+          />
+        )}
+      </div>
+      <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] tabular-nums">
+        {covenant !== null ? (
+          <span className="text-ink-muted">Min covenant {fmtDscr(covenant)}</span>
+        ) : (
+          <span className="text-ink-muted">No floor set</span>
+        )}
+        {headroom !== null && (
+          <span
+            className={`font-semibold ${
+              headroom >= 0 ? 'text-ok-green' : 'text-danger-red'
+            }`}
+          >
+            {headroom >= 0 ? `+${headroom.toFixed(2)}x headroom` : `${headroom.toFixed(2)}x shortfall`}
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export default function BridgePage() {
   const { property, selected } = useGlobalProperty()
   const qc = useQueryClient()
@@ -295,10 +577,12 @@ function BridgeBody({
                   : 'No Covenant'}
             </Badge>
           </div>
-          <p className="mt-1 text-xl font-semibold text-ink">{fmtDscr(s.dscr)}</p>
-          {s.min_dscr_covenant && (
-            <p className="mt-1 text-xs text-ink-muted">Min covenant {fmtDscr(s.min_dscr_covenant)}</p>
-          )}
+          <p className="mt-1 text-xl font-bold tabular-nums text-ink">{fmtDscr(s.dscr)}</p>
+          <DscrCovenantGauge
+            dscr={s.dscr}
+            covenant={s.min_dscr_covenant}
+            status={s.covenant_status}
+          />
         </Card>
       </div>
 
@@ -311,35 +595,36 @@ function BridgeBody({
       {data.available && (
         <Card role="region" aria-label="gop bridge waterfall">
           <h2 className="mb-3 text-sm font-semibold text-ink">GOP-to-Net-Income Waterfall</h2>
+          <GopWaterfallChart summary={s} />
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b border-border text-xs text-ink-muted">
-                  <th className="py-1.5 pr-3 font-medium">USALI Line</th>
-                  <th className="py-1.5 pr-3 font-medium">Source</th>
-                  <th className="py-1.5 pr-3 text-right font-medium">Amount</th>
-                  <th className="py-1.5 text-right font-medium">% of Rev</th>
+                <tr className="border-b border-line text-[11px] uppercase tracking-wider text-ink-muted">
+                  <th className="py-2 pr-3 font-semibold">USALI Line</th>
+                  <th className="py-2 pr-3 font-semibold">Source</th>
+                  <th className="py-2 pr-3 text-right font-semibold">Amount</th>
+                  <th className="py-2 text-right font-semibold">% of Rev</th>
                 </tr>
               </thead>
               <tbody>
                 {data.lines.map((ln) => (
                   <tr
                     key={ln.key}
-                    className={`border-b border-border/60 ${
-                      ln.is_subtotal ? 'bg-surface-subtle/50 font-semibold' : ''
+                    className={`border-b border-line/70 transition-colors hover:bg-surface-sunken/40 ${
+                      ln.is_subtotal ? 'bg-surface-sunken/60 font-semibold' : ''
                     }`}
                   >
-                    <td className="py-1.5 pr-3 text-ink">
+                    <td className="py-2 pr-3 text-ink">
                       <div>{ln.label}</div>
                       {ln.definition && (
                         <div className="text-[11px] font-normal text-ink-muted">{ln.definition}</div>
                       )}
                     </td>
-                    <td className="py-1.5 pr-3 text-xs text-ink-muted">{ln.source}</td>
-                    <td className="py-1.5 pr-3 text-right font-mono text-xs text-ink">
+                    <td className="py-2 pr-3 text-xs text-ink-muted">{ln.source}</td>
+                    <td className="py-2 pr-3 text-right font-mono text-xs tabular-nums text-ink">
                       {fmtMoney(ln.amount)}
                     </td>
-                    <td className="py-1.5 text-right font-mono text-xs text-ink-muted">
+                    <td className="py-2 text-right font-mono text-xs tabular-nums text-ink-muted">
                       {ln.pct_of_revenue ? `${ln.pct_of_revenue}%` : '—'}
                     </td>
                   </tr>
@@ -354,7 +639,7 @@ function BridgeBody({
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold text-ink">Debt Schedule</h2>
-            <p className="text-xs text-ink-muted">
+            <p className="text-xs tabular-nums text-ink-muted">
               Total active balance: {fmtMoney(s.total_debt_balance)} · Window debt service:{' '}
               {fmtMoney(s.total_debt_service)}
             </p>
@@ -369,7 +654,7 @@ function BridgeBody({
         </div>
 
         {showDebtForm && (
-          <div className="mb-4 grid grid-cols-1 gap-3 rounded-lg border border-border p-3 sm:grid-cols-3">
+          <div className="mb-4 grid grid-cols-1 gap-3 rounded-lg border border-line p-3 sm:grid-cols-3">
             <input
               placeholder="Lender name"
               className={controlClass}
@@ -427,7 +712,7 @@ function BridgeBody({
             <div className="sm:col-span-3">
               <button
                 type="button"
-                className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-contrast disabled:opacity-50"
                 onClick={onAddTranche}
                 disabled={addingTranche}
               >
@@ -443,26 +728,26 @@ function BridgeBody({
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-border text-ink-muted">
-                  <th className="py-1.5 pr-3">Lender / Tranche</th>
-                  <th className="py-1.5 pr-3 text-right">Balance</th>
-                  <th className="py-1.5 pr-3 text-right">Monthly P&amp;I</th>
-                  <th className="py-1.5 pr-3">Maturity</th>
-                  <th className="py-1.5 text-right">Action</th>
+                <tr className="border-b border-line text-[11px] uppercase tracking-wider text-ink-muted">
+                  <th className="py-2 pr-3 font-semibold">Lender / Tranche</th>
+                  <th className="py-2 pr-3 text-right font-semibold">Balance</th>
+                  <th className="py-2 pr-3 text-right font-semibold">Monthly P&amp;I</th>
+                  <th className="py-2 pr-3 font-semibold">Maturity</th>
+                  <th className="py-2 text-right font-semibold">Action</th>
                 </tr>
               </thead>
               <tbody>
                 {data.debt_tranches.map((t) => (
-                  <tr key={t.tranche_id} className="border-b border-border/60">
-                    <td className="py-1.5 pr-3 font-medium text-ink">
+                  <tr key={t.tranche_id} className="border-b border-line/70 transition-colors hover:bg-surface-sunken/40">
+                    <td className="py-2 pr-3 font-medium text-ink">
                       {t.lender_name} — {t.tranche_name} {!t.is_active && '(inactive)'}
                     </td>
-                    <td className="py-1.5 pr-3 text-right font-mono">{fmtMoney(t.current_balance)}</td>
-                    <td className="py-1.5 pr-3 text-right font-mono">
+                    <td className="py-2 pr-3 text-right font-mono tabular-nums">{fmtMoney(t.current_balance)}</td>
+                    <td className="py-2 pr-3 text-right font-mono tabular-nums">
                       {fmtMoney(t.monthly_debt_service)}
                     </td>
-                    <td className="py-1.5 pr-3 font-mono text-ink-muted">{t.maturity_date}</td>
-                    <td className="py-1.5 text-right">
+                    <td className="py-2 pr-3 font-mono tabular-nums text-ink-muted">{t.maturity_date}</td>
+                    <td className="py-2 text-right">
                       {t.is_active && (
                         <button
                           type="button"
@@ -503,7 +788,7 @@ function BridgeBody({
               </button>
               <button
                 type="button"
-                className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                className="rounded-md bg-accent px-3 py-1.5 text-xs font-medium text-accent-contrast disabled:opacity-50"
                 onClick={onSaveCfg}
                 disabled={savingCfg}
               >
@@ -588,7 +873,7 @@ function SummaryTile({ label, value }: { label: string; value: string }) {
   return (
     <Card>
       <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">{label}</p>
-      <p className="mt-1 text-xl font-semibold text-ink">{value}</p>
+      <p className="mt-1 text-xl font-bold tabular-nums text-ink">{value}</p>
     </Card>
   )
 }

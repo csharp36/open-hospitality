@@ -245,11 +245,11 @@ function PerformanceBody({ data }: { data: PerformanceResponse }) {
             <p className="text-sm text-ink-muted">
               No operating expenses posted to the general ledger for this window. Approve vendor
               bills in{' '}
-              <Link to="/arap" className="text-brand-600 underline">
+              <Link to="/arap" className="text-accent underline">
                 AR / AP
               </Link>{' '}
               or post payroll accruals in{' '}
-              <Link to="/gl" className="text-brand-600 underline">
+              <Link to="/gl" className="text-accent underline">
                 General Ledger
               </Link>{' '}
               to compute GOPPAR and CPOR.
@@ -259,25 +259,25 @@ function PerformanceBody({ data }: { data: PerformanceResponse }) {
               <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-4">
                 <div>
                   <dt className="text-xs font-medium text-ink-muted">Gross Operating Profit</dt>
-                  <dd className="text-lg font-semibold text-ink">
+                  <dd className="text-lg font-bold tabular-nums text-ink">
                     {prof.gop_suppressed ? '—' : formatValue(prof.gop, 'money')}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-xs font-medium text-ink-muted">GOP Margin</dt>
-                  <dd className="text-lg font-semibold text-ink">
+                  <dd className="text-lg font-bold tabular-nums text-ink">
                     {prof.gop_suppressed ? '—' : formatValue(prof.gop_margin, 'pct')}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-xs font-medium text-ink-muted">Total CPOR</dt>
-                  <dd className="text-lg font-semibold text-ink">
+                  <dd className="text-lg font-bold tabular-nums text-ink">
                     {prof.gop_suppressed ? '—' : formatValue(prof.total_cpor, 'money')}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-xs font-medium text-ink-muted">Non-Labor Operating Expense</dt>
-                  <dd className="text-lg font-semibold text-ink">
+                  <dd className="text-lg font-bold tabular-nums text-ink">
                     {formatValue(prof.non_labor_operating_expenses, 'money')}
                   </dd>
                 </div>
@@ -291,40 +291,62 @@ function PerformanceBody({ data }: { data: PerformanceResponse }) {
                 </p>
               )}
 
-              {prof.expense_breakdown.length > 0 && (
-                <div className="mt-4 overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-sm">
-                    <thead>
-                      <tr className="border-b border-border text-xs text-ink-muted">
-                        <th className="py-1.5 pr-3 font-medium">Account</th>
-                        <th className="py-1.5 pr-3 font-medium">Category</th>
-                        <th className="py-1.5 pr-3 text-right font-medium">Expense</th>
-                        <th className="py-1.5 text-right font-medium">CPOR</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {prof.expense_breakdown.map((ln) => (
-                        <tr key={ln.account_code} className="border-b border-border/60">
-                          <td className="py-1.5 pr-3 font-mono text-xs text-ink">
-                            <Link to="/gl" className="hover:underline">
-                              {ln.account_code} — {ln.account_name}
-                            </Link>
-                          </td>
-                          <td className="py-1.5 pr-3 text-xs text-ink-muted">
-                            {ln.usali_major_category ?? 'Operating'}
-                          </td>
-                          <td className="py-1.5 pr-3 text-right font-mono text-xs text-ink">
-                            {formatValue(ln.amount, 'money')}
-                          </td>
-                          <td className="py-1.5 text-right font-mono text-xs text-ink">
-                            {formatValue(ln.cpor, 'money')}
-                          </td>
+              {prof.expense_breakdown.length > 0 && (() => {
+                const maxExp = Math.max(
+                  1,
+                  ...prof.expense_breakdown.map((x) => Math.abs(Number(x.amount) || 0)),
+                )
+                return (
+                  <div className="mt-4 overflow-x-auto">
+                    <table className="w-full border-collapse text-left text-sm">
+                      <thead>
+                        <tr className="border-b border-line text-[11px] uppercase tracking-wider text-ink-muted">
+                          <th className="py-2 pr-3 font-semibold">Account</th>
+                          <th className="py-2 pr-3 font-semibold">Category</th>
+                          <th className="py-2 pr-3 font-semibold">Share</th>
+                          <th className="py-2 pr-3 text-right font-semibold">Expense</th>
+                          <th className="py-2 text-right font-semibold">CPOR</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                      </thead>
+                      <tbody>
+                        {prof.expense_breakdown.map((ln) => {
+                          const amt = Math.abs(Number(ln.amount) || 0)
+                          const barPct = Math.max(4, Math.min(100, (amt / maxExp) * 100))
+                          return (
+                            <tr
+                              key={ln.account_code}
+                              className="border-b border-line/70 transition-colors hover:bg-surface-sunken/40"
+                            >
+                              <td className="py-2 pr-3 font-mono text-xs text-ink">
+                                <Link to="/gl" className="hover:text-accent hover:underline">
+                                  {ln.account_code} — {ln.account_name}
+                                </Link>
+                              </td>
+                              <td className="py-2 pr-3 text-xs text-ink-muted">
+                                {ln.usali_major_category ?? 'Operating'}
+                              </td>
+                              <td className="w-32 py-2 pr-3">
+                                <div className="h-2 w-full overflow-hidden rounded-full bg-surface-sunken">
+                                  <div
+                                    className="h-full rounded-full bg-accent"
+                                    style={{ width: `${barPct}%` }}
+                                  />
+                                </div>
+                              </td>
+                              <td className="py-2 pr-3 text-right font-mono text-xs tabular-nums text-ink">
+                                {formatValue(ln.amount, 'money')}
+                              </td>
+                              <td className="py-2 text-right font-mono text-xs tabular-nums text-ink">
+                                {formatValue(ln.cpor, 'money')}
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )
+              })()}
             </>
           )}
         </Card>
@@ -420,6 +442,38 @@ function PerformanceBody({ data }: { data: PerformanceResponse }) {
   )
 }
 
+function DeltaPill({
+  delta,
+  lowerIsBetter,
+}: {
+  delta: { text: string; positive: boolean | null }
+  lowerIsBetter: boolean
+}) {
+  if (delta.positive === null) {
+    return (
+      <span className="inline-flex items-center rounded-full bg-surface-sunken px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-ink-muted">
+        {delta.text}
+      </span>
+    )
+  }
+  const favorable = lowerIsBetter ? !delta.positive : delta.positive
+  const arrow = delta.positive ? '▲' : '▼'
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
+        favorable
+          ? 'bg-ok-green-soft text-ok-green'
+          : 'bg-danger-red-soft text-danger-red'
+      }`}
+    >
+      <span aria-hidden="true" className="text-[9px]">
+        {arrow}
+      </span>
+      {delta.text}
+    </span>
+  )
+}
+
 function KpiCard({
   label,
   value,
@@ -437,11 +491,6 @@ function KpiCard({
 }) {
   const pp = formatDelta(priorPeriod)
   const py = formatDelta(priorYear)
-  const deltaClass = (positive: boolean | null) => {
-    if (positive === null) return 'text-ink-muted'
-    const favorable = lowerIsBetter ? !positive : positive
-    return favorable ? 'text-ok-green' : 'text-danger-red'
-  }
 
   return (
     <Card role="region" aria-label={`${label} KPI`}>
@@ -449,15 +498,19 @@ function KpiCard({
         <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">{label}</p>
         {badge && <Badge tone="neutral">{badge}</Badge>}
       </div>
-      <p className="mt-1 text-2xl font-semibold text-ink">{value}</p>
-      <dl className="mt-3 flex flex-col gap-1 text-xs">
+      <p className="mt-1.5 text-2xl font-bold tabular-nums tracking-tight text-ink">{value}</p>
+      <dl className="mt-3 flex flex-col gap-1.5 text-xs">
         <div className="flex items-center justify-between">
           <dt className="text-ink-muted">vs prior period</dt>
-          <dd className={deltaClass(pp.positive)}>{pp.text}</dd>
+          <dd>
+            <DeltaPill delta={pp} lowerIsBetter={lowerIsBetter} />
+          </dd>
         </div>
         <div className="flex items-center justify-between">
           <dt className="text-ink-muted">vs prior year</dt>
-          <dd className={deltaClass(py.positive)}>{py.text}</dd>
+          <dd>
+            <DeltaPill delta={py} lowerIsBetter={lowerIsBetter} />
+          </dd>
         </div>
       </dl>
     </Card>

@@ -406,6 +406,11 @@ function BudgetWorkspace({
           )}
           {varianceQuery.data !== undefined && (
             <div className="flex flex-col gap-6">
+              <ExecutiveVarianceStrip
+                revenue={varianceQuery.data.totals.total_operating_revenue}
+                expenses={varianceQuery.data.totals.total_operating_expenses}
+                netContribution={varianceQuery.data.totals.net_operating_contribution}
+              />
               <VarianceTable
                 heading="Operating Statement (GL Accounts)"
                 rows={varianceQuery.data.money}
@@ -447,6 +452,106 @@ function BudgetWorkspace({
   )
 }
 
+function ExecutiveVarianceStrip({
+  revenue,
+  expenses,
+  netContribution,
+}: {
+  revenue: BudgetVarianceRow
+  expenses: BudgetVarianceRow
+  netContribution: BudgetVarianceRow
+}) {
+  const tiles = [
+    { title: 'Operating Revenue', row: revenue },
+    { title: 'Operating Expenses', row: expenses },
+    { title: 'Net Contribution', row: netContribution },
+  ]
+  return (
+    <div
+      role="region"
+      aria-label="Executive variance summary"
+      className="grid gap-3 md:grid-cols-3"
+    >
+      {tiles.map(({ title, row }) => {
+        const tone: BadgeTone =
+          row.favorable === true ? 'ok' : row.favorable === false ? 'danger' : 'neutral'
+        const statusText =
+          row.favorable === true
+            ? 'Favorable'
+            : row.favorable === false
+              ? 'Unfavorable'
+              : 'On plan'
+        return (
+          <div
+            key={title}
+            className="rounded-xl border border-line bg-surface p-3.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                {title}
+              </span>
+              <Badge tone={tone}>
+                {statusText}
+                {row.variance_pct !== null ? ` (${formatPct(row.variance_pct)})` : ''}
+              </Badge>
+            </div>
+            <p className="mt-1.5 text-xl font-bold tabular-nums text-ink">
+              {formatCellValue(row.actual, row.line_kind, row.line_code)}
+            </p>
+            <div className="mt-1 flex items-center justify-between text-xs tabular-nums text-ink-muted">
+              <span>
+                Budget {formatCellValue(row.budget, row.line_kind, row.line_code)}
+              </span>
+              <span className={`font-semibold ${varianceColor(row.favorable)}`}>
+                {formatCellValue(row.variance, row.line_kind, row.line_code)}
+              </span>
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function DivergingVarianceBar({
+  pctStr,
+  favorable,
+}: {
+  pctStr: string | null
+  favorable: boolean | null
+}) {
+  if (pctStr === null) return null
+  const val = Number(pctStr)
+  if (!Number.isFinite(val) || val === 0) {
+    return (
+      <div className="relative h-2 w-20 rounded-full bg-surface-sunken">
+        <span className="absolute left-1/2 top-0 h-full w-px bg-line-strong" />
+      </div>
+    )
+  }
+  const halfWidth = Math.min(50, Math.max(4, (Math.abs(val) / 25) * 50))
+  const barColor =
+    favorable === true
+      ? 'bg-ok-green'
+      : favorable === false
+        ? 'bg-danger-red'
+        : 'bg-accent'
+  const isRight = favorable === true || (favorable === null && val > 0)
+  return (
+    <div className="relative h-2 w-20 overflow-hidden rounded-full bg-surface-sunken">
+      <span className="absolute left-1/2 top-0 h-full w-px bg-line-strong" />
+      <span
+        className={`absolute top-0 h-full rounded-full ${barColor}`}
+        style={
+          isRight
+            ? { left: '50%', width: `${halfWidth}%` }
+            : { right: '50%', width: `${halfWidth}%` }
+        }
+      />
+    </div>
+  )
+}
+
 function VarianceTable({
   heading,
   rows,
@@ -462,49 +567,63 @@ function VarianceTable({
       <div className="overflow-x-auto">
         <table className={tableClass}>
           <thead>
-            <tr className="border-b border-line">
+            <tr className="border-b border-line text-[11px] uppercase tracking-wider">
               <th className={headCellClass}>Line</th>
               <th className={amountHeadClass}>Actual</th>
               <th className={amountHeadClass}>Budget</th>
               <th className={amountHeadClass}>Variance</th>
               <th className={amountHeadClass}>Var %</th>
+              <th className={`${headCellClass} pl-2 text-center`}>Signal</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={`${r.line_kind}:${r.line_code}`} className="border-b border-line">
+              <tr
+                key={`${r.line_kind}:${r.line_code}`}
+                className="border-b border-line/70 transition-colors hover:bg-surface-sunken/40"
+              >
                 <td className="py-2 pr-3 text-ink">{r.label}</td>
-                <td className="py-2 pr-2 text-right font-mono text-ink">
+                <td className="py-2 pr-2 text-right font-mono tabular-nums text-ink">
                   {formatCellValue(r.actual, r.line_kind, r.line_code)}
                 </td>
-                <td className="py-2 pr-2 text-right font-mono text-ink-muted">
+                <td className="py-2 pr-2 text-right font-mono tabular-nums text-ink-muted">
                   {formatCellValue(r.budget, r.line_kind, r.line_code)}
                 </td>
-                <td className={`py-2 pr-2 text-right font-mono ${varianceColor(r.favorable)}`}>
+                <td className={`py-2 pr-2 text-right font-mono tabular-nums ${varianceColor(r.favorable)}`}>
                   {formatCellValue(r.variance, r.line_kind, r.line_code)}
                 </td>
-                <td className={`py-2 pr-2 text-right font-mono ${varianceColor(r.favorable)}`}>
+                <td className={`py-2 pr-2 text-right font-mono tabular-nums ${varianceColor(r.favorable)}`}>
                   {formatPct(r.variance_pct)}
+                </td>
+                <td className="py-2 pl-2">
+                  <div className="flex justify-center">
+                    <DivergingVarianceBar pctStr={r.variance_pct} favorable={r.favorable} />
+                  </div>
                 </td>
               </tr>
             ))}
             {rollups.map((r) => (
               <tr
                 key={r.line_code}
-                className="border-b border-line bg-surface-sunken/50 font-semibold"
+                className="border-b border-line bg-surface-sunken/60 font-semibold"
               >
-                <td className="py-2 pr-3 text-ink">{r.label}</td>
-                <td className="py-2 pr-2 text-right font-mono text-ink">
+                <td className="py-2.5 pr-3 text-ink">{r.label}</td>
+                <td className="py-2.5 pr-2 text-right font-mono tabular-nums text-ink">
                   {formatCellValue(r.actual, r.line_kind, r.line_code)}
                 </td>
-                <td className="py-2 pr-2 text-right font-mono text-ink-muted">
+                <td className="py-2.5 pr-2 text-right font-mono tabular-nums text-ink-muted">
                   {formatCellValue(r.budget, r.line_kind, r.line_code)}
                 </td>
-                <td className={`py-2 pr-2 text-right font-mono ${varianceColor(r.favorable)}`}>
+                <td className={`py-2.5 pr-2 text-right font-mono tabular-nums ${varianceColor(r.favorable)}`}>
                   {formatCellValue(r.variance, r.line_kind, r.line_code)}
                 </td>
-                <td className={`py-2 pr-2 text-right font-mono ${varianceColor(r.favorable)}`}>
+                <td className={`py-2.5 pr-2 text-right font-mono tabular-nums ${varianceColor(r.favorable)}`}>
                   {formatPct(r.variance_pct)}
+                </td>
+                <td className="py-2.5 pl-2">
+                  <div className="flex justify-center">
+                    <DivergingVarianceBar pctStr={r.variance_pct} favorable={r.favorable} />
+                  </div>
                 </td>
               </tr>
             ))}
