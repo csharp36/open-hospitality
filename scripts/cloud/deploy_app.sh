@@ -219,6 +219,26 @@ APP_SECRETS+=",USALI_PROVISIONER_DB_PASSWORD=usali-provisioner-db-password:lates
 # day to discover the secret was never created.
 APP_SECRETS+=",USALI_EMAIL_INTAKE_SECRET=usali-email-intake-secret:latest"
 
+# OH-21 / OH-12: AI Copilot & Morning Briefing LLM provider (serving revision
+# only — the migrate/invite jobs never call an LLM). Mirrors SMTP_HOST: the
+# deploy SA (`usali-deployer`) holds no Secret Manager read IAM, so opt-in is
+# driven by the non-secret `LLM_PROVIDER=gemini` env var (GitHub repo variable
+# `DEMO_LLM_PROVIDER`) plus the `usali-gemini-api-key` secret mounted for
+# `usali-app`. Unset -> deploys cleanly in deterministic mode.
+LLM_PROVIDER="${LLM_PROVIDER:-}"
+LLM_MODEL="${LLM_MODEL:-gemini-2.5-flash}"
+APP_ENV="${COMMON_ENV},USALI_DB_USER=usali_app,USALI_PUBLIC_BASE_URL=https://${APP_HOST},USALI_OIDC_ISSUER=https://${AUTH_HOST}/realms/usali,USALI_OIDC_JWKS_URL=${AUTH_URL}/realms/usali/protocol/openid-connect/certs"
+if [[ "${LLM_PROVIDER}" == "gemini" ]]; then
+  APP_ENV+=",USALI_LLM_PROVIDER=gemini,USALI_LLM_MODEL=${LLM_MODEL}"
+  APP_SECRETS+=",USALI_LLM_API_KEY=usali-gemini-api-key:latest"
+  echo "AI Copilot: binding live Gemini (${LLM_MODEL}) from Secret Manager (usali-gemini-api-key)"
+else
+  APP_ENV+=",USALI_LLM_PROVIDER=deterministic"
+  echo "NOTE: LLM_PROVIDER unset -- deploying AI Copilot in deterministic mode."
+  echo "      To enable live Gemini prose, create 'usali-gemini-api-key' in Secret Manager,"
+  echo "      grant roles/secretmanager.secretAccessor to ${APP_SA}, and set DEMO_LLM_PROVIDER=gemini."
+fi
+
 echo "== [2/5] migrate-seed job (migrate BEFORE deploy)"
 gcloud run jobs deploy usali-migrate-seed \
   --image "${IMAGE}" \
@@ -240,7 +260,7 @@ gcloud run deploy usali-app \
   --allow-unauthenticated \
   --service-account "${APP_SA}" \
   --set-cloudsql-instances "${CLOUDSQL}" \
-  --set-env-vars "${COMMON_ENV},USALI_DB_USER=usali_app,USALI_PUBLIC_BASE_URL=https://${APP_HOST},USALI_OIDC_ISSUER=https://${AUTH_HOST}/realms/usali,USALI_OIDC_JWKS_URL=${AUTH_URL}/realms/usali/protocol/openid-connect/certs" \
+  --set-env-vars "${APP_ENV}" \
   --set-secrets "${APP_SECRETS}" \
   --memory 2Gi --cpu 2 --cpu-boost \
   --min-instances 0 --max-instances 2 --concurrency 40 \

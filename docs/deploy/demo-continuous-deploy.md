@@ -122,6 +122,8 @@ non-secret; use *Variables*, not *Secrets*):
 | `DEMO_SMTP_USERNAME` | no | overrides the `apikey` default. Leave the password secret unset **and** this empty only for a relay that authorises by network, not credentials. **Do not put a secret here** — Variables are plaintext and are echoed into the deploy log; see `DEMO_SMTP_USERNAME_FROM_SECRET`. |
 | `DEMO_SMTP_USERNAME_FROM_SECRET` | **yes, for Postmark** | `true` when the relay's username IS the API token. Postmark uses its Server API Token as both SMTP username and password; SendGrid/Resend/Mailgun use a fixed non-secret username, so they leave this unset. |
 | `DEMO_SMTP_FROM` | no | overrides `Open Hospitality <no-reply@$APP_HOST>`. Must be an address the relay is authorised to send for. |
+| `DEMO_LLM_PROVIDER` | no | set to `gemini` (after creating `usali-gemini-api-key` in Secret Manager and granting `roles/secretmanager.secretAccessor` to `$APP_SA_EMAIL`) to enable live Gemini synthesis for `/api/ai/ask` and `/api/ai/briefing`. Unset → deploys cleanly in deterministic synthesis mode. |
+| `DEMO_LLM_MODEL` | no | overrides the `gemini-2.5-flash` default when `DEMO_LLM_PROVIDER=gemini`. |
 | `GCP_REGION` | no | overrides the `us-west1` default |
 | `GCP_SQL_INSTANCE` | no | overrides the `usali-demo` default |
 | `GCP_AR_REPO` | no | overrides the `usali` default |

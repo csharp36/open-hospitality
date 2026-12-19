@@ -124,7 +124,7 @@ roadmap:
       breaks against trailing/prior-year, cross-source divergence, and
       sign/classification errors in the ledger — with a dismissible,
       carry-forward flag lifecycle.
-    status: considering
+    status: in-progress  # 2026-12-19; deterministic anomaly radar (anomalies.py) covering accounting hygiene, reconciliation divergence, & DSCR covenant watch shipped; dismissible carry-forward flag lifecycle remains
     tags: [analytics, ai]
     issue: 11
 
@@ -161,7 +161,7 @@ roadmap:
       plus an open-items register carried across periods. Numbers are computed;
       the generator writes prose about them and never introduces a figure of
       its own.
-    status: considering
+    status: in-progress  # 2026-12-19; grounded Morning Briefing (/api/ai/briefing) & Dashboard Morning Briefing card shipped; scheduled weekly/monthly narrative archive & carry-forward register remain
     tags: [reporting, ai]
     issue: 14
 
@@ -195,7 +195,7 @@ roadmap:
       occupancy, week-over-week day-of-week swings, 30-day rolling-mean
       outliers, labor over budget, and data-completeness gaps — deterministic
       and computed server-side, distinct from ledger anomaly detection (OH-9).
-    status: considering
+    status: in-progress  # 2026-12-19; deterministic 30-day outlier, WoW swing, labor OT, & CRM surge detectors shipped in Morning Briefing radar; scheduled push flash digests remain
     tags: [analytics, reporting, ai]
     issue: 19
 
@@ -265,7 +265,7 @@ roadmap:
       an answer grounded in the platform's own computed figures. Numbers are
       computed by the engine; the interface explains them and never introduces
       a figure of its own.
-    status: considering
+    status: shipped  # 2026-12-19; Ask Open Hospitality Copilot (/api/ai/ask, /api/ai/status, ⌘K AskDrawer, LLMProvider with Gemini + deterministic fallback, numeric grounding verifier, ADR-006 disclosure guards)
     tags: [reporting, ai]
 
   - id: OH-22

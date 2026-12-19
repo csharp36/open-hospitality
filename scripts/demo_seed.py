@@ -66,9 +66,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 import httpx  # noqa: E402
-from sqlalchemy import select, update  # noqa: E402
+from sqlalchemy import func, select, update  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
+from usali import arap, bridge, budget, fiscal, gl_chart, gl_posting, inventory  # noqa: E402
 from usali.config import get_settings  # noqa: E402
 from usali.db import make_engine, make_session_factory  # noqa: E402
 from usali.deposit_accounts import account_slot, routing_slot  # noqa: E402
@@ -82,18 +83,28 @@ from usali.mapping.schedules import seed_schedules  # noqa: E402
 from usali.crm_pull import store_pull  # noqa: E402
 from usali.integrations import DEMAND_FEED, connected_provider  # noqa: E402
 from usali.models import (  # noqa: E402
+    ApBill,
+    ApVendor,
     AssignmentRate,
     AuditEvent,
+    BudgetLine,
+    BudgetVersion,
     DepositAccount,
     Employee,
     EmployeeAssignment,
     EmployeePayrollProfile,
     FiscalCalendar,
+    GlAccount,
+    GlPostingLedger,
     IngestBatch,
+    JournalEntry,
+    JournalLine,
     KioskDevice,
     OutOfOrderRoom,
     PaySchedule,
     Property,
+    PropertyBridgeConfig,
+    PropertyDebtTranche,
     PropertyStatConfig,
     Punch,
     RoleAssignment,
@@ -101,6 +112,8 @@ from usali.models import (  # noqa: E402
     Schedule,
     Shift,
     SickLeaveLedger,
+    UsaliFinancialFact,
+    UsaliStatisticFact,
 )
 from usali.opener import SoftwareOpener, seal_for_test  # noqa: E402
 from usali.payroll_run import execute_pay_run  # noqa: E402
@@ -111,7 +124,12 @@ from usali.roster_seed import (  # noqa: E402
     seed_roster,
 )
 from usali.sick_leave import cap_hours_on  # noqa: E402
-from usali.tenancy import FOUNDING_ORG_ID, OrgBoundSessionFactory  # noqa: E402
+from usali.tenancy import (  # noqa: E402
+    FOUNDING_ORG_ID,
+    OrgBoundSessionFactory,
+    current_org_id,
+    is_org_instrumented,
+)
 from usali.timecards import assemble_timecard  # noqa: E402
 
 # ---------------------------------------------------------------- import rules
@@ -531,6 +549,586 @@ def _seed_property_config(session: Session) -> None:
             end_date=date(2026, 2, 8), room_count=3, reason_code="renovation",
             note="Wing 2 soft-goods refresh"))
     session.commit()
+
+
+# --------------------------------------------------------- accounting backfill
+
+_ACCOUNTING_PROPERTIES: tuple[str, ...] = ("HISJ", "SSSJ")
+_ACCOUNTING_START = date(2026, 5, 1)
+_ACCOUNTING_END = date(2026, 7, 31)
+_ACCOUNTING_MONTHS: tuple[int, ...] = (5, 6, 7)
+_DEMO_BUDGET_NAME = "2026 Operating Budget (Baseline)"
+_Q2 = Decimal("0.01")
+_Q4 = Decimal("0.0001")
+
+# Four realistic monthly operating vendors per property.
+# (invoice_code, vendor_name, account_code, terms_days, line_description)
+_DEMO_AP_VENDORS: tuple[tuple[str, str, str, int, str], ...] = (
+    (
+        "ROOMS",
+        "Cintas Hospitality Linen",
+        "5100",
+        30,
+        "Rooms linen, guest supplies & contracted housekeeping",
+    ),
+    (
+        "ADMIN",
+        "Brand Franchise Services",
+        "5200",
+        30,
+        "Monthly franchise royalty, reservation & A&G services",
+    ),
+    (
+        "OTA",
+        "Expedia Partner Central",
+        "5300",
+        15,
+        "OTA booking commissions & digital channel marketing",
+    ),
+    (
+        "UTIL",
+        "Pacific Gas & Electric",
+        "5500",
+        20,
+        "Electricity, natural gas & water utilities",
+    ),
+)
+
+# Monthly non-labor opex shares of posted monthly operating revenue.
+# Calibrated so HISJ lands around 44.5%–45.5% GOP margin (select-service peak
+# summer leverage) and SSSJ lands around 39.5%–42.2% GOP margin (economy hotel
+# with summer utilities/OTA pressure).
+_AP_EXPENSE_SHARES: dict[str, dict[int, dict[str, Decimal]]] = {
+    "HISJ": {
+        5: {
+            "ROOMS": Decimal("0.215"),
+            "ADMIN": Decimal("0.150"),
+            "OTA": Decimal("0.115"),
+            "UTIL": Decimal("0.075"),
+        },
+        6: {
+            "ROOMS": Decimal("0.210"),
+            "ADMIN": Decimal("0.148"),
+            "OTA": Decimal("0.112"),
+            "UTIL": Decimal("0.080"),
+        },
+        7: {
+            "ROOMS": Decimal("0.205"),
+            "ADMIN": Decimal("0.145"),
+            "OTA": Decimal("0.110"),
+            "UTIL": Decimal("0.085"),
+        },
+    },
+    "SSSJ": {
+        5: {
+            "ROOMS": Decimal("0.225"),
+            "ADMIN": Decimal("0.155"),
+            "OTA": Decimal("0.118"),
+            "UTIL": Decimal("0.080"),
+        },
+        6: {
+            "ROOMS": Decimal("0.225"),
+            "ADMIN": Decimal("0.155"),
+            "OTA": Decimal("0.120"),
+            "UTIL": Decimal("0.085"),
+        },
+        7: {
+            "ROOMS": Decimal("0.230"),
+            "ADMIN": Decimal("0.158"),
+            "OTA": Decimal("0.122"),
+            "UTIL": Decimal("0.095"),
+        },
+    },
+}
+
+# Budget-to-actual multipliers per (property, period_num) so /budgets variance
+# reporting tells a sharp, realistic story: HISJ beating July revenue and
+# controlling costs; SSSJ slightly behind revenue and over budget on utilities.
+_BUDGET_REV_MULT: dict[str, dict[int, Decimal]] = {
+    "HISJ": {5: Decimal("1.01"), 6: Decimal("0.98"), 7: Decimal("0.96")},
+    "SSSJ": {5: Decimal("0.99"), 6: Decimal("1.01"), 7: Decimal("1.03")},
+}
+_BUDGET_EXP_MULT: dict[str, dict[int, dict[str, Decimal]]] = {
+    "HISJ": {
+        5: {"5100": Decimal("1.00"), "5200": Decimal("1.00"), "5300": Decimal("1.01"), "5500": Decimal("1.02")},
+        6: {"5100": Decimal("1.02"), "5200": Decimal("1.01"), "5300": Decimal("1.02"), "5500": Decimal("1.03")},
+        7: {"5100": Decimal("1.03"), "5200": Decimal("1.02"), "5300": Decimal("1.03"), "5500": Decimal("1.04")},
+    },
+    "SSSJ": {
+        5: {"5100": Decimal("0.99"), "5200": Decimal("1.00"), "5300": Decimal("0.99"), "5500": Decimal("0.97")},
+        6: {"5100": Decimal("0.98"), "5200": Decimal("0.99"), "5300": Decimal("0.98"), "5500": Decimal("0.95")},
+        7: {"5100": Decimal("0.97"), "5200": Decimal("0.98"), "5300": Decimal("0.96"), "5500": Decimal("0.91")},
+    },
+}
+_BUDGET_OCC_MULT: dict[str, dict[int, Decimal]] = {
+    "HISJ": {5: Decimal("1.005"), 6: Decimal("0.985"), 7: Decimal("0.970")},
+    "SSSJ": {5: Decimal("0.995"), 6: Decimal("1.005"), 7: Decimal("1.020")},
+}
+
+# Below-GOP bridge & debt schedule parameters calibrated so:
+#   - HISJ July 2026 DSCR lands in 1.55x–1.75x (healthy green headroom vs 1.25x)
+#   - SSSJ July 2026 DSCR lands in 1.28x–1.36x (passing, tight covenant watch)
+_BRIDGE_DEMO_CONFIG: dict[str, dict[str, Decimal]] = {
+    "HISJ": {
+        "base_mgmt_fee_pct": Decimal("0.0300"),
+        "incentive_mgmt_fee_pct": Decimal("0.0000"),
+        "ffe_reserve_pct": Decimal("0.0400"),
+        "monthly_property_tax": Decimal("18500.00"),
+        "monthly_insurance": Decimal("6500.00"),
+        "monthly_rent_fixed": Decimal("0.00"),
+        "monthly_depreciation": Decimal("42000.00"),
+        "min_dscr_covenant": Decimal("1.2500"),
+    },
+    "SSSJ": {
+        "base_mgmt_fee_pct": Decimal("0.0300"),
+        "incentive_mgmt_fee_pct": Decimal("0.0000"),
+        "ffe_reserve_pct": Decimal("0.0400"),
+        "monthly_property_tax": Decimal("6800.00"),
+        "monthly_insurance": Decimal("2700.00"),
+        "monthly_rent_fixed": Decimal("0.00"),
+        "monthly_depreciation": Decimal("14500.00"),
+        "min_dscr_covenant": Decimal("1.2500"),
+    },
+}
+
+_DEBT_DEMO_TRANCHES: dict[str, dict[str, object]] = {
+    "HISJ": {
+        "lender_name": "First Republic Commercial Bank",
+        "tranche_name": "First Republic Senior Hotel Loan",
+        "original_principal": Decimal("18500000.00"),
+        "current_balance": Decimal("17200000.00"),
+        "annual_interest_rate": Decimal("0.06250"),
+        "monthly_principal": Decimal("44000.00"),
+        "monthly_interest": Decimal("89583.33"),
+        "start_date": date(2023, 1, 1),
+        "maturity_date": date(2033, 1, 1),
+        "notes": "Senior fixed-rate hotel mortgage (demo seed)",
+    },
+    "SSSJ": {
+        "lender_name": "Pacific Coast Business Bank",
+        "tranche_name": "Pacific Coast SBA 504 Loan",
+        "original_principal": Decimal("6100000.00"),
+        "current_balance": Decimal("5650000.00"),
+        "annual_interest_rate": Decimal("0.06500"),
+        "monthly_principal": Decimal("12895.83"),
+        "monthly_interest": Decimal("30604.17"),
+        "start_date": date(2024, 1, 1),
+        "maturity_date": date(2034, 1, 1),
+        "notes": "SBA 504 senior facility with 1.25x DSCR covenant (demo seed)",
+    },
+}
+
+
+def _posted_gl_nets_for_window(
+    session: Session,
+    *,
+    property_id: str,
+    start: date,
+    end: date,
+    accounts: dict[str, GlAccount],
+) -> dict[str, Decimal]:
+    """Posted GL balances by account_code signed by normal balance."""
+    rows = session.execute(
+        select(
+            JournalLine.account_code,
+            JournalLine.posting,
+            func.coalesce(func.sum(JournalLine.amount), Decimal("0")),
+        )
+        .join(JournalEntry, JournalLine.entry_id == JournalEntry.entry_id)
+        .where(
+            JournalEntry.property_id == property_id,
+            JournalEntry.business_date >= start,
+            JournalEntry.business_date <= end,
+        )
+        .group_by(JournalLine.account_code, JournalLine.posting)
+    ).all()
+    dr: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    cr: dict[str, Decimal] = defaultdict(lambda: Decimal("0"))
+    for code, posting, raw_amt in rows:
+        amt = Decimal(str(raw_amt))
+        if posting == "Debit":
+            dr[code] += amt
+        else:
+            cr[code] += amt
+    out: dict[str, Decimal] = {}
+    for code in set(dr) | set(cr):
+        acct = accounts.get(code)
+        if acct is None:
+            continue
+        if acct.account_type in ("income", "liability", "equity"):
+            out[code] = cr[code] - dr[code]
+        else:
+            out[code] = dr[code] - cr[code]
+    return out
+
+
+def _seed_accounting_demo(session: Session) -> None:
+    """Idempotent accounting backfill (GL posting, AP bills, 2026 baseline
+    budgets, and GOP bridge / debt schedules) for May–July 2026 across HISJ
+    and SSSJ.
+
+    Lives OUTSIDE the `_seed_world` sentinel so a redeploy backfills it cleanly
+    onto the already-seeded `demo.mandati.ai` database, while repeat runs (such
+    as `smoke_cloud.sh`) skip existing rows and finish in a fraction of a second.
+
+    Note: posts `pms_daily` only (never `payroll_accrual`) so single-employee
+    departments in the demo roster never trigger ADR-006 GOP suppression across
+    monthly performance/bridge views.
+    """
+    org_id = current_org_id(session) if is_org_instrumented(session) else FOUNDING_ORG_ID
+
+    # 1. Default USALI chart of accounts (insert-only, idempotent).
+    inserted_accts = gl_chart.seed_chart(session, org_id=org_id)
+    gl_chart.fill_usali(session, org_id=org_id)
+    if inserted_accts:
+        session.commit()
+
+    # Discover which target properties have financial facts in May–July 2026.
+    fact_pairs = set(
+        session.execute(
+            select(UsaliFinancialFact.property_id, UsaliFinancialFact.business_date)
+            .where(
+                UsaliFinancialFact.property_id.in_(_ACCOUNTING_PROPERTIES),
+                UsaliFinancialFact.business_date >= _ACCOUNTING_START,
+                UsaliFinancialFact.business_date <= _ACCOUNTING_END,
+            )
+            .distinct()
+        ).all()
+    )
+    active_props = sorted({pid for pid, _ in fact_pairs})
+    if not active_props:
+        print("  no May–July 2026 financial facts found — accounting backfill skipped")
+        return
+
+    # 2. GL Journal Posting for unposted pms_daily dates in 2026-05-01..2026-07-31.
+    already_posted = set(
+        session.execute(
+            select(GlPostingLedger.property_id, GlPostingLedger.business_date).where(
+                GlPostingLedger.property_id.in_(active_props),
+                GlPostingLedger.source_type == "pms_daily",
+                GlPostingLedger.status == "posted",
+                GlPostingLedger.entry_id.is_not(None),
+                GlPostingLedger.business_date >= _ACCOUNTING_START,
+                GlPostingLedger.business_date <= _ACCOUNTING_END,
+            )
+        ).all()
+    )
+    to_post = sorted(fact_pairs - already_posted)
+    posted_count = 0
+    for pid, day in to_post:
+        out = gl_posting.post_and_record(
+            session,
+            property_id=pid,
+            business_date=day,
+            source_type="pms_daily",
+            actor="demo-seed",
+        )
+        if out.status in ("posted", "reposted"):
+            posted_count += 1
+    if to_post:
+        session.commit()
+
+    active_accounts = gl_posting.chart(session)
+
+    # 3. Realistic posted operating AP bills (4 per property per month, May–July 2026).
+    vendors_by_code: dict[str, ApVendor] = {}
+    existing_vendors = {
+        v.name: v for v in session.execute(select(ApVendor)).scalars().all()
+    }
+    for inv_code, v_name, acct_code, terms_days, _desc in _DEMO_AP_VENDORS:
+        vendor = existing_vendors.get(v_name)
+        if vendor is None:
+            vendor = arap.create_ap_vendor(
+                session,
+                property_id=None,
+                name=v_name,
+                default_account_code=acct_code,
+                payment_terms_days=terms_days,
+                is_1099=False,
+                notes="Demo seed operating vendor",
+                actor_subject="demo-seed",
+            )
+            existing_vendors[v_name] = vendor
+        vendors_by_code[inv_code] = vendor
+
+    existing_invoices = set(
+        session.execute(
+            select(ApBill.property_id, ApBill.invoice_number).where(
+                ApBill.property_id.in_(active_props),
+                ApBill.invoice_number.like("DEMO-%"),
+            )
+        ).all()
+    )
+    bills_created = 0
+    for pid in active_props:
+        prop_shares = _AP_EXPENSE_SHARES.get(pid)
+        if prop_shares is None:
+            continue
+        for month in _ACCOUNTING_MONTHS:
+            m_start = date(2026, month, 1)
+            m_end = date(2026, month + 1, 1) - timedelta(days=1)
+            month_nets = _posted_gl_nets_for_window(
+                session,
+                property_id=pid,
+                start=m_start,
+                end=m_end,
+                accounts=active_accounts,
+            )
+            monthly_rev = sum(
+                (
+                    val
+                    for code, val in month_nets.items()
+                    if active_accounts[code].account_type == "income"
+                ),
+                Decimal("0"),
+            )
+            if monthly_rev <= Decimal("0"):
+                continue
+
+            # Mid-month date (15th) lands cleanly inside BOTH calendar months
+            # (HISJ) and 4-4-5 fiscal periods P05/P06/P07 (SSSJ).
+            bill_date = date(2026, month, 15)
+            shares = prop_shares[month]
+            for inv_code, _v_name, acct_code, _terms_days, line_desc in _DEMO_AP_VENDORS:
+                inv_num = f"DEMO-{pid}-2026-{month:02d}-{inv_code}"
+                if (pid, inv_num) in existing_invoices:
+                    continue
+                amount = (monthly_rev * shares[inv_code]).quantize(_Q2)
+                if amount <= Decimal("0"):
+                    continue
+                bill = arap.create_ap_bill(
+                    session,
+                    property_id=pid,
+                    vendor_id=vendors_by_code[inv_code].vendor_id,
+                    invoice_number=inv_num,
+                    bill_date=bill_date,
+                    due_date=None,
+                    lines=[
+                        arap.BillLineInput(
+                            account_code=acct_code,
+                            description=f"{line_desc} (2026-{month:02d})",
+                            amount=amount,
+                        )
+                    ],
+                    memo=f"Monthly operating bill for 2026-{month:02d} (demo seed)",
+                    actor_subject="demo-seed",
+                    actor_username="demo-seed",
+                )
+                arap.approve_ap_bill(
+                    session,
+                    bill=bill,
+                    actor_subject="demo-seed",
+                    actor_username="demo-seed",
+                )
+                # Settle May & June bills so /arap shows paid history alongside
+                # open July payables.
+                if month in (5, 6):
+                    arap.record_ap_payment(
+                        session,
+                        bill=bill,
+                        payment_date=date(2026, month, 28),
+                        amount=amount,
+                        cash_account_code="1000",
+                        reference=f"ACH-{inv_num}",
+                        actor_subject="demo-seed",
+                        actor_username="demo-seed",
+                    )
+                existing_invoices.add((pid, inv_num))
+                bills_created += 1
+    if bills_created:
+        session.commit()
+
+    # 4. Baseline 2026 Annual Budget (May–July / P05–P07 calibrated within ±3–9%).
+    budgets_created = 0
+    for pid in active_props:
+        has_budget = session.execute(
+            select(BudgetVersion.budget_version_id).where(
+                BudgetVersion.property_id == pid,
+                BudgetVersion.fiscal_year == 2026,
+                (
+                    BudgetVersion.is_baseline.is_(True)
+                    | (BudgetVersion.name == _DEMO_BUDGET_NAME)
+                ),
+            ).limit(1)
+        ).scalar_one_or_none()
+        if has_budget is not None:
+            continue
+        f_cfg = fiscal.config_for(session, pid)
+        if f_cfg is None:
+            continue
+
+        version = BudgetVersion(
+            property_id=pid,
+            fiscal_year=2026,
+            name=_DEMO_BUDGET_NAME,
+            status="draft",
+            is_baseline=False,
+            notes="2026 operating budget calibrated for May–July demo variance reporting",
+            created_by="demo-seed",
+        )
+        session.add(version)
+        session.flush()
+
+        rev_mults = _BUDGET_REV_MULT[pid]
+        exp_mults = _BUDGET_EXP_MULT[pid]
+        occ_mults = _BUDGET_OCC_MULT[pid]
+        lines_added = 0
+
+        for p_num in _ACCOUNTING_MONTHS:
+            p_start, p_end = fiscal.resolve_period(f_cfg, f"2026-P{p_num:02d}")
+            p_nets = _posted_gl_nets_for_window(
+                session,
+                property_id=pid,
+                start=p_start,
+                end=p_end,
+                accounts=active_accounts,
+            )
+            bud_room_rev = Decimal("0")
+            for code in ("4000", "4100", "4200"):
+                act = p_nets.get(code, Decimal("0"))
+                if act <= Decimal("0"):
+                    continue
+                bud_amt = (act * rev_mults[p_num]).quantize(_Q2)
+                if code == "4000":
+                    bud_room_rev = bud_amt
+                session.add(
+                    BudgetLine(
+                        budget_version_id=version.budget_version_id,
+                        line_kind="account",
+                        line_code=code,
+                        period_num=p_num,
+                        amount=bud_amt,
+                    )
+                )
+                lines_added += 1
+
+            for code in ("5100", "5200", "5300", "5500"):
+                act = p_nets.get(code, Decimal("0"))
+                if act <= Decimal("0"):
+                    continue
+                bud_amt = (act * exp_mults[p_num][code]).quantize(_Q2)
+                session.add(
+                    BudgetLine(
+                        budget_version_id=version.budget_version_id,
+                        line_kind="account",
+                        line_code=code,
+                        period_num=p_num,
+                        amount=bud_amt,
+                    )
+                )
+                lines_added += 1
+
+            # Statistical budget lines (rooms available, occupied, occ %, ADR, RevPAR).
+            try:
+                avail = Decimal(str(inventory.rooms_available(session, pid, p_start, p_end)))
+            except inventory.InventoryNotConfigured:
+                avail = Decimal("0")
+            occ_raw = session.execute(
+                select(func.sum(UsaliStatisticFact.value)).where(
+                    UsaliStatisticFact.property_id == pid,
+                    UsaliStatisticFact.business_date >= p_start,
+                    UsaliStatisticFact.business_date <= p_end,
+                    UsaliStatisticFact.metric_code == "ROOMS_OCCUPIED",
+                    UsaliStatisticFact.period == "DAY",
+                    UsaliStatisticFact.is_prior_year.is_(False),
+                )
+            ).scalar()
+            act_occ = Decimal(str(occ_raw)) if occ_raw is not None else Decimal("0")
+            if avail > Decimal("0") and act_occ > Decimal("0"):
+                bud_occ = min(
+                    (act_occ * occ_mults[p_num]).quantize(Decimal("1")),
+                    avail,
+                )
+                bud_occ_pct = ((bud_occ / avail) * Decimal("100")).quantize(_Q2)
+                stat_cells: list[tuple[str, Decimal]] = [
+                    ("ROOMS_AVAILABLE", avail),
+                    ("ROOMS_OCCUPIED", bud_occ),
+                    ("OCCUPANCY_PCT", bud_occ_pct),
+                ]
+                if bud_room_rev > Decimal("0") and bud_occ > Decimal("0"):
+                    stat_cells.append(("ADR", (bud_room_rev / bud_occ).quantize(_Q2)))
+                    stat_cells.append(("REVPAR", (bud_room_rev / avail).quantize(_Q2)))
+                for stat_code, stat_val in stat_cells:
+                    session.add(
+                        BudgetLine(
+                            budget_version_id=version.budget_version_id,
+                            line_kind="statistic",
+                            line_code=stat_code,
+                            period_num=p_num,
+                            amount=stat_val,
+                        )
+                    )
+                    lines_added += 1
+
+        if lines_added > 0:
+            session.flush()
+            budget.activate_budget_version(
+                session, version=version, actor_subject="demo-seed"
+            )
+            budgets_created += 1
+        else:
+            session.delete(version)
+            session.flush()
+    if budgets_created:
+        session.commit()
+
+    # 5. GOP Bridge Config & Debt Schedule (idempotent).
+    bridge_cfgs = 0
+    tranches_created = 0
+    for pid in active_props:
+        if session.get(PropertyBridgeConfig, pid) is None and pid in _BRIDGE_DEMO_CONFIG:
+            cfg_vals = _BRIDGE_DEMO_CONFIG[pid]
+            bridge.upsert_bridge_config(
+                session,
+                property_id=pid,
+                base_mgmt_fee_pct=cfg_vals["base_mgmt_fee_pct"],
+                incentive_mgmt_fee_pct=cfg_vals["incentive_mgmt_fee_pct"],
+                ffe_reserve_pct=cfg_vals["ffe_reserve_pct"],
+                monthly_property_tax=cfg_vals["monthly_property_tax"],
+                monthly_insurance=cfg_vals["monthly_insurance"],
+                monthly_rent_fixed=cfg_vals["monthly_rent_fixed"],
+                monthly_depreciation=cfg_vals["monthly_depreciation"],
+                min_dscr_covenant=cfg_vals["min_dscr_covenant"],
+                actor_subject="demo-seed",
+                actor_username="demo-seed",
+            )
+            bridge_cfgs += 1
+
+        has_tranche = session.execute(
+            select(PropertyDebtTranche.tranche_id)
+            .where(PropertyDebtTranche.property_id == pid)
+            .limit(1)
+        ).scalar_one_or_none()
+        if has_tranche is None and pid in _DEBT_DEMO_TRANCHES:
+            t_spec = _DEBT_DEMO_TRANCHES[pid]
+            bridge.create_debt_tranche(
+                session,
+                property_id=pid,
+                lender_name=str(t_spec["lender_name"]),
+                tranche_name=str(t_spec["tranche_name"]),
+                original_principal=t_spec["original_principal"],  # type: ignore[arg-type]
+                current_balance=t_spec["current_balance"],  # type: ignore[arg-type]
+                annual_interest_rate=t_spec["annual_interest_rate"],  # type: ignore[arg-type]
+                monthly_principal=t_spec["monthly_principal"],  # type: ignore[arg-type]
+                monthly_interest=t_spec["monthly_interest"],  # type: ignore[arg-type]
+                start_date=t_spec["start_date"],  # type: ignore[arg-type]
+                maturity_date=t_spec["maturity_date"],  # type: ignore[arg-type]
+                notes=str(t_spec["notes"]),
+                actor_subject="demo-seed",
+                actor_username="demo-seed",
+            )
+            tranches_created += 1
+    if bridge_cfgs or tranches_created:
+        session.commit()
+
+    print(
+        f"  accounting demo ({', '.join(active_props)}): "
+        f"{inserted_accts} GL account(s) seeded, "
+        f"{posted_count} pms_daily JE(s) posted ({len(already_posted)} already posted), "
+        f"{bills_created} AP bill(s) posted, "
+        f"{budgets_created} 2026 baseline budget(s), "
+        f"{bridge_cfgs} bridge config(s), {tranches_created} debt tranche(s)"
+    )
 
 
 def _seed_world(
@@ -1324,6 +1922,12 @@ def main() -> None:
         # inventory / stat-config the sealed enrichment could never add).
         print("Property config (room inventory, fiscal, OOO, stat — idempotent)")
         _seed_property_config(session)
+
+        # Additive, idempotent accounting demo backfill — OUTSIDE the sentinel
+        # so redeploying onto the existing demo DB unlocks live GL, GOP/GOPPAR,
+        # AP bills, 2026 baseline budgets, and GOP-to-Net-Income / DSCR views.
+        print("Accounting demo backfill (GL, AP bills, budgets, bridge/debt — idempotent)")
+        _seed_accounting_demo(session)
 
         state = _enrichment_state(session)
         seed_punch_ids: list[int] = []

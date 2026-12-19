@@ -100,8 +100,9 @@ contract and its compliance envelope are the natural paid line.
 
 ## 2. Where we are
 
-Verified against the code through Tier 0 completion (OH-27, OH-31, OH-32, and
-OH-23 shipped in code).
+Verified against the code through Tier 0 completion, the December 2026 Tier 1/2
+accounting & analytics wave, and the 2026-12-19 AI Copilot & Morning Briefing
+milestone.
 
 **Shipped:**
 
@@ -113,6 +114,13 @@ OH-23 shipped in code).
   immutable double-entry journal, fiscal period close/reopen, trial balance and
   balance sheet, `/gl` UI, SOS cutover to journal totals, and QBO push
   exporting from the posted journal (ADR-011).
+- **Bank feeds, AR/AP, budgets, and night-audit repository (OH-28, OH-29, OH-8,
+  OH-24, shipped 2026-12-06)** — Plaid Transactions bank feed & reconciliation
+  (`/bank`, ADR-012; live Plaid production keys await legal entity), city-ledger
+  AR and vendor AP bills posted to the GL (`/arap`), versioned baseline annual
+  budgets with CSV/XLSX import and variance reporting (`/budgets`), and
+  append-only redacted night-audit report storage with sign-off
+  (`/daily-reports`).
 - **Four PMS sources** — Opera, AutoClerk, choiceADVANTAGE (the bundled
   Standard Audit Pack via `process_pack`), and HotelKey's exported reports
   (OH-31, 2026-09-20: statistics and AR balances promote; financial rows
@@ -126,9 +134,28 @@ OH-23 shipped in code).
 - **Multi-tenancy** — RLS fail-closed as the tenant wall, Keycloak
   Organizations identity, client-side sealed PII (ADR-004), per-org field
   encryption (ADR-005), pinned by a real two-org isolation suite.
-- **Property config and core statistics** — room inventory, fiscal calendar,
-  self-serve `crm_ref`, occupancy / ADR / RevPAR / TRevPAR with comparisons
-  (OH-6, most of OH-7).
+- **Property config, core performance, bridge/DSCR, portfolio roll-up, and
+  packet exports (OH-6, OH-7, OH-10, OH-11, OH-14)** — room inventory, fiscal
+  calendar, self-serve `crm_ref`, occupancy / ADR / RevPAR / TRevPAR / GOPPAR /
+  non-labor & total CPOR with comparisons (OH-7 shipped 2026-12-06),
+  GOP-to-Net-Income bridge with debt schedule and DSCR covenant tracking
+  (`/bridge`, OH-10 shipped 2026-12-06), rooms-weighted multi-property
+  portfolio roll-up (`/portfolio`, OH-11 shipped 2026-12-06), and
+  JSON/XLSX/PDF/DOCX reporting packet export (`/reports`, OH-14 shipped
+  2026-12-06).
+- **Notification delivery (OH-26, shipped 2026-12-06)** — per-property
+  recipients and channels (`SlackWebhookTransport` + `LocalMockTransport`),
+  disclosure-safe digest composition, `/api/notifications`, and `/notifications`
+  UI (SMS vendor remains an open decision).
+- **AI Owner Copilot & Morning Briefing Radar (OH-21 shipped; OH-9 / OH-12 /
+  OH-15 in progress, 2026-12-19)** — Ask Open Hospitality conversational
+  copilot (`/api/ai/ask`, `/api/ai/status`, `⌘K` drawer) with swappable
+  `LLMProvider` (live Gemini via Secret Manager + deterministic fallback),
+  server-side numeric grounding verifier, ADR-006 disclosure enforcement, and a
+  deterministic Morning Briefing & Anomaly Radar (`/api/ai/briefing` and
+  Dashboard card) covering 30-day KPI outliers, WoW swings, reconciliation
+  discrepancies, labor OT/unpriced hours, CRM group demand surges, DSCR
+  covenant headroom, and accounting hygiene.
 - **Productization** — the marketing site (OH-16), the anonymous `/try`
   preview, invite-gated signup, the onboarding open-items checklist (OH-18),
   per-tenant integration config with the `/integrations` page (OH-17), and the
@@ -144,8 +171,9 @@ OH-23 shipped in code).
 - **The invite gate** is a flag lifted at GA by design, but invite creation is
   a CLI command, so approving a signup means an operator shelling into a
   container. The admin surface around the gate is still missing.
-- **The notification seam** is transactional only (invites, OTP): no SMS
-  vendor, no per-tenant recipients, no digests. Now OH-26, Tier 2.
+- **SMS alerting & scheduled alert triggers** — Slack/email notification
+  delivery shipped as OH-26 (2026-12-06), but SMS vendor selection (§6) and
+  scheduled push flash digests (remaining slice of OH-15) are still open.
 - **Billing** (OH-19) is greenfield: no plan model, no entitlement check, no
   trial clock, no payment rail. D8 places it as an open item that becomes
   required at trial end — a consumer of the checklist, not a parallel
@@ -186,10 +214,10 @@ G3+G4 → OH-29, G5+G6+G7 → OH-30, G8 → the forecasting item in Tier 2.
 | # | Work | Id | Why here |
 |---|---|---|---|
 | 12 | **OPERA Cloud via OHIP** (Oracle Cloud Marketplace listing) and the **Cloudbeds API** (integrations #3 and #7). | OH-22 | Opera files already work, so OHIP is an upgrade and a channel listing; Cloudbeds is the independent-segment template. Both benefit from #1 having settled the API-source pattern; both need the legal entity for partner agreements. |
-| 13 | **Multi-entity books, fixed assets, and year-end** — entities as first-class with intercompany balances and consolidation; asset register, depreciation, FF&E reserve, loan schedules; occupancy/sales tax liability; a CPA export with an accountant role. | OH-30 | Turns "the books for a hotel" into "the books for a hotel company" and earns the CPA's sign-off to leave a general-purpose ledger. Absorbs OH-10 and gives OH-11 an accounting meaning. Test the CPA package with real accountants before building the year-end slice. Depends on #3, #6, #9. |
-| 14 | **Notification delivery** — per-tenant recipients and channels (Slack first), suppression-aware. | OH-26 | The delivery plumbing OH-9 and OH-15 lack, and the channel for "three unmatched bank transactions over $500" and "period ready to close". |
+| 13 | **Multi-entity books, fixed assets, and year-end** — entities as first-class with intercompany balances and consolidation; asset register, depreciation, FF&E reserve, loan schedules; occupancy/sales tax liability; a CPA export with an accountant role. | OH-30 | Turns "the books for a hotel" into "the books for a hotel company" and earns the CPA's sign-off to leave a general-purpose ledger. Derived/combined **OH-10** (GOP bridge & DSCR), **OH-11** (portfolio roll-up), and **OH-14** (reporting packet export) shipped 2026-12-06; OH-30 upgrades them with full multi-entity ledger backing and a CPA year-end package. Test the CPA package with real accountants before building the year-end slice. Depends on #3, #6, #9. |
+| 14 | **Notification delivery** — per-tenant recipients and channels (Slack first), suppression-aware. | OH-26 (shipped) | Shipped 2026-12-06 (migration `v1a0notify`): transport port (`SlackWebhookTransport`, `LocalMockTransport`), disclosure-safe digests, `/api/notifications`, and `/notifications` UI. SMS vendor selection (§6) and scheduled push triggers for OH-15 remain open. |
 | 15 | **Integration marketplace growth** — CRM demand feed, more payroll providers, Yodlee as the second bank adapter. | OH-17 ext. | Each is an adapter behind the existing field-spec pattern and each is a standing maintenance cost: one at a time, mock first, when a real hotel asks. |
-| 16 | **Cash forecasting, narrative, chat** — the 13-week cash forecast from AR, AP, payroll runs, and the bank balance; the performance narrative; the conversational interface. | OH-12, OH-21 | With the ledger, bank feed, AR/AP, and payroll in one system, the forecast is a query and the narrative has real material. The standing rule is inherited verbatim: numbers are computed; prose never introduces a figure of its own. |
+| 16 | **Cash forecasting, narrative, chat, anomaly radar** — the 13-week cash forecast from AR, AP, payroll runs, and the bank balance; the performance narrative; the conversational interface; deterministic anomaly & KPI alert radar. | OH-21 (shipped), OH-9 / OH-12 / OH-15 (in progress) | **2026-12-19:** Ask Open Hospitality Copilot (`OH-21`) and the grounded Morning Briefing + Deterministic Anomaly Radar (`OH-9` / `OH-12` / `OH-15` first slice) shipped with computed-only numbers, server-side grounding verification, ADR-006 disclosure enforcement, and Gemini + deterministic fallback. 13-week cash forecasting, scheduled weekly/monthly narrative archives, and dismissible carry-forward anomaly flags remain ahead. |
 
 **Standing work outside the ranking:** observability (OH-3) and CI/CD (OH-4)
 remain planned and grow more urgent as tenants become real; neither gates a
@@ -347,6 +375,24 @@ said such movements belong.
   `npx tsc -b --force` in `.github/workflows/ci.yml`. The defect that exposed
   it: an `IntakeOutcome` literal that no union member matched passed
   `--noEmit` and failed `-b`.
+
+### 7.4 Deltas applied 2026-12-19
+
+- **OH-21 `considering` → `shipped`** — Ask Open Hospitality conversational
+  copilot (`/api/ai/ask`, `/api/ai/status`, `⌘K` `AskDrawer`), swappable
+  `LLMProvider` (live Gemini via Secret Manager + deterministic fallback),
+  server-side numeric grounding verifier, and ADR-006 disclosure enforcement
+  (`docs/design/2026-12-19-ai-copilot-morning-briefing-ui-pop-design.md`).
+- **OH-9, OH-12, OH-15 `considering` → `in-progress`** — grounded Morning
+  Briefing (`/api/ai/briefing`, Dashboard Morning Briefing card) and
+  deterministic Anomaly & KPI Alert Radar (`anomalies.py`) shipped as the first
+  slice; dismissible carry-forward ledger anomaly flags (OH-9), scheduled
+  weekly/monthly narrative archives (OH-12), and scheduled push flash digests
+  (OH-15) remain ahead. Keeping OH-9 and OH-15 `in-progress` (not `shipped`)
+  also honors the marketing site's `featuredEntries()` build guard.
+- **Synced `docs/ROADMAP.md` with 2026-12-06 shipped features** — reflected
+  `OH-7`, `OH-8`, `OH-10`, `OH-11`, `OH-14`, `OH-24`, `OH-26`, `OH-28`, and
+  `OH-29` in §2 ("Where we are") and the Tier 2 table.
 
 ## 8. Deliberately not building
 

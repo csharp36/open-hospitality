@@ -89,6 +89,11 @@ jobs:
           # never becomes a plaintext Variable.
           SMTP_USERNAME_FROM_SECRET: ${{ vars.DEMO_SMTP_USERNAME_FROM_SECRET }}
           SMTP_FROM: ${{ vars.DEMO_SMTP_FROM }}
+          # AI Copilot & Morning Briefing (OH-21 / OH-12). Unset -> deterministic
+          # synthesis (zero-key safe). Set DEMO_LLM_PROVIDER=gemini (plus the
+          # usali-gemini-api-key secret in Secret Manager) to enable live Gemini.
+          LLM_PROVIDER: ${{ vars.DEMO_LLM_PROVIDER }}
+          LLM_MODEL: ${{ vars.DEMO_LLM_MODEL }}
         run: |
           set -euo pipefail
           project="${{ vars.GCP_PROJECT }}"
