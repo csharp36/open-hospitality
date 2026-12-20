@@ -98,24 +98,24 @@ class DeterministicFallbackProvider:
 
 
 _DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com"
-_VERTEX_EXPRESS_BASE_URL = "https://aiplatform.googleapis.com"
+_DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 
 
 class GeminiLLMProvider:
     """Google Gemini API adapter over `httpx`.
 
-    Supports both:
-    - Google AI Studio / Gemini Developer API keys (`AIza...`) via
-      `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`
-    - Vertex AI Express Mode API keys (`AQ....`) via
-      `https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent`
+    Defaults to the Gemini Developer API
+    (`https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`),
+    which accepts both `AIza...` and `AQ....` API keys. If `base_url` is
+    explicitly pointed at `aiplatform.googleapis.com`, routes to the Vertex AI
+    Express Mode path (`/v1/publishers/google/models/{model}:generateContent`).
     """
 
     def __init__(
         self,
         *,
         api_key: str,
-        model: str = "gemini-2.5-flash",
+        model: str = _DEFAULT_GEMINI_MODEL,
         base_url: str = _DEFAULT_GEMINI_BASE_URL,
         timeout_seconds: float = 20.0,
         transport: httpx.BaseTransport | None = None,
@@ -124,14 +124,8 @@ class GeminiLLMProvider:
         if not clean_key:
             raise ValueError("GeminiLLMProvider requires a non-empty api_key")
         self._api_key = clean_key
-        self._model = model.strip() or "gemini-2.5-flash"
-        resolved_base = (base_url.strip() or _DEFAULT_GEMINI_BASE_URL).rstrip("/")
-        # Vertex AI Express Mode keys carry the `AQ.` prefix and are rejected
-        # with 403 by `generativelanguage.googleapis.com`; auto-route them to
-        # the global Vertex AI Express endpoint unless a custom base URL was set.
-        if clean_key.startswith("AQ.") and resolved_base == _DEFAULT_GEMINI_BASE_URL:
-            resolved_base = _VERTEX_EXPRESS_BASE_URL
-        self._base_url = resolved_base
+        self._model = model.strip() or _DEFAULT_GEMINI_MODEL
+        self._base_url = (base_url.strip() or _DEFAULT_GEMINI_BASE_URL).rstrip("/")
         self._timeout_seconds = timeout_seconds
         self._transport = transport
 
@@ -189,7 +183,18 @@ class GeminiLLMProvider:
             ) from exc
 
         if not (200 <= response.status_code < 300):
-            raise LLMProviderError(f"Gemini API returned HTTP {response.status_code}")
+            detail = ""
+            try:
+                err_body: Any = response.json()
+                if isinstance(err_body, dict):
+                    err_obj = err_body.get("error")
+                    if isinstance(err_obj, dict):
+                        msg = err_obj.get("message")
+                        if isinstance(msg, str) and msg.strip():
+                            detail = f": {msg.strip()[:200]}"
+            except ValueError:
+                pass
+            raise LLMProviderError(f"Gemini API returned HTTP {response.status_code}{detail}")
 
         try:
             body: Any = response.json()

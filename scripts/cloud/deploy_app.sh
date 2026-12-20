@@ -226,7 +226,7 @@ APP_SECRETS+=",USALI_EMAIL_INTAKE_SECRET=usali-email-intake-secret:latest"
 # `DEMO_LLM_PROVIDER`) plus the `usali-gemini-api-key` secret mounted for
 # `usali-app`. Unset -> deploys cleanly in deterministic mode.
 LLM_PROVIDER="${LLM_PROVIDER:-}"
-LLM_MODEL="${LLM_MODEL:-gemini-2.5-flash}"
+LLM_MODEL="${LLM_MODEL:-gemini-3.5-flash-lite}"
 APP_ENV="${COMMON_ENV},USALI_DB_USER=usali_app,USALI_PUBLIC_BASE_URL=https://${APP_HOST},USALI_OIDC_ISSUER=https://${AUTH_HOST}/realms/usali,USALI_OIDC_JWKS_URL=${AUTH_URL}/realms/usali/protocol/openid-connect/certs"
 if [[ "${LLM_PROVIDER}" == "gemini" ]]; then
   APP_ENV+=",USALI_LLM_PROVIDER=gemini,USALI_LLM_MODEL=${LLM_MODEL}"

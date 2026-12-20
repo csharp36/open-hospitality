@@ -202,28 +202,38 @@ def test_gemini_provider_sends_header_not_query_param_and_parses_text():
     assert req.headers.get("x-goog-api-key") == "super-secret-key"
 
 
-def test_gemini_provider_auto_routes_vertex_express_aq_keys():
+def test_gemini_provider_routes_aq_keys_to_generativelanguage_and_explicit_vertex_base_url():
     captured: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         captured.append(request)
         return httpx.Response(
             200,
-            json={"candidates": [{"content": {"parts": [{"text": "Vertex Express OK"}]}}]},
+            json={"candidates": [{"content": {"parts": [{"text": "Gemini OK"}]}}]},
         )
 
+    # Default base URL routes AQ.* keys to generativelanguage.googleapis.com
     provider = GeminiLLMProvider(
-        api_key="AQ.fake-express-key",
-        model="gemini-2.5-flash",
+        api_key="AQ.fake-key",
+        model="gemini-3.5-flash-lite",
         transport=httpx.MockTransport(handler),
     )
     res = provider.generate("sys", "usr")
-    assert res.text == "Vertex Express OK"
-    assert len(captured) == 1
-    req = captured[0]
-    assert req.url.host == "aiplatform.googleapis.com"
-    assert req.url.path == "/v1/publishers/google/models/gemini-2.5-flash:generateContent"
-    assert req.headers.get("x-goog-api-key") == "AQ.fake-express-key"
+    assert res.text == "Gemini OK"
+    assert captured[0].url.host == "generativelanguage.googleapis.com"
+    assert captured[0].url.path == "/v1beta/models/gemini-3.5-flash-lite:generateContent"
+    assert captured[0].headers.get("x-goog-api-key") == "AQ.fake-key"
+
+    # Explicit aiplatform.googleapis.com base URL routes to Vertex Express path
+    vertex = GeminiLLMProvider(
+        api_key="AQ.fake-key",
+        model="gemini-3.5-flash-lite",
+        base_url="https://aiplatform.googleapis.com",
+        transport=httpx.MockTransport(handler),
+    )
+    vertex.generate("sys", "usr")
+    assert captured[1].url.host == "aiplatform.googleapis.com"
+    assert captured[1].url.path == "/v1/publishers/google/models/gemini-3.5-flash-lite:generateContent"
 
 
 def test_gemini_provider_raises_on_http_error_timeout_and_empty_response():

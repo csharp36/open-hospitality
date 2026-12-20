@@ -264,7 +264,7 @@ class Settings(BaseSettings):
     # JSON facts to Google's Generative Language API via the `x-goog-api-key`
     # header. `llm_base_url` is guarded by `_CREDENTIAL_URL_FIELDS` (HTTPS in prod).
     llm_provider: str = "deterministic"  # "deterministic" | "gemini"
-    llm_model: str = "gemini-2.5-flash"
+    llm_model: str = "gemini-3.5-flash-lite"
     llm_api_key: str = ""
     llm_base_url: str = "https://generativelanguage.googleapis.com"
 
