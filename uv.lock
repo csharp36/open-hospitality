@@ -960,6 +960,7 @@ dependencies = [
     { name = "pyjwt", extra = ["crypto"] },
     { name = "python-multipart" },
     { name = "pyyaml" },
+    { name = "reportlab" },
     { name = "sqlalchemy" },
     { name = "typer" },
     { name = "uvicorn" },
@@ -980,11 +981,6 @@ face = [
     { name = "numpy" },
     { name = "onnxruntime" },
     { name = "pillow" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "reportlab" },
 ]
 
 [package.metadata]
@@ -1009,6 +1005,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.2.0" },
     { name = "python-multipart", specifier = ">=0.0.33" },
     { name = "pyyaml", specifier = ">=6.0.3" },
+    { name = "reportlab", specifier = ">=5.1.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17.4" },
     { name = "sqlalchemy", specifier = ">=2.1.8" },
     { name = "testcontainers", extras = ["postgres"], marker = "extra == 'dev'", specifier = ">=4.15.0" },
@@ -1020,9 +1017,6 @@ requires-dist = [
     { name = "watchdog", specifier = ">=7.1.0" },
 ]
 provides-extras = ["face", "dev"]
-
-[package.metadata.requires-dev]
-dev = [{ name = "reportlab", specifier = ">=5.1.0" }]
 
 [[package]]
 name = "openpyxl"
