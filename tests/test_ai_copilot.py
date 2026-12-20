@@ -202,6 +202,30 @@ def test_gemini_provider_sends_header_not_query_param_and_parses_text():
     assert req.headers.get("x-goog-api-key") == "super-secret-key"
 
 
+def test_gemini_provider_auto_routes_vertex_express_aq_keys():
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": "Vertex Express OK"}]}}]},
+        )
+
+    provider = GeminiLLMProvider(
+        api_key="AQ.fake-express-key",
+        model="gemini-2.5-flash",
+        transport=httpx.MockTransport(handler),
+    )
+    res = provider.generate("sys", "usr")
+    assert res.text == "Vertex Express OK"
+    assert len(captured) == 1
+    req = captured[0]
+    assert req.url.host == "aiplatform.googleapis.com"
+    assert req.url.path == "/v1/publishers/google/models/gemini-2.5-flash:generateContent"
+    assert req.headers.get("x-goog-api-key") == "AQ.fake-express-key"
+
+
 def test_gemini_provider_raises_on_http_error_timeout_and_empty_response():
     def err_handler(_req: httpx.Request) -> httpx.Response:
         return httpx.Response(503, text="Service Unavailable")

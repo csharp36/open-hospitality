@@ -97,15 +97,26 @@ class DeterministicFallbackProvider:
         )
 
 
+_DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com"
+_VERTEX_EXPRESS_BASE_URL = "https://aiplatform.googleapis.com"
+
+
 class GeminiLLMProvider:
-    """Google Gemini Generative Language API adapter over `httpx`."""
+    """Google Gemini API adapter over `httpx`.
+
+    Supports both:
+    - Google AI Studio / Gemini Developer API keys (`AIza...`) via
+      `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`
+    - Vertex AI Express Mode API keys (`AQ....`) via
+      `https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent`
+    """
 
     def __init__(
         self,
         *,
         api_key: str,
         model: str = "gemini-2.5-flash",
-        base_url: str = "https://generativelanguage.googleapis.com",
+        base_url: str = _DEFAULT_GEMINI_BASE_URL,
         timeout_seconds: float = 20.0,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
@@ -114,7 +125,13 @@ class GeminiLLMProvider:
             raise ValueError("GeminiLLMProvider requires a non-empty api_key")
         self._api_key = clean_key
         self._model = model.strip() or "gemini-2.5-flash"
-        self._base_url = (base_url.strip() or "https://generativelanguage.googleapis.com").rstrip("/")
+        resolved_base = (base_url.strip() or _DEFAULT_GEMINI_BASE_URL).rstrip("/")
+        # Vertex AI Express Mode keys carry the `AQ.` prefix and are rejected
+        # with 403 by `generativelanguage.googleapis.com`; auto-route them to
+        # the global Vertex AI Express endpoint unless a custom base URL was set.
+        if clean_key.startswith("AQ.") and resolved_base == _DEFAULT_GEMINI_BASE_URL:
+            resolved_base = _VERTEX_EXPRESS_BASE_URL
+        self._base_url = resolved_base
         self._timeout_seconds = timeout_seconds
         self._transport = transport
 
@@ -130,6 +147,11 @@ class GeminiLLMProvider:
     def is_live(self) -> bool:
         return True
 
+    def _endpoint_url(self) -> str:
+        if "aiplatform.googleapis.com" in self._base_url:
+            return f"{self._base_url}/v1/publishers/google/models/{self._model}:generateContent"
+        return f"{self._base_url}/v1beta/models/{self._model}:generateContent"
+
     def generate(
         self,
         system_prompt: str,
@@ -138,13 +160,13 @@ class GeminiLLMProvider:
         temperature: float = 0.2,
         max_tokens: int = 900,
     ) -> LLMResult:
-        url = f"{self._base_url}/v1beta/models/{self._model}:generateContent"
+        url = self._endpoint_url()
         headers = {
             "x-goog-api-key": self._api_key,
             "Content-Type": "application/json",
         }
         payload: dict[str, object] = {
-            "system_instruction": {"parts": [{"text": system_prompt}]},
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
             "generationConfig": {
                 "temperature": temperature,
