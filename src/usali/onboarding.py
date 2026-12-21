@@ -59,7 +59,12 @@ class OnboardRequest:
 
 
 def onboard_employee(
-    session: Session, kc: KeycloakAdmin, req: OnboardRequest, *, actor_subject: str
+    session: Session,
+    kc: KeycloakAdmin,
+    req: OnboardRequest,
+    *,
+    actor_subject: str,
+    passwordless: bool = False,
 ) -> Employee:
     """Create the employee record; if `role` is an operator role, provision a
     Keycloak user + write the role_assignment. Records an audit event. The caller
@@ -94,10 +99,13 @@ def onboard_employee(
             # the user but died before create_user's role-mapping step would
             # otherwise leave this operator without even the coarse role.
             kc.assign_realm_roles(subject, [req.role])  # type: ignore[list-item]  # provision => role is not None
+            if passwordless:
+                kc.mark_passwordless_ready(subject)
         else:
             subject = kc.create_user(
                 username=username, email=req.email, full_name=req.full_name,
                 realm_roles=[req.role],  # type: ignore[list-item]  # provision => role is not None
+                passwordless=passwordless,
             )
 
     employee = Employee(

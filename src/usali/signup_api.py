@@ -76,11 +76,12 @@ class CompleteRequest(BaseModel):
     wage_jurisdiction: str = Field(min_length=1, max_length=10)
     timezone: str | None = Field(default=None, min_length=1, max_length=50)
     cell: str = Field(min_length=3, max_length=32)
-    # An 8-char floor is the D-B5 baseline for the self-service credential. The
-    # alias-format 422 is deferred to the handler (after the invite/OTP refusals)
-    # so a bad alias can't preempt them, but a too-short password is a pure
-    # field-shape refusal and stays here.
-    password: str = Field(min_length=8, max_length=200)
+    # An 8-char floor is the D-B5 baseline for the self-service credential in
+    # password mode. In passwordless mode (USALI_AUTH_MODE=passwordless), the
+    # field is omitted and no password credential is ever stored. When provided,
+    # the 8-char floor still applies as a field-shape refusal; missing password
+    # in password mode is refused with 422 at the top of `complete`.
+    password: str | None = Field(default=None, min_length=8, max_length=200)
 
     @field_validator("property_name")
     @classmethod
@@ -103,6 +104,10 @@ class CompleteRequest(BaseModel):
 
 def _refuse() -> HTTPException:
     return HTTPException(status_code=404, detail="not found")
+
+
+def _auth_mode(request: Request) -> str:
+    return str(getattr(request.app.state, "auth_mode", "password"))
 
 
 @router.post("/request", status_code=202)
@@ -171,7 +176,7 @@ def get_invite(token: str, request: Request) -> dict[str, str]:
         invite = invites.validate(session, token)
         if invite is None:
             raise _refuse()
-        return {"email": invite.email}
+        return {"email": invite.email, "auth_mode": _auth_mode(request)}
 
 
 @router.post("/otp", status_code=204)
@@ -202,6 +207,10 @@ def send_otp(payload: OtpRequest, request: Request) -> None:
 
 @router.post("/complete", status_code=201)
 def complete(payload: CompleteRequest, request: Request) -> dict[str, str | bool]:
+    mode = _auth_mode(request)
+    if mode != "passwordless" and payload.password is None:
+        raise HTTPException(status_code=422, detail="password is required")
+
     limiter = request.app.state.signup_rate_limiter
     if not limiter.allow(f"complete:{payload.token}"):
         raise HTTPException(status_code=429, detail="too many requests")
@@ -247,6 +256,7 @@ def complete(payload: CompleteRequest, request: Request) -> dict[str, str | bool
     # exactly provision_tenant. On failure, revert the claim so the invite is
     # retryable, then re-raise. The provisioner holds NO grant on `invite`, so
     # it never touches it; the revert uses the APP factory.
+    is_passwordless = mode == "passwordless"
     try:
         with prov_factory() as session:
             result = provision_tenant(
@@ -256,7 +266,8 @@ def complete(payload: CompleteRequest, request: Request) -> dict[str, str | bool
                 admin_username=payload.workspace_alias,
                 admin_email=invite_email,
                 admin_full_name=invite_email,
-                password=payload.password,
+                password=None if is_passwordless else payload.password,
+                passwordless=is_passwordless,
             )
             session.commit()
     except Exception:

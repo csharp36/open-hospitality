@@ -696,6 +696,7 @@ def onboard(
                 position_id=body.position_id, compensation_note=body.compensation_note,
             ),
             actor_subject=principal.subject,
+            passwordless=getattr(request.app.state, "auth_mode", "password") == "passwordless",
         )
         session.commit()
         return OnboardedModel(

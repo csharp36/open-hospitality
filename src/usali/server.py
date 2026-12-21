@@ -2,7 +2,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 import anyio
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
@@ -323,6 +323,7 @@ def create_app(
     exchange_qbo_code: Callable[[str], str] | None = None,
     bank_provider: BankFeedProvider | None = None,
     llm_provider: LLMProvider | None = None,
+    auth_mode: Literal["password", "passwordless"] | None = None,
 ) -> FastAPI:
     settings = get_settings()
     # There is NO provider-name fail-fast here any more (OH-17). Two used to
@@ -376,6 +377,9 @@ def create_app(
     # The Keycloak admin client for operator provisioning (A2.3). Tests inject
     # InMemoryKeycloakAdmin; the default builds the real REST client lazily.
     app.state.keycloak_admin = keycloak_admin or KeycloakAdminClient.from_settings(settings)
+    # Operator authentication mode (Sprint 2 passwordless auth). Defaults to
+    # settings.auth_mode ("password" in dev/demo/test; "passwordless" in PROD).
+    app.state.auth_mode = auth_mode if auth_mode is not None else settings.auth_mode
     # Punch-photo store (B1). Tests inject InMemoryPhotoStore; the default is
     # config-selected (K1): a GCS bucket name picks the cloud store (lazy
     # client, app-side ciphertext), else AES-GCM-encrypted local files under

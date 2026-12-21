@@ -75,10 +75,19 @@ class KeycloakAdmin(Protocol):
         ...
 
     def create_user(
-        self, *, username: str, email: str, full_name: str, realm_roles: list[str]
+        self,
+        *,
+        username: str,
+        email: str,
+        full_name: str,
+        realm_roles: list[str],
+        passwordless: bool = False,
     ) -> str:
-        """Create an enabled user (UPDATE_PASSWORD required action) + map realm
-        roles. Returns the new Keycloak subject id."""
+        """Create an enabled user + map realm roles. Returns the new Keycloak
+        subject id. When ``passwordless=False`` (default), sets the
+        UPDATE_PASSWORD required action; when ``passwordless=True``, sets
+        ``requiredActions=[]`` and ``emailVerified=True`` with zero password
+        credential."""
         ...
 
     def assign_realm_roles(self, subject_id: str, realm_roles: list[str]) -> None:
@@ -132,6 +141,11 @@ class KeycloakAdmin(Protocol):
         operator-provisioned path never calls this — it passes password=None
         to `provision_tenant` and keeps `create_user`'s UPDATE_PASSWORD /
         reset-on-first-login posture."""
+        ...
+
+    def mark_passwordless_ready(self, subject_id: str) -> None:
+        """Clear requiredActions and mark emailVerified=True WITHOUT storing
+        any password credential (Sprint 2 passwordless auth)."""
         ...
 
 
@@ -212,21 +226,30 @@ class KeycloakAdminClient:
         return None
 
     def create_user(
-        self, *, username: str, email: str, full_name: str, realm_roles: list[str]
+        self,
+        *,
+        username: str,
+        email: str,
+        full_name: str,
+        realm_roles: list[str],
+        passwordless: bool = False,
     ) -> str:
         first, _, last = full_name.partition(" ")
         headers = self._auth()
+        payload: dict[str, object] = {
+            "username": username,
+            "email": email,
+            "firstName": first,
+            "lastName": last or first,
+            "enabled": True,
+            "requiredActions": [] if passwordless else ["UPDATE_PASSWORD"],
+        }
+        if passwordless:
+            payload["emailVerified"] = True
         r = self._http.post(
             f"/admin/realms/{self._realm}/users",
             headers=headers,
-            json={
-                "username": username,
-                "email": email,
-                "firstName": first,
-                "lastName": last or first,
-                "enabled": True,
-                "requiredActions": ["UPDATE_PASSWORD"],
-            },
+            json=payload,
         )
         if r.status_code != 201:
             raise KeycloakAdminError(f"create user failed: {r.status_code} {r.text}")
@@ -346,6 +369,15 @@ class KeycloakAdminClient:
         if r2.status_code not in (204, 200):
             raise KeycloakAdminError(f"clear required actions failed: {r2.status_code}")
 
+    def mark_passwordless_ready(self, subject_id: str) -> None:
+        r = self._http.put(
+            f"/admin/realms/{self._realm}/users/{subject_id}",
+            headers=self._auth(),
+            json={"requiredActions": [], "emailVerified": True},
+        )
+        if r.status_code not in (204, 200):
+            raise KeycloakAdminError(f"mark passwordless ready failed: {r.status_code}")
+
 
 class InMemoryKeycloakAdmin:
     """Offline fake for tests/dev. Records users in a dict; deterministic ids."""
@@ -370,7 +402,13 @@ class InMemoryKeycloakAdmin:
         return None
 
     def create_user(
-        self, *, username: str, email: str, full_name: str, realm_roles: list[str]
+        self,
+        *,
+        username: str,
+        email: str,
+        full_name: str,
+        realm_roles: list[str],
+        passwordless: bool = False,
     ) -> str:
         # Real Keycloak returns 409 on a duplicate username. The fake MUST refuse
         # too: a double more permissive than production is how the OIDC audience
@@ -388,8 +426,9 @@ class InMemoryKeycloakAdmin:
         self.users[subject_id] = {
             "username": username, "email": email, "full_name": full_name,
             "realm_roles": realm_roles, "enabled": True,
-            "required_actions": ["UPDATE_PASSWORD"], "password": None,
-            "email_verified": False,
+            "required_actions": [] if passwordless else ["UPDATE_PASSWORD"],
+            "password": None,
+            "email_verified": passwordless,
         }
         return subject_id
 
@@ -440,5 +479,14 @@ class InMemoryKeycloakAdmin:
         if user is None:
             raise KeycloakAdminError(f"set password failed: unknown user {subject_id!r}")
         user["password"] = password
+        user["required_actions"] = []
+        user["email_verified"] = True
+
+    def mark_passwordless_ready(self, subject_id: str) -> None:
+        user = self.users.get(subject_id)
+        if user is None:
+            raise KeycloakAdminError(
+                f"mark passwordless ready failed: unknown user {subject_id!r}"
+            )
         user["required_actions"] = []
         user["email_verified"] = True

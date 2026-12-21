@@ -1,5 +1,6 @@
 from datetime import date
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import model_validator
@@ -156,6 +157,12 @@ class Settings(BaseSettings):
         "http://localhost:9080/realms/usali/protocol/openid-connect/certs"
     )
     oidc_audience: str = "usali-api"
+    # Operator authentication mode (Sprint 2 passwordless auth).
+    # "password" (default) preserves all dev/demo/test password flows;
+    # "passwordless" (set via USALI_AUTH_MODE=passwordless in PROD) provisions
+    # Keycloak accounts with zero password credential and empty requiredActions
+    # so operators sign in via Email OTP + WebAuthn Passkeys.
+    auth_mode: Literal["password", "passwordless"] = "password"
 
     # Field-level encryption (A2.2). AES-256-GCM key as base64(32 bytes). The
     # default is DEV/TEST ONLY — production MUST set USALI_FIELD_ENCRYPTION_KEY
