@@ -3374,3 +3374,58 @@ class NotificationDeliveryLog(OrgScoped, Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+# =============================================================================
+# CONSENT-GATED ONE-TIME SUPPORT ACCESS (Sprint 3)
+# =============================================================================
+
+SUPPORT_GRANT_SCOPES: tuple[str, ...] = ("read_only", "read_write")
+
+
+class SupportAccessGrant(OrgScoped, Base):
+    """Tenant-issued, single-use, time-bounded support access grant.
+
+    Zero standing developer access: a `platform_support` engineer holds no
+    `role_assignment` rows in any tenant org and is refused everywhere until a
+    hotel `org_admin` mints a grant here. Both the one-time code and the
+    redeemed session token carry `<org_alias>.<secret>` so validation binds
+    `ActiveOrgSessionFactory` first and queries strictly inside FORCE RLS; only
+    the SHA-256 digests (`code_hash`, `session_token_hash`) are stored.
+    """
+
+    __tablename__ = "support_access_grant"
+    __table_args__ = (
+        UniqueConstraint("code_hash", name="uq_support_access_grant_code_hash"),
+        UniqueConstraint(
+            "session_token_hash", name="uq_support_access_grant_session_token_hash"
+        ),
+        CheckConstraint(
+            "scope IN ('read_only', 'read_write')",
+            name="ck_support_access_grant_scope",
+        ),
+    )
+
+    grant_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    code_hash: Mapped[str] = mapped_column(String(64))
+    scope: Mapped[str] = mapped_column(
+        String(16), default="read_only", server_default=text("'read_only'")
+    )
+    reason: Mapped[str] = mapped_column(String(500))
+    created_by_subject: Mapped[str] = mapped_column(String(200))
+    created_by_username: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    redeemed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    redeemed_by_subject: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    redeemed_by_username: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    session_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    revoked_by_subject: Mapped[str | None] = mapped_column(String(200), nullable=True)
+

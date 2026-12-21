@@ -7,8 +7,10 @@ production, `TokenVerifier.from_settings()` backs the resolver with PyJWT's
 `PyJWKClient`, which fetches and caches the realm JWKS.
 """
 
+import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 import jwt
@@ -197,9 +199,89 @@ PROPERTY_GM = "property_gm"
 DEPARTMENT_MANAGER = "department_manager"
 EMPLOYEE = "employee"
 PAYROLL_ADMIN = "payroll_admin"
+# Platform support engineer realm role (Sprint 3). Deliberately NOT in
+# OPERATOR_ROLES and NOT in ORG_WIDE_ROLES: zero standing access to any tenant
+# without an active, tenant-minted, single-use SupportAccessGrant.
+PLATFORM_SUPPORT = "platform_support"
 OPERATOR_ROLES: frozenset[str] = frozenset(
     {ORG_ADMIN, ACCOUNTANT, PROPERTY_GM, DEPARTMENT_MANAGER, PAYROLL_ADMIN}
 )
+# Effective roles granted inside an active support session. PAYROLL_ADMIN is
+# permanently excluded (sealed PII / pay runs / compensation stay blind).
+SUPPORT_SESSION_ROLES: frozenset[str] = frozenset(
+    {ORG_ADMIN, ACCOUNTANT, PROPERTY_GM, DEPARTMENT_MANAGER}
+)
+SUPPORT_GRANT_HEADER = "X-Support-Grant"
+SUPPORT_GRANT_INFO_KEY = "_support_grant"
+_READ_ONLY_METHODS: frozenset[str] = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+@dataclass(frozen=True)
+class SupportGrantContext:
+    """Validated, active support session context stashed on request.state and
+    on each org-bound Session's `.info` dict."""
+
+    grant_id: int
+    org_alias: str
+    scope: str
+    expires_at: datetime
+    reason: str
+    redeemed_by_subject: str = ""
+
+
+def hash_support_secret(secret: str) -> str:
+    """SHA-256 hex digest of a support one-time code or session secret."""
+    return hashlib.sha256(secret.encode("utf-8")).hexdigest()
+
+
+def parse_support_token(raw: str) -> tuple[str, str] | None:
+    """Parse `<org_alias>.<secret>` (split on first `.`). Returns None if malformed."""
+    trimmed = raw.strip()
+    if not trimmed or "." not in trimmed:
+        return None
+    org_alias, secret = trimmed.split(".", 1)
+    if not org_alias or not secret:
+        return None
+    return org_alias, secret
+
+
+def _is_support_blocked_surface(method: str, path: str) -> bool:
+    """Permanent sensitive-surface exclusions for support sessions regardless of
+    grant scope (`read_only` or `read_write`)."""
+    m = method.upper()
+    norm = path.rstrip("/") or "/"
+    if norm == "/api/pii" or norm.startswith("/api/pii/"):
+        return True
+    if norm == "/api/payroll/pii-public-key" or norm.startswith(
+        "/api/payroll/pii-public-key/"
+    ):
+        return True
+    if norm.startswith("/api/payroll/employees/"):
+        return True
+    if norm == "/api/support/grants" or norm.startswith("/api/support/grants/"):
+        return True
+    if norm == "/api/integrations/accounting/authorize":
+        return True
+    if m not in _READ_ONLY_METHODS:
+        if norm == "/api/payroll" or norm.startswith("/api/payroll/"):
+            return True
+        if norm == "/api/integrations" or norm.startswith("/api/integrations/"):
+            return True
+    return False
+
+
+class _SupportSessionFactory:
+    """Wraps an ActiveOrgSessionFactory so every session opened for a validated
+    support request carries the validated SupportGrantContext in `session.info`."""
+
+    def __init__(self, inner: SessionFactory, ctx: SupportGrantContext) -> None:
+        self._inner = inner
+        self._ctx = ctx
+
+    def __call__(self) -> Session:
+        session = self._inner()
+        session.info[SUPPORT_GRANT_INFO_KEY] = self._ctx
+        return session
 # The operator roles whose authority is ORG-WIDE, not tied to one property:
 # their grant carries property_id NULL (the l4a0orggrant shape), and
 # resolve_scope reads that as all-properties. The seeds/provision_tenant have
@@ -257,7 +339,18 @@ def require_roles(*allowed: str) -> Callable[[Principal], Principal]:
     return _dep
 
 
-require_operator = require_roles(*OPERATOR_ROLES)
+def require_operator(
+    request: Request, principal: Principal = Depends(require_auth)
+) -> Principal:
+    """Coarse operator door: admits OPERATOR_ROLES, or PLATFORM_SUPPORT ONLY
+    when an `X-Support-Grant` header is present (which `require_active_org`
+    immediately validates against FORCE RLS before any handler runs)."""
+    if not principal.roles.isdisjoint(OPERATOR_ROLES):
+        return principal
+    raw_grant = request.headers.get(SUPPORT_GRANT_HEADER)
+    if PLATFORM_SUPPORT in principal.roles and raw_grant and raw_grant.strip():
+        return principal
+    raise HTTPException(status_code=403, detail="insufficient role")
 
 
 def effective_roles(session: Session, subject: str) -> frozenset[str]:
@@ -267,7 +360,18 @@ def effective_roles(session: Session, subject: str) -> frozenset[str]:
     the read, so grants held in another org are simply not visible. The
     session MUST be an org-bound one (a request session); an unbound
     instrumented session refuses loudly rather than answering globally.
+
+    For a validated support session (stamped onto `session.info` only by
+    `validate_support_session`), returns `SUPPORT_SESSION_ROLES` (never
+    including `PAYROLL_ADMIN`).
     """
+    support_grant = session.info.get(SUPPORT_GRANT_INFO_KEY)
+    if (
+        isinstance(support_grant, SupportGrantContext)
+        and support_grant.redeemed_by_subject == subject
+    ):
+        return SUPPORT_SESSION_ROLES
+
     from usali.models import RoleAssignment
 
     return frozenset(
@@ -293,6 +397,15 @@ def require_grants(*allowed: str) -> Callable[..., Principal]:
     def _dep(
         request: Request, principal: Principal = Depends(require_operator)
     ) -> Principal:
+        support_grant: SupportGrantContext | None = getattr(
+            request.state, "support_grant", None
+        )
+        if support_grant is not None:
+            if allowed_set == {PAYROLL_ADMIN} or SUPPORT_SESSION_ROLES.isdisjoint(
+                allowed_set
+            ):
+                raise HTTPException(status_code=403, detail="insufficient role")
+            return principal
         factory = request_session_factory(request)
         with factory() as session:
             granted = effective_roles(session, principal.subject)
@@ -350,11 +463,106 @@ def _unknown_alias_403() -> HTTPException:
     return HTTPException(status_code=403, detail=_ACTIVE_ORG_REFUSED)
 
 
+def _invalid_support_session_403() -> HTTPException:
+    return HTTPException(
+        status_code=403,
+        detail="invalid, expired, or revoked support session",
+    )
+
+
+def validate_support_session(
+    request: Request, principal: Principal
+) -> tuple[SessionFactory, SupportGrantContext] | None:
+    """Validate an `X-Support-Grant` header if present.
+
+    Returns None when the header is absent/empty (normal tenant auth proceeds).
+    Otherwise enforces:
+    - caller holds `platform_support` realm role
+    - token parses as `<org_alias>.<secret>` (and matches `X-Active-Org` if sent)
+    - `support_access_grant` row exists inside that org's FORCE RLS, was
+      redeemed by `principal.subject`, is not revoked, and is not expired
+    - permanent sensitive-surface exclusions (PII, support grants, payroll/integrations writes)
+    - hard read-only gate when `scope == 'read_only'` (except `POST /api/support/end`)
+    """
+    raw = request.headers.get(SUPPORT_GRANT_HEADER)
+    if not raw or not raw.strip():
+        return None
+    if PLATFORM_SUPPORT not in principal.roles:
+        raise HTTPException(
+            status_code=403,
+            detail="support grant requires platform_support role",
+        )
+    parsed = parse_support_token(raw)
+    if parsed is None:
+        raise _invalid_support_session_403()
+    org_alias, secret = parsed
+    header_org = request.headers.get(ACTIVE_ORG_HEADER)
+    if header_org and header_org != org_alias:
+        raise _invalid_support_session_403()
+
+    base_factory: SessionFactory = request.app.state.db_session_factory
+    org_factory = ActiveOrgSessionFactory(
+        base_factory,
+        org_alias,
+        unknown_alias_error=_invalid_support_session_403,
+    )
+    token_hash = hash_support_secret(secret)
+
+    from usali.models import SupportAccessGrant
+
+    now = datetime.now(UTC)
+    with org_factory() as session:
+        grant = session.execute(
+            select(SupportAccessGrant).where(
+                SupportAccessGrant.session_token_hash == token_hash
+            )
+        ).scalar_one_or_none()
+        if (
+            grant is None
+            or grant.redeemed_by_subject != principal.subject
+            or grant.revoked_at is not None
+            or grant.expires_at <= now
+        ):
+            raise _invalid_support_session_403()
+        ctx = SupportGrantContext(
+            grant_id=grant.grant_id,
+            org_alias=org_alias,
+            scope=grant.scope,
+            expires_at=grant.expires_at,
+            reason=grant.reason,
+            redeemed_by_subject=principal.subject,
+        )
+
+    method = request.method.upper()
+    path = request.url.path
+    norm_path = path.rstrip("/") or "/"
+    if _is_support_blocked_surface(method, path):
+        raise HTTPException(
+            status_code=403,
+            detail="support session cannot access this endpoint",
+        )
+    if (
+        ctx.scope == "read_only"
+        and method not in _READ_ONLY_METHODS
+        and norm_path != "/api/support/end"
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="support session is read-only",
+        )
+
+    wrapped_factory: SessionFactory = _SupportSessionFactory(org_factory, ctx)
+    request.state.support_grant = ctx
+    request.state.session_factory = wrapped_factory
+    return wrapped_factory, ctx
+
+
 def require_active_org(
     request: Request, principal: Principal = Depends(require_auth)
 ) -> SessionFactory:
     """Dependency wiring decision 3 into the request: validates the
-    active org against the token's memberships and stashes the
+    active org against the token's memberships (or an active
+    `X-Support-Grant` session for `platform_support`) and stashes the
     org-bound session factory the routers read back through
     `request_session_factory`. Membership/ambiguity refusals (403/400)
     fire HERE, before any handler runs; the unknown-alias 403 (claim
@@ -362,6 +570,9 @@ def require_active_org(
     request's FIRST session use, when the deferred alias -> org_id
     lookup runs.
     """
+    support = validate_support_session(request, principal)
+    if support is not None:
+        return support[0]
     alias = _active_org_alias(
         principal, request.headers.get(ACTIVE_ORG_HEADER)
     )

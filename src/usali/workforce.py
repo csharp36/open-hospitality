@@ -27,7 +27,9 @@ from usali.auth import (
     ORG_ADMIN,
     PAYROLL_ADMIN,
     PROPERTY_GM,
+    SUPPORT_GRANT_INFO_KEY,
     Principal,
+    SupportGrantContext,
     effective_roles,
     request_session_factory,
     require_grants,
@@ -106,6 +108,12 @@ def resolve_scope(principal: Principal, session: Session) -> Scope:
     org_admin of tenant A resolves to nothing while active in tenant B
     because B's walls show none of A's grant rows. Token roles decide
     nothing here."""
+    support_grant = session.info.get(SUPPORT_GRANT_INFO_KEY)
+    if (
+        isinstance(support_grant, SupportGrantContext)
+        and support_grant.redeemed_by_subject == principal.subject
+    ):
+        return Scope(all_properties=True, properties=frozenset(), departments=frozenset())
     rows = session.execute(
         select(RoleAssignment.property_id, RoleAssignment.department_id).where(
             RoleAssignment.keycloak_subject == principal.subject

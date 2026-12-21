@@ -69,6 +69,8 @@ from usali.notifications_api import router as notifications_router
 from usali.qbo_client import QboClient, exchange_authorization_code
 from usali.schedule_api import router as schedule_router
 from usali.signup_api import router as signup_router
+from usali.support_api import redeem_router as support_redeem_router
+from usali.support_api import router as support_router
 from usali.tenancy import FOUNDING_ORG_ID, OrgBoundSessionFactory, SessionFactory
 from usali.timecard_api import router as timecard_router
 from usali.workforce import router as workforce_router
@@ -546,6 +548,12 @@ def create_app(
     # Pay-run execution/results (C2). Route-level require_payroll_admin composes
     # on top of this outer operator gate (same pattern as the vault routes).
     app.include_router(payroll_run_router, dependencies=operator_gates)
+    # Consent-gated support access (Sprint 3): tenant owner grant management
+    # rides operator_gates (and support sessions are permanently blocked from it),
+    # while support redemption/session-end live on a separate router gated only
+    # on platform_support (no standing org membership).
+    app.include_router(support_router, dependencies=operator_gates)
+    app.include_router(support_redeem_router)
     # Device-authenticated (X-Kiosk-Token), NOT an operator session — so this
     # router is deliberately included without require_operator.
     app.include_router(kiosk_router)

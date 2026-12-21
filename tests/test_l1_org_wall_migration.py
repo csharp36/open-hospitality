@@ -227,6 +227,8 @@ def test_l1_round_trips_on_an_empty_database():
                 # v1a0notify (OH-26): notification routes & append-only delivery log.
                 "ix_notification_route_org_id",
                 "ix_notification_delivery_log_org_id",
+                # w1a0support (Sprint 3): consent-gated one-time support access grants.
+                "ix_support_access_grant_org_id",
             }
             assert set(_l1._ORG_TABLES) | {"property"} <= org_id_tables()
 

@@ -97,6 +97,7 @@ def test_tables_registered():
         "property_debt_tranche",
         "notification_route",
         "notification_delivery_log",
+        "support_access_grant",
     }
 
 
