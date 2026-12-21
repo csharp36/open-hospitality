@@ -231,6 +231,7 @@ def test_every_item_route_is_pinned():
     dead links on the setup checklist.
     """
     assert sorted({i.where for i in ITEMS if i.where is not None}) == [
+        "/billing",
         "/employees",
         "/integrations",
         "/property-config",

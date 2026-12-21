@@ -38,6 +38,9 @@ from usali.face_match import FaceEmbedder
 from usali.arap_api import router as arap_router
 from usali.bank_api import router as bank_router
 from usali.bank_provider import BankFeedProvider
+from usali.billing_api import router as billing_router
+from usali.billing_api import webhook_router as billing_webhook_router
+from usali.billing_provider import BillingProvider, billing_provider_from_settings
 from usali.bridge_api import router as bridge_router
 from usali.budget_api import router as budget_router
 from usali.daily_reports_api import router as daily_reports_router
@@ -324,6 +327,7 @@ def create_app(
     ) = None,
     exchange_qbo_code: Callable[[str], str] | None = None,
     bank_provider: BankFeedProvider | None = None,
+    billing_provider: BillingProvider | None = None,
     llm_provider: LLMProvider | None = None,
     auth_mode: Literal["password", "passwordless"] | None = None,
 ) -> FastAPI:
@@ -481,6 +485,14 @@ def create_app(
     # Defaults to deterministic mode unless USALI_LLM_PROVIDER=gemini with a
     # configured API key; tests inject a deterministic or mocked provider.
     app.state.llm_provider = llm_provider or llm_provider_from_settings(settings)
+    # Self-serve subscription billing provider seam (OH-19, Sprint 4).
+    # Defaults to DisabledBillingProvider ("none") unless configured via
+    # USALI_BILLING_PROVIDER=mock|stripe.
+    app.state.billing_provider = (
+        billing_provider
+        if billing_provider is not None
+        else billing_provider_from_settings(settings)
+    )
     # Every operator router: authentication+role gate first, then the
     # active-org resolution (L3) — its 400/403 refusals fire before any
     # handler, and it stashes the request's org-bound session factory.
@@ -554,6 +566,11 @@ def create_app(
     # on platform_support (no standing org membership).
     app.include_router(support_router, dependencies=operator_gates)
     app.include_router(support_redeem_router)
+    # Self-serve Stripe billing (OH-19, Sprint 4): status/checkout/portal ride
+    # operator_gates (mutations narrowed to org_admin inside billing_api);
+    # the Stripe webhook router is ungated and authenticates via HMAC-SHA256.
+    app.include_router(billing_router, dependencies=operator_gates)
+    app.include_router(billing_webhook_router)
     # Device-authenticated (X-Kiosk-Token), NOT an operator session — so this
     # router is deliberately included without require_operator.
     app.include_router(kiosk_router)

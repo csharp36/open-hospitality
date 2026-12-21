@@ -826,7 +826,7 @@ class OrgChecklistOverride(OrgScoped, Base):
     __table_args__ = (
         CheckConstraint(
             "item_key IN ('first_report', 'room_inventory', 'fiscal_calendar', "
-            "'payroll', 'accounting', 'demand_feed', 'team')",
+            "'payroll', 'accounting', 'demand_feed', 'team', 'billing')",
             name="ck_org_checklist_override_item_key",
         ),
     )
@@ -3428,4 +3428,79 @@ class SupportAccessGrant(OrgScoped, Base):
         DateTime(timezone=True), nullable=True
     )
     revoked_by_subject: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+
+# =============================================================================
+# SELF-SERVE STRIPE BILLING (OH-19, Sprint 4)
+# =============================================================================
+
+SUBSCRIPTION_STATUSES: tuple[str, ...] = (
+    "incomplete",
+    "trialing",
+    "active",
+    "past_due",
+    "canceled",
+)
+
+
+class OrgSubscription(OrgScoped, Base):
+    """Per-organization subscription state synced from Stripe webhooks (OH-19).
+
+    Exactly one row per tenant organization (`uq_org_subscription_org_id`),
+    strictly isolated behind the L2 `org_wall` FORCE-RLS policy.
+    """
+
+    __tablename__ = "org_subscription"
+    __table_args__ = (
+        UniqueConstraint("org_id", name="uq_org_subscription_org_id"),
+        UniqueConstraint(
+            "stripe_subscription_id",
+            name="uq_org_subscription_stripe_subscription_id",
+        ),
+        CheckConstraint(
+            "status IN ('incomplete', 'trialing', 'active', 'past_due', 'canceled')",
+            name="ck_org_subscription_status",
+        ),
+        CheckConstraint(
+            "property_seats >= 1",
+            name="ck_org_subscription_property_seats",
+        ),
+    )
+
+    subscription_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, autoincrement=True
+    )
+    stripe_customer_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    stripe_subscription_id: Mapped[str | None] = mapped_column(
+        String(120), nullable=True
+    )
+    plan_code: Mapped[str] = mapped_column(
+        String(64),
+        default="standard_per_property",
+        server_default=text("'standard_per_property'"),
+    )
+    status: Mapped[str] = mapped_column(
+        String(24),
+        default="incomplete",
+        server_default=text("'incomplete'"),
+    )
+    property_seats: Mapped[int] = mapped_column(
+        Integer, default=1, server_default=text("1")
+    )
+    trial_ends_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    current_period_end: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    cancel_at_period_end: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
 

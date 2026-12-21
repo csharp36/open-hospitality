@@ -121,7 +121,7 @@ def test_get_checklist_surfaces_a_probe_error_and_withholds_all_clear(
         return True
 
     required_keys = {"first_report", "room_inventory", "fiscal_calendar"}
-    dismissed_keys = {"payroll", "accounting", "demand_feed"}
+    dismissed_keys = {"payroll", "accounting", "demand_feed", "billing"}
 
     def _patched(item):
         if item.key == "team":

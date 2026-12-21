@@ -25,17 +25,19 @@ the write — the same "Core insert bypasses the stamp" gap the K-pillar F3
 finding fixed for ingestion.
 """
 
-from datetime import date
+from datetime import UTC, date, datetime
+import logging
 import re
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from usali import detect, fiscal
+from usali.billing_provider import BillingError
 from usali.auth import (
     ORG_ADMIN,
     PROPERTY_GM,
@@ -63,6 +65,7 @@ from usali.models import (
     OOO_REASON_CODES,
     AuditEvent,
     FiscalCalendar,
+    OrgSubscription,
     OutOfOrderRoom,
     Property,
     PropertyDetectionAlias,
@@ -77,6 +80,8 @@ from usali.workforce import (
 
 require_config_writer = require_grants(ORG_ADMIN, PROPERTY_GM)
 require_property_creator = require_grants(ORG_ADMIN)
+
+logger = logging.getLogger("usali.property_config")
 
 _PROPERTY_ID_RE = re.compile(r"^[A-Z0-9_-]{2,16}$")
 
@@ -375,7 +380,8 @@ def create_property(
             )
         _audit(session, principal, "property_created", prop.property_id)
         session.commit()
-        return CreatePropertyResponse(
+
+        response = CreatePropertyResponse(
             property_id=prop.property_id,
             name=prop.name,
             pms_source=prop.pms_source,
@@ -386,6 +392,41 @@ def create_property(
                 body.fiscal_year_start_month if body.calendar_type is not None else None
             ),
         )
+
+        # Best-effort per-property seat sync for active/trialing subscriptions
+        # (OH-19): runs AFTER property creation has committed so a transient
+        # billing provider outage never rolls back a new hotel property.
+        billing_provider = getattr(request.app.state, "billing_provider", None)
+        if billing_provider is not None and billing_provider.is_configured:
+            sub = session.execute(select(OrgSubscription)).scalar_one_or_none()
+            if (
+                sub is not None
+                and sub.stripe_subscription_id
+                and sub.status in ("trialing", "active")
+            ):
+                total_properties = int(
+                    session.execute(
+                        select(func.count(Property.property_id))
+                    ).scalar_one()
+                )
+                seats = max(1, total_properties)
+                try:
+                    billing_provider.update_subscription_quantity(
+                        subscription_id=sub.stripe_subscription_id,
+                        quantity=seats,
+                    )
+                    sub.property_seats = seats
+                    sub.updated_at = datetime.now(UTC)
+                    session.commit()
+                except BillingError:
+                    logger.warning(
+                        "Failed to sync billing seat count after property_created "
+                        "for org_id=%s",
+                        sub.org_id,
+                        exc_info=True,
+                    )
+
+        return response
 
 
 @router.post("/{property_id}/inventory", status_code=201)

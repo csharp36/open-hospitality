@@ -47,6 +47,7 @@ _CREDENTIAL_URL_FIELDS = (
     "plaid_base_url",
     "kc_admin_base_url",
     "llm_base_url",
+    "stripe_base_url",
 )
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
@@ -286,6 +287,18 @@ class Settings(BaseSettings):
     llm_model: str = "gemini-3.5-flash-lite"
     llm_api_key: str = ""
     llm_base_url: str = "https://generativelanguage.googleapis.com"
+
+    # Self-serve subscription billing (OH-19, Sprint 4).
+    # "none" (default) keeps self-hosted installs free of billing requirements;
+    # "mock" selects LocalMockBillingProvider for local dev/CI; "stripe" talks
+    # to Stripe REST v1 over httpx and verifies HMAC-SHA256 webhooks.
+    billing_provider: Literal["none", "mock", "stripe"] = "none"
+    stripe_secret_key: str = ""
+    stripe_webhook_secret: str = ""
+    stripe_price_id: str = ""
+    stripe_base_url: str = "https://api.stripe.com"
+    billing_trial_days: int = 30
+    billing_price_display: str = "$39 / property / month"
 
     @property
     def is_production(self) -> bool:

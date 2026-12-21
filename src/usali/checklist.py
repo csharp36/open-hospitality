@@ -26,6 +26,7 @@ from usali.models import (
     FiscalCalendar,
     IngestBatch,
     OrgChecklistOverride,
+    OrgSubscription,
     Property,
     RoleAssignment,
     RoomInventory,
@@ -200,6 +201,16 @@ def _probe_team(session: Session) -> bool:
     return count > 1
 
 
+def _probe_billing(session: Session) -> bool:
+    """OH-19: True once the tenant's Stripe subscription is trialing or active."""
+    row = session.execute(
+        select(OrgSubscription.status)
+        .where(OrgSubscription.status.in_(("trialing", "active")))
+        .limit(1)
+    ).first()
+    return row is not None
+
+
 ITEMS: tuple[ChecklistItem, ...] = (
     ChecklistItem(
         key="first_report", title="Upload your first PMS report",
@@ -238,5 +249,11 @@ ITEMS: tuple[ChecklistItem, ...] = (
         description="Optional. Add a second operator so you are not the only "
                     "person who can log in.",
         required=False, where="/employees", probe=_probe_team,
+    ),
+    ChecklistItem(
+        key="billing", title="Set up subscription billing",
+        description="Add a payment method on file to start your 30-day free trial "
+                    "($0 due today).",
+        required=False, where="/billing", probe=_probe_billing,
     ),
 )

@@ -5,6 +5,7 @@ oracle). The one elevated credential — the usali_provisioner session — is op
 ONLY by /complete, which runs exactly provision_tenant. Invite validate/consume
 stay on the APP-role session so the provisioner holds NO grant on `invite`."""
 
+import logging
 import re
 from typing import Literal
 from urllib.parse import quote
@@ -13,12 +14,17 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from usali import invites, pms_interest
+from usali.billing_provider import BillingError
+from usali.config import get_settings
 from usali.detect import supported_pms_sources
 from usali.mapping.property_registry import create_first_property
 from usali.models import Invite as _Invite
+from usali.models import OrgSubscription
 from usali.otp import OtpService
 from usali.provisioning import provision_tenant
 from usali.tenancy import bind_org_context
+
+logger = logging.getLogger("usali.signup")
 
 router = APIRouter(prefix="/api/signup")
 
@@ -206,7 +212,7 @@ def send_otp(payload: OtpRequest, request: Request) -> None:
 
 
 @router.post("/complete", status_code=201)
-def complete(payload: CompleteRequest, request: Request) -> dict[str, str | bool]:
+def complete(payload: CompleteRequest, request: Request) -> dict[str, str | bool | None]:
     mode = _auth_mode(request)
     if mode != "passwordless" and payload.password is None:
         raise HTTPException(status_code=422, detail="password is required")
@@ -315,4 +321,54 @@ def complete(payload: CompleteRequest, request: Request) -> dict[str, str | bool
     with factory() as session:
         invites.mark_consumed_org(session, payload.token, result.org_id)
         session.commit()
+
+    # STEP 4 (optional billing card-on-file handoff, OH-19): when billing is
+    # configured, create the Stripe customer + incomplete OrgSubscription and
+    # mint a 30-day free-trial Checkout Session so new owners can add their
+    # card immediately. Any provider error is logged and degraded to
+    # checkout_url=None so workspace signup never strands a new tenant.
+    billing_provider = getattr(request.app.state, "billing_provider", None)
+    if billing_provider is not None and billing_provider.is_configured:
+        settings = get_settings()
+        base = str(request.app.state.public_base_url).rstrip("/")
+        checkout_url: str | None = None
+        try:
+            customer_id = billing_provider.create_customer(
+                org_id=result.org_id,
+                org_name=payload.workspace_name,
+                email=invite_email,
+            )
+            with factory() as session:
+                bind_org_context(session, result.org_id)
+                session.add(
+                    OrgSubscription(
+                        stripe_customer_id=customer_id,
+                        plan_code="standard_per_property",
+                        status="incomplete",
+                        property_seats=1,
+                    )
+                )
+                session.commit()
+            checkout = billing_provider.create_checkout_session(
+                customer_id=customer_id,
+                org_id=result.org_id,
+                quantity=1,
+                trial_days=settings.billing_trial_days,
+                success_url=f"{base}/billing?checkout=success",
+                cancel_url=f"{base}/billing?checkout=canceled",
+            )
+            checkout_url = checkout.url
+        except BillingError:
+            logger.warning(
+                "Billing checkout handoff failed during signup for org_id=%s; "
+                "continuing with checkout_url=None",
+                result.org_id,
+                exc_info=True,
+            )
+        return {
+            "org_alias": payload.workspace_alias,
+            "pms_supported": pms_supported,
+            "checkout_url": checkout_url,
+        }
+
     return {"org_alias": payload.workspace_alias, "pms_supported": pms_supported}

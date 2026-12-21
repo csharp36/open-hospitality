@@ -98,6 +98,7 @@ def test_tables_registered():
         "notification_route",
         "notification_delivery_log",
         "support_access_grant",
+        "org_subscription",
     }
 
 

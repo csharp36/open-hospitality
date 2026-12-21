@@ -229,6 +229,8 @@ def test_l1_round_trips_on_an_empty_database():
                 "ix_notification_delivery_log_org_id",
                 # w1a0support (Sprint 3): consent-gated one-time support access grants.
                 "ix_support_access_grant_org_id",
+                # x1a0billing (Sprint 4 / OH-19): per-org Stripe subscription state.
+                "ix_org_subscription_org_id",
             }
             assert set(_l1._ORG_TABLES) | {"property"} <= org_id_tables()
 
