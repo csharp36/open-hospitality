@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthContext } from '../auth/authContext'
 import { AUTHED_CONTEXT } from '../test/fixtures'
@@ -16,6 +16,7 @@ vi.mock('../api/client', async (importOriginal) => ({
   setFiscalCalendar: vi.fn(),
   getFiscalPeriods: vi.fn(),
   getProperties: vi.fn(),
+  createProperty: vi.fn(),
   getMe: vi.fn(),
   // The page mounts IntakeSection, which reads both of these on render. Its
   // own behavior is covered in IntakeSection.test.tsx; here they only need to
@@ -24,8 +25,8 @@ vi.mock('../api/client', async (importOriginal) => ({
   getIntakeEvents: vi.fn(),
 }))
 import {
-  getFiscalPeriods, getIntakeAddress, getIntakeEvents, getMe, getProperties, getPropertyConfig,
-  setCrmRef,
+  ApiError, createProperty, getFiscalPeriods, getIntakeAddress, getIntakeEvents, getMe,
+  getProperties, getPropertyConfig, setCrmRef,
 } from '../api/client'
 
 function renderPage() {
@@ -41,6 +42,7 @@ function renderPage() {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks()
   vi.mocked(getMe).mockResolvedValue({ subject: 's', username: 'u', roles: ['org_admin'] })
   vi.mocked(getProperties).mockResolvedValue([
     { property_id: 'HISJ', pms_source: 'OPERA', first_date: '2026-07-07', last_date: '2026-07-07', name: null },
@@ -135,5 +137,124 @@ describe('PropertyConfigPage', () => {
     await waitFor(() => {
       expect(setCrmRef).toHaveBeenCalledWith('HISJ', null)
     })
+  })
+
+  it('lets org_admin add a property via the modal and shows the success banner', async () => {
+    vi.mocked(createProperty).mockResolvedValue({
+      property_id: 'HIOAK',
+      name: 'Holiday Inn Oakland',
+      pms_source: 'OPERA',
+      wage_jurisdiction: 'US-CA',
+      total_rooms: 145,
+      calendar_type: '4-4-5',
+      fiscal_year_start_month: 2,
+    })
+
+    renderPage()
+
+    const addBtn = await screen.findByRole('button', { name: /\+ add property/i })
+    fireEvent.click(addBtn)
+
+    const dialog = screen.getByRole('dialog', { name: /add property/i })
+    expect(dialog).toBeInTheDocument()
+
+    // Fiscal year start month stays hidden until a calendar type is chosen
+    expect(within(dialog).queryByLabelText(/fiscal year start month/i)).toBeNull()
+
+    fireEvent.change(within(dialog).getByLabelText(/property code/i), { target: { value: 'hioak' } })
+    fireEvent.change(within(dialog).getByLabelText(/hotel name/i), {
+      target: { value: 'Holiday Inn Oakland' },
+    })
+    fireEvent.change(within(dialog).getByLabelText(/pms source/i), { target: { value: 'OPERA' } })
+    fireEvent.change(within(dialog).getByLabelText(/wage jurisdiction/i), {
+      target: { value: 'US-CA' },
+    })
+    fireEvent.change(within(dialog).getByLabelText(/sellable rooms/i), {
+      target: { value: '145' },
+    })
+    fireEvent.change(within(dialog).getByLabelText(/fiscal calendar/i), {
+      target: { value: '4-4-5' },
+    })
+    fireEvent.change(within(dialog).getByLabelText(/fiscal year start month/i), {
+      target: { value: '2' },
+    })
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /create property/i }))
+
+    await waitFor(() => {
+      expect(createProperty).toHaveBeenCalledWith({
+        property_id: 'HIOAK',
+        name: 'Holiday Inn Oakland',
+        pms_source: 'OPERA',
+        wage_jurisdiction: 'US-CA',
+        total_rooms: 145,
+        calendar_type: '4-4-5',
+        fiscal_year_start_month: 2,
+      })
+    })
+
+    // Modal closes and green success banner appears
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /add property/i })).toBeNull()
+    })
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Added Holiday Inn Oakland (HIOAK). You can now mint its night-audit email intake address below.',
+    )
+  })
+
+  it('hides "+ Add Property" for non-org_admin roles like property_gm', async () => {
+    vi.mocked(getMe).mockResolvedValue({ subject: 's', username: 'gm', roles: ['property_gm'] })
+
+    renderPage()
+
+    // Wait for page content and me query to settle
+    await screen.findByLabelText(/4-4-5/i)
+    await waitFor(() => {
+      expect(getMe).toHaveBeenCalled()
+    })
+    expect(screen.queryByRole('button', { name: /\+ add property/i })).toBeNull()
+  })
+
+  it('keeps the modal open and displays server errors such as 409 duplicate property', async () => {
+    vi.mocked(createProperty).mockRejectedValue(
+      new ApiError(409, 'Property HISJ already exists in this organization'),
+    )
+
+    renderPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: /\+ add property/i }))
+    const dialog = screen.getByRole('dialog', { name: /add property/i })
+
+    fireEvent.change(within(dialog).getByLabelText(/property code/i), { target: { value: 'HISJ' } })
+    fireEvent.change(within(dialog).getByLabelText(/hotel name/i), {
+      target: { value: 'Holiday Inn San Jose' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: /create property/i }))
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert).toHaveTextContent(/Property HISJ already exists in this organization/i)
+    // Modal remains open on error
+    expect(screen.getByRole('dialog', { name: /add property/i })).toBeInTheDocument()
+  })
+
+  it('works with 0 existing properties and closes the modal via Cancel and Escape', async () => {
+    vi.mocked(getProperties).mockResolvedValue([])
+
+    renderPage()
+
+    expect(await screen.findByText(/no property selected yet/i)).toBeInTheDocument()
+    const addBtn = await screen.findByRole('button', { name: /\+ add property/i })
+
+    // Open and close via Cancel
+    fireEvent.click(addBtn)
+    const dialog = screen.getByRole('dialog', { name: /add property/i })
+    fireEvent.click(within(dialog).getByRole('button', { name: /^cancel$/i }))
+    expect(screen.queryByRole('dialog', { name: /add property/i })).toBeNull()
+
+    // Open and close via Escape
+    fireEvent.click(addBtn)
+    expect(screen.getByRole('dialog', { name: /add property/i })).toBeInTheDocument()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: /add property/i })).toBeNull()
   })
 })

@@ -1,12 +1,17 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { Card, PageHeader, cellClass, controlClass, headCellClass, tableClass } from '../components/ui'
+import { Card, PageHeader, cellClass, controlClass, controlLargeClass, headCellClass, tableClass } from '../components/ui'
+import Modal from '../components/Modal'
 import {
-  addOoo, getFiscalPeriods, getPropertyConfig, removeOoo, setCrmRef, setFiscalCalendar, setInventory,
+  addOoo, createProperty, getFiscalPeriods, getMe, getPropertyConfig, removeOoo, setCrmRef,
+  setFiscalCalendar, setInventory,
 } from '../api/client'
-import { OOO_REASONS, type FiscalConfig } from '../api/types'
+import {
+  OOO_REASONS, type CreatePropertyRequest, type CreatePropertyResponse, type FiscalConfig,
+} from '../api/types'
 import { useGlobalProperty } from '../lib/propertyContext'
+import { hasRole } from '../lib/roles'
 import { errorMessage } from '../lib/errors'
 import { IntakeSection } from './IntakeSection'
 
@@ -22,7 +27,12 @@ import { IntakeSection } from './IntakeSection'
  */
 export default function PropertyConfigPage() {
   const qc = useQueryClient()
-  const { property, selected } = useGlobalProperty()
+  const { property, selected, setProperty } = useGlobalProperty()
+  const [addOpen, setAddOpen] = useState(false)
+  const [createdBanner, setCreatedBanner] = useState<{ property_id: string; name: string } | null>(null)
+
+  const me = useQuery({ queryKey: ['me'], queryFn: getMe })
+  const canAddProperty = hasRole(me.data, 'org_admin')
 
   const config = useQuery({
     queryKey: ['property-config', property],
@@ -35,7 +45,38 @@ export default function PropertyConfigPage() {
       <PageHeader
         title="Property configuration"
         subtitle="Sellable-room inventory, out-of-order blocks, the fiscal calendar this property runs on, and the address its night audit can be emailed to."
+        actions={
+          canAddProperty ? (
+            <button
+              type="button"
+              onClick={() => setAddOpen(true)}
+              className="rounded-control bg-accent px-3.5 py-2 text-sm font-medium text-accent-contrast hover:opacity-95"
+            >
+              + Add Property
+            </button>
+          ) : undefined
+        }
       />
+
+      {createdBanner !== null && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 rounded-card border border-ok-green/25 bg-ok-green-soft px-4 py-3 text-sm text-ok-green"
+        >
+          <p>
+            Added {createdBanner.name} ({createdBanner.property_id}). You can now mint its
+            night-audit email intake address below.
+          </p>
+          <button
+            type="button"
+            aria-label="Dismiss"
+            onClick={() => setCreatedBanner(null)}
+            className="shrink-0 rounded-control px-2 py-0.5 text-xs font-medium text-ok-green hover:bg-ok-green/10"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {property === undefined && (
         <Card>
@@ -86,7 +127,210 @@ export default function PropertyConfigPage() {
       )}
 
       {property !== undefined && <IntakeSection propertyId={property} />}
+
+      {addOpen && (
+        <AddPropertyModal
+          onClose={() => setAddOpen(false)}
+          onCreated={(created) => {
+            void qc.invalidateQueries({ queryKey: ['properties'] })
+            setProperty(created.property_id)
+            setAddOpen(false)
+            setCreatedBanner({ property_id: created.property_id, name: created.name })
+          }}
+        />
+      )}
     </div>
+  )
+}
+
+// --- Add property modal ------------------------------------------------------
+
+const PMS_SOURCES = ['OPERA', 'AUTOCLERK', 'CHOICEADVANTAGE', 'HOTELKEY'] as const
+
+function AddPropertyModal({
+  onClose,
+  onCreated,
+}: {
+  onClose: () => void
+  onCreated: (created: CreatePropertyResponse) => void
+}) {
+  const [propertyId, setPropertyId] = useState('')
+  const [name, setName] = useState('')
+  const [pmsSource, setPmsSource] = useState<string>('OPERA')
+  const [wageJurisdiction, setWageJurisdiction] = useState('US-FEDERAL')
+  const [totalRooms, setTotalRooms] = useState('')
+  const [calendarType, setCalendarType] = useState<'' | 'calendar_month' | '4-4-5'>('')
+  const [fyStartMonth, setFyStartMonth] = useState(1)
+
+  const create = useMutation({
+    mutationFn: (body: CreatePropertyRequest) => createProperty(body),
+    onSuccess: (created) => onCreated(created),
+  })
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    const payload: CreatePropertyRequest = {
+      property_id: propertyId.trim().toUpperCase(),
+      name: name.trim(),
+      pms_source: pmsSource,
+      wage_jurisdiction: wageJurisdiction.trim() || 'US-FEDERAL',
+      total_rooms: totalRooms.trim() === '' ? null : Number(totalRooms),
+      calendar_type: calendarType === '' ? null : calendarType,
+      ...(calendarType !== '' ? { fiscal_year_start_month: fyStartMonth } : {}),
+    }
+    create.mutate(payload)
+  }
+
+  return (
+    <Modal
+      title="Add property"
+      subtitle="Register a hotel in your organization. You can adjust rooms, fiscal periods, and night-audit email intake right after."
+      onClose={onClose}
+      size="md"
+    >
+      <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <label className="flex flex-col gap-1 text-sm" htmlFor="add-property-code">
+            <span className="text-xs font-medium text-ink-muted">Property code</span>
+            <input
+              id="add-property-code"
+              type="text"
+              required
+              minLength={2}
+              maxLength={16}
+              pattern="[A-Za-z0-9_-]{2,16}"
+              placeholder="e.g. HISJ"
+              className={`${controlLargeClass} uppercase`}
+              value={propertyId}
+              onChange={(e) => setPropertyId(e.target.value.toUpperCase())}
+            />
+            <span className="text-xs text-ink-faint">
+              2–16 uppercase characters (A–Z, 0–9, _, -), e.g. HISJ
+            </span>
+          </label>
+
+          <label className="flex flex-col gap-1 text-sm" htmlFor="add-property-pms">
+            <span className="text-xs font-medium text-ink-muted">PMS source</span>
+            <select
+              id="add-property-pms"
+              className={controlLargeClass}
+              value={pmsSource}
+              onChange={(e) => setPmsSource(e.target.value)}
+            >
+              {PMS_SOURCES.map((source) => (
+                <option key={source} value={source}>
+                  {source}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <label className="flex flex-col gap-1 text-sm" htmlFor="add-property-name">
+          <span className="text-xs font-medium text-ink-muted">Hotel name</span>
+          <input
+            id="add-property-name"
+            type="text"
+            required
+            maxLength={200}
+            placeholder="e.g. Holiday Inn San Jose"
+            className={controlLargeClass}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <label className="flex flex-col gap-1 text-sm" htmlFor="add-property-jurisdiction">
+            <span className="text-xs font-medium text-ink-muted">Wage jurisdiction</span>
+            <input
+              id="add-property-jurisdiction"
+              type="text"
+              placeholder="US-FEDERAL"
+              className={controlLargeClass}
+              value={wageJurisdiction}
+              onChange={(e) => setWageJurisdiction(e.target.value)}
+            />
+          </label>
+
+          <label className="flex flex-col gap-1 text-sm" htmlFor="add-property-rooms">
+            <span className="text-xs font-medium text-ink-muted">Sellable rooms</span>
+            <input
+              id="add-property-rooms"
+              type="number"
+              min={1}
+              step={1}
+              placeholder="e.g. 120"
+              className={controlLargeClass}
+              value={totalRooms}
+              onChange={(e) => setTotalRooms(e.target.value)}
+            />
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <label className="flex flex-col gap-1 text-sm" htmlFor="add-property-calendar">
+            <span className="text-xs font-medium text-ink-muted">Fiscal calendar</span>
+            <select
+              id="add-property-calendar"
+              className={controlLargeClass}
+              value={calendarType}
+              onChange={(e) =>
+                setCalendarType(e.target.value as '' | 'calendar_month' | '4-4-5')
+              }
+            >
+              <option value="">Configure later</option>
+              <option value="calendar_month">Calendar Month (12 periods)</option>
+              <option value="4-4-5">4-4-5 Retail</option>
+            </select>
+          </label>
+
+          {calendarType !== '' && (
+            <label className="flex flex-col gap-1 text-sm" htmlFor="add-property-fy-month">
+              <span className="text-xs font-medium text-ink-muted">Fiscal year start month</span>
+              <select
+                id="add-property-fy-month"
+                className={controlLargeClass}
+                value={fyStartMonth}
+                onChange={(e) => setFyStartMonth(Number(e.target.value))}
+              >
+                {FISCAL_MONTHS.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+
+        {create.isError && (
+          <p
+            role="alert"
+            className="rounded-control bg-danger-red-soft px-3 py-2 text-sm text-danger-red"
+          >
+            {errorMessage(create.error)}
+          </p>
+        )}
+
+        <div className="mt-2 flex items-center justify-end gap-2 border-t border-line pt-4">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-control border border-line px-3.5 py-2 text-sm font-medium text-ink hover:bg-surface-sunken"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={create.isPending}
+            className="rounded-control bg-accent px-4 py-2 text-sm font-medium text-accent-contrast disabled:opacity-50"
+          >
+            {create.isPending ? 'Adding…' : 'Create property'}
+          </button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 

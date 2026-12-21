@@ -188,6 +188,26 @@ export interface PropertyInfo {
   name: string | null
 }
 
+export type CreatePropertyRequest = {
+  property_id: string
+  name: string
+  pms_source: string
+  wage_jurisdiction?: string
+  total_rooms?: number | null
+  calendar_type?: 'calendar_month' | '4-4-5' | null
+  fiscal_year_start_month?: number
+}
+
+export type CreatePropertyResponse = {
+  property_id: string
+  name: string
+  pms_source: string
+  wage_jurisdiction: string
+  total_rooms: number | null
+  calendar_type: 'calendar_month' | '4-4-5' | null
+  fiscal_year_start_month: number | null
+}
+
 export interface Department {
   department_id: number
   property_id: string

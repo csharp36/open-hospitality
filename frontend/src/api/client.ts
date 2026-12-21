@@ -35,6 +35,8 @@ import type {
   AvailabilityNote,
   CoverageReport,
   CpaPack,
+  CreatePropertyRequest,
+  CreatePropertyResponse,
   DemandSurface,
   Employee,
   EmployeeUpdate,
@@ -225,6 +227,17 @@ export type LineTransactionsParams = {
 
 export function getProperties(): Promise<PropertyInfo[]> {
   return getJson('/api/properties')
+}
+
+export async function createProperty(body: CreatePropertyRequest): Promise<CreatePropertyResponse> {
+  const res = await fetch('/api/properties', {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<CreatePropertyResponse>
 }
 
 export function getSos(params: SosParams): Promise<SosReport> {
