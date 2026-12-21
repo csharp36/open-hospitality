@@ -12,6 +12,7 @@ import {
   getInvite,
   requestOtp,
   SignupError,
+  type AuthMode,
   type CompletePayload,
   type PmsSource,
 } from '../api/signup'
@@ -62,6 +63,7 @@ function validateDetails(v: {
   pms: PmsSource
   pmsOther: string
   password: string
+  isPasswordless: boolean
 }): string | null {
   if (!v.otp.trim()) return 'Enter the verification code we emailed you.'
   if (!v.workspaceName.trim()) return 'Workspace name is required.'
@@ -70,7 +72,8 @@ function validateDetails(v: {
     return 'Workspace URL can only use lowercase letters, numbers, and hyphens (2–63 characters).'
   if (!v.propertyName.trim()) return 'Property name is required.'
   if (v.pms === 'other' && !v.pmsOther.trim()) return 'Enter the name of your PMS.'
-  if (v.password.length < 8) return 'Password must be at least 8 characters.'
+  if (!v.isPasswordless && v.password.length < 8)
+    return 'Password must be at least 8 characters.'
   return null
 }
 
@@ -96,10 +99,23 @@ export default function SignupPage() {
   if (invite.isPending)
     return <div className="mx-auto max-w-md p-8 text-center text-ink-muted">Loading…</div>
 
-  return <SignupFlow token={token} email={invite.data} />
+  const email = typeof invite.data === 'string' ? invite.data : invite.data.email
+  const authMode: AuthMode =
+    typeof invite.data === 'string' ? 'password' : (invite.data.auth_mode ?? 'password')
+
+  return <SignupFlow token={token} email={email} authMode={authMode} />
 }
 
-function SignupFlow({ token, email }: { token: string; email: string }) {
+function SignupFlow({
+  token,
+  email,
+  authMode,
+}: {
+  token: string
+  email: string
+  authMode: AuthMode
+}) {
+  const isPasswordless = authMode === 'passwordless'
   // Step machine — cell → details → done. Task 4 drives cell → details.
   //
   // The step is still called "cell" and still collects one, but the code goes
@@ -187,6 +203,7 @@ function SignupFlow({ token, email }: { token: string; email: string }) {
         <DetailsStep
           token={token}
           cell={cell}
+          isPasswordless={isPasswordless}
           onDone={(r) => {
             setResult(r)
             setStep('done')
@@ -240,10 +257,12 @@ function DoneStep({
 function DetailsStep({
   token,
   cell,
+  isPasswordless,
   onDone,
 }: {
   token: string
   cell: string
+  isPasswordless: boolean
   onDone: (r: { supported: boolean; pmsName: string }) => void
 }) {
   const [otp, setOtp] = useState('')
@@ -297,6 +316,7 @@ function DetailsStep({
       pms,
       pmsOther,
       password,
+      isPasswordless,
     })
     if (clientError) {
       setError(clientError)
@@ -313,7 +333,7 @@ function DetailsStep({
       wage_jurisdiction: jurisdiction,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       cell,
-      password,
+      ...(isPasswordless ? {} : { password }),
       ...(pms === 'other' ? { pms_other_name: pmsOther } : {}),
     }
     try {
@@ -436,17 +456,28 @@ function DetailsStep({
           ))}
         </select>
       </label>
-      <label className="block text-sm">
-        <span className="text-xs font-medium text-ink-muted">Password</span>
-        <input
-          aria-label="Password"
-          type="password"
-          autoComplete="new-password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          className={`mt-1 ${controlLargeClass}`}
-        />
-      </label>
+      {isPasswordless ? (
+        <div
+          role="note"
+          className="rounded-control border border-line bg-surface-sunken px-3.5 py-3 text-xs leading-relaxed text-ink-muted"
+        >
+          <strong className="font-semibold text-ink">Passwordless sign-in enabled</strong> — after
+          creating your workspace, you&apos;ll sign in with a one-time 6-digit email code or a
+          Passkey (TouchID, FaceID, or security key). No password to remember or store.
+        </div>
+      ) : (
+        <label className="block text-sm">
+          <span className="text-xs font-medium text-ink-muted">Password</span>
+          <input
+            aria-label="Password"
+            type="password"
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className={`mt-1 ${controlLargeClass}`}
+          />
+        </label>
+      )}
       <button
         type="submit"
         disabled={busy}

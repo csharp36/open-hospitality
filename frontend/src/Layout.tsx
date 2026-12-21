@@ -64,6 +64,12 @@ type IconComponent = ComponentType<SVGProps<SVGSVGElement>>
 
 const COLLAPSED_KEY = 'usali.sidebar-collapsed'
 
+// Keycloak realm Account Console — lets operators register or manage Passkeys
+// (TouchID, FaceID, security keys) directly against the configured OIDC realm.
+const OIDC_AUTHORITY: string =
+  import.meta.env.VITE_OIDC_AUTHORITY ?? 'http://localhost:9080/realms/usali'
+const ACCOUNT_SECURITY_URL = `${OIDC_AUTHORITY.replace(/\/$/, '')}/account/#/account-security/signing-in`
+
 // The one nav entry that carries a badge, so the route is named once rather
 // than spelled twice — the `SECTIONS` item and the render-time match.
 const SETUP_PATH = '/setup'
@@ -399,6 +405,16 @@ function SidebarContent({
             {theme === 'dark' ? '☀' : '☾'}
           </button>
         </div>
+        <a
+          href={ACCOUNT_SECURITY_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={collapsed ? 'Passkeys & Security' : undefined}
+          className={`${navLink} mt-1 justify-center`}
+        >
+          <CoverageIcon className="shrink-0" />
+          <span className={collapsed ? 'sr-only' : ''}>Passkeys &amp; Security</span>
+        </a>
         <button
           type="button"
           onClick={onLogout}

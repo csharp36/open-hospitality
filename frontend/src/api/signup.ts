@@ -18,6 +18,13 @@ export class SignupError extends Error {
  *  other than 'other' must have an ingestion pipeline behind them. */
 export type PmsSource = 'opera' | 'autoclerk' | 'choiceadvantage' | 'hotelkey' | 'other'
 
+export type AuthMode = 'password' | 'passwordless'
+
+export interface InviteInfo {
+  email: string
+  auth_mode?: AuthMode
+}
+
 export interface CompletePayload {
   token: string
   otp: string
@@ -29,7 +36,7 @@ export interface CompletePayload {
   wage_jurisdiction: string
   timezone?: string
   cell: string
-  password: string
+  password?: string
 }
 
 export interface CompleteResult {
@@ -59,13 +66,15 @@ export async function requestInvite(email: string): Promise<void> {
   if (!res.ok) throw new SignupError(res.status)
 }
 
-export async function getInvite(token: string): Promise<string> {
+export async function getInvite(token: string): Promise<string | InviteInfo> {
   const res = await fetch(`/api/signup/invite/${encodeURIComponent(token)}`, {
     headers: JSON_HEADERS,
   })
   if (!res.ok) throw new SignupError(res.status)
-  const body = (await res.json()) as { email: string }
-  return body.email
+  const body = (await res.json()) as InviteInfo
+  // Preserve string return when older backends or unit tests omit auth_mode;
+  // return the full InviteInfo whenever auth_mode is present.
+  return body.auth_mode === undefined ? body.email : body
 }
 
 export async function requestOtp(token: string, cell: string): Promise<void> {

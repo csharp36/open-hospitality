@@ -473,3 +473,69 @@ describe('SignupPage — a burned code is replaceable in place', () => {
     expect(screen.queryByRole('button', { name: /send me a new code/i })).not.toBeInTheDocument()
   })
 })
+
+describe('SignupPage — passwordless auth mode', () => {
+  it('hides the password input, shows the passwordless notice, omits password from payload, and completes cleanly', async () => {
+    vi.mocked(getInvite).mockResolvedValue({
+      email: 'owner@hotel.test',
+      auth_mode: 'passwordless',
+    })
+    vi.mocked(requestOtp).mockResolvedValue(undefined)
+    vi.mocked(completeSignup).mockResolvedValue({ org_alias: 'sunset-group', pms_supported: true })
+
+    renderSignup()
+    await userEvent.type(await screen.findByLabelText(/mobile/i), '+15550000000')
+    await userEvent.click(screen.getByRole('button', { name: /send code/i }))
+    await screen.findByLabelText(/verification code/i)
+
+    expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument()
+    expect(screen.getByText(/passwordless sign-in enabled/i)).toBeInTheDocument()
+    expect(screen.getByText(/one-time 6-digit email code or a passkey/i)).toBeInTheDocument()
+
+    await userEvent.type(screen.getByLabelText(/verification code/i), '123456')
+    await userEvent.type(screen.getByLabelText(/workspace name/i), 'Sunset Group')
+    await userEvent.type(screen.getByLabelText(/property name/i), 'Sunset Inn')
+    await userEvent.selectOptions(screen.getByLabelText(/pms/i), 'opera')
+    await userEvent.selectOptions(screen.getByLabelText(/jurisdiction/i), 'US-CA')
+    await userEvent.click(screen.getByRole('button', { name: /create workspace/i }))
+
+    await waitFor(() => expect(completeSignup).toHaveBeenCalledTimes(1))
+    const payload = vi.mocked(completeSignup).mock.calls[0]![0]
+    expect(payload).toMatchObject({
+      token: 'tok-123',
+      otp: '123456',
+      workspace_name: 'Sunset Group',
+      workspace_alias: 'sunset-group',
+      property_name: 'Sunset Inn',
+      pms_source: 'opera',
+      wage_jurisdiction: 'US-CA',
+      cell: '+15550000000',
+    })
+    expect(payload).not.toHaveProperty('password')
+
+    expect(await screen.findByText(/your workspace is ready/i)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /go to your workspace/i }))
+    expect(login).toHaveBeenCalledWith('owner@hotel.test')
+  })
+
+  it('preserves password input and validation when auth_mode is explicitly password', async () => {
+    vi.mocked(getInvite).mockResolvedValue({
+      email: 'owner@hotel.test',
+      auth_mode: 'password',
+    })
+    vi.mocked(requestOtp).mockResolvedValue(undefined)
+
+    renderSignup()
+    await userEvent.type(await screen.findByLabelText(/mobile/i), '+15550000000')
+    await userEvent.click(screen.getByRole('button', { name: /send code/i }))
+    await screen.findByLabelText(/verification code/i)
+
+    expect(screen.getByLabelText(/password/i)).toBeInTheDocument()
+    expect(screen.queryByText(/passwordless sign-in enabled/i)).not.toBeInTheDocument()
+
+    await fillValidDetails({ password: 'short1' })
+    await userEvent.click(screen.getByRole('button', { name: /create workspace/i }))
+    expect(await screen.findByText(/at least 8 characters/i)).toBeInTheDocument()
+    expect(completeSignup).not.toHaveBeenCalled()
+  })
+})
