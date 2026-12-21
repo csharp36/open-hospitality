@@ -89,6 +89,11 @@ def main() -> None:
     parser.add_argument("--project", required=True)
     parser.add_argument("--auth-url", required=True,
                         help="base URL of the deployed auth service")
+    parser.add_argument(
+        "--prod",
+        action="store_true",
+        help="production mode: skip demo persona passwords and demo organization",
+    )
     args = parser.parse_args()
     base = args.auth_url.rstrip("/")
 
@@ -157,25 +162,29 @@ def main() -> None:
     granted = ", ".join(n for n in _RUNTIME_RM_ROLES if n in rm_roles)
     print(f"usali-admin service account: realm-management roles granted ({granted})")
 
-    personas = json.loads(
-        _secret(args.project, "usali-demo-persona-passwords")
-    )
-    for username, password in personas.items():
-        found = json.loads(_request(
-            "GET",
-            f"{base}/admin/realms/usali/users"
-            f"?username={urllib.parse.quote(username)}&exact=true",
-            token=token,
-        ))
-        if len(found) != 1:
-            raise SystemExit(f"ERROR: persona {username} not found in realm")
-        _request(
-            "PUT",
-            f"{base}/admin/realms/usali/users/{found[0]['id']}/reset-password",
-            token=token,
-            body={"type": "password", "value": password, "temporary": False},
+    personas: dict[str, str] = {}
+    if not args.prod:
+        personas = json.loads(
+            _secret(args.project, "usali-demo-persona-passwords")
         )
-        print(f"{username}: password set")
+        for username, password in personas.items():
+            found = json.loads(_request(
+                "GET",
+                f"{base}/admin/realms/usali/users"
+                f"?username={urllib.parse.quote(username)}&exact=true",
+                token=token,
+            ))
+            if len(found) != 1:
+                raise SystemExit(f"ERROR: persona {username} not found in realm")
+            _request(
+                "PUT",
+                f"{base}/admin/realms/usali/users/{found[0]['id']}/reset-password",
+                token=token,
+                body={"type": "password", "value": password, "temporary": False},
+            )
+            print(f"{username}: password set")
+    else:
+        print("prod mode: skipping demo persona passwords")
 
     # Branding (Open Hospitality). --import-realm is first-boot-only, so
     # a realm already in the DB won't pick up loginTheme/displayName from
@@ -212,76 +221,79 @@ def main() -> None:
     #     the literal `organization` scope is granted, and the SPA does
     #     not (and must not need to) request it.
     token = admin_token()
-    org_alias = "pilot-hotel-group"
+    if not args.prod:
+        org_alias = "pilot-hotel-group"
 
-    def find_org() -> dict[str, object] | None:
-        # List-and-filter on the ALIAS: the search parameter matches
-        # name/domain, NOT alias (verified against keycloak:26.0 —
-        # ?search=<alias>&exact=true returns [] for an org whose alias
-        # is exactly that), so a search-keyed find-or-create would
-        # re-POST forever and die on the 409.
-        # PAGINATION ASSUMPTION: one page of 200 covers every org this
-        # deployment can have until L6 self-service exists. If growth
-        # ever exceeds it, the miss is LOUD, not silent: find_org
-        # returns None, the create POST hits the alias conflict, and
-        # _request raises SystemExit on the 409 — paginate then.
-        orgs: list[dict[str, object]] = json.loads(_request(
-            "GET",
-            f"{base}/admin/realms/usali/organizations?first=0&max=200",
-            token=token,
-        ))
-        return next((o for o in orgs if o.get("alias") == org_alias), None)
+        def find_org() -> dict[str, object] | None:
+            # List-and-filter on the ALIAS: the search parameter matches
+            # name/domain, NOT alias (verified against keycloak:26.0 —
+            # ?search=<alias>&exact=true returns [] for an org whose alias
+            # is exactly that), so a search-keyed find-or-create would
+            # re-POST forever and die on the 409.
+            # PAGINATION ASSUMPTION: one page of 200 covers every org this
+            # deployment can have until L6 self-service exists. If growth
+            # ever exceeds it, the miss is LOUD, not silent: find_org
+            # returns None, the create POST hits the alias conflict, and
+            # _request raises SystemExit on the 409 — paginate then.
+            orgs: list[dict[str, object]] = json.loads(_request(
+                "GET",
+                f"{base}/admin/realms/usali/organizations?first=0&max=200",
+                token=token,
+            ))
+            return next((o for o in orgs if o.get("alias") == org_alias), None)
 
-    org = find_org()
-    if org is None:
-        _request(
-            "POST", f"{base}/admin/realms/usali/organizations",
-            token=token,
-            body={
-                "name": "Pilot Hotel Group",
-                "alias": org_alias,
-                "enabled": True,
-                # KC 26 requires at least one domain; this one is a
-                # placeholder identity, not mail routing.
-                "domains": [{"name": f"{org_alias}.example",
-                             "verified": False}],
-            },
-        )
         org = find_org()
-    if org is None:
-        raise SystemExit("ERROR: organization missing after create")
-    print(f"organization {org_alias}: present")
+        if org is None:
+            _request(
+                "POST", f"{base}/admin/realms/usali/organizations",
+                token=token,
+                body={
+                    "name": "Pilot Hotel Group",
+                    "alias": org_alias,
+                    "enabled": True,
+                    # KC 26 requires at least one domain; this one is a
+                    # placeholder identity, not mail routing.
+                    "domains": [{"name": f"{org_alias}.example",
+                                 "verified": False}],
+                },
+            )
+            org = find_org()
+        if org is None:
+            raise SystemExit("ERROR: organization missing after create")
+        print(f"organization {org_alias}: present")
 
-    # Unpaginated members GET: fine for the four personas this script
-    # owns. If a page limit ever hides an existing member, the re-add
-    # POST below dies LOUDLY on the 409 (SystemExit) — paginate then.
-    members = {
-        m.get("username")
-        for m in json.loads(_request(
-            "GET",
-            f"{base}/admin/realms/usali/organizations/{org['id']}/members",
-            token=token,
-        ))
-    }
-    for username in personas:
-        if username in members:
-            continue
-        found = json.loads(_request(
-            "GET",
-            f"{base}/admin/realms/usali/users"
-            f"?username={urllib.parse.quote(username)}&exact=true",
-            token=token,
-        ))
-        if len(found) != 1:
-            raise SystemExit(f"ERROR: persona {username} not found in realm")
-        # The members endpoint takes the raw user id as a JSON string
-        # (Keycloak >= 26.0.6 contract).
-        _request(
-            "POST",
-            f"{base}/admin/realms/usali/organizations/{org['id']}/members",
-            token=token, body=found[0]["id"],
-        )
-        print(f"{username}: organization membership added")
+        # Unpaginated members GET: fine for the four personas this script
+        # owns. If a page limit ever hides an existing member, the re-add
+        # POST below dies LOUDLY on the 409 (SystemExit) — paginate then.
+        members = {
+            m.get("username")
+            for m in json.loads(_request(
+                "GET",
+                f"{base}/admin/realms/usali/organizations/{org['id']}/members",
+                token=token,
+            ))
+        }
+        for username in personas:
+            if username in members:
+                continue
+            found = json.loads(_request(
+                "GET",
+                f"{base}/admin/realms/usali/users"
+                f"?username={urllib.parse.quote(username)}&exact=true",
+                token=token,
+            ))
+            if len(found) != 1:
+                raise SystemExit(f"ERROR: persona {username} not found in realm")
+            # The members endpoint takes the raw user id as a JSON string
+            # (Keycloak >= 26.0.6 contract).
+            _request(
+                "POST",
+                f"{base}/admin/realms/usali/organizations/{org['id']}/members",
+                token=token, body=found[0]["id"],
+            )
+            print(f"{username}: organization membership added")
+    else:
+        print("prod mode: skipping founding demo organization")
 
     clients = json.loads(_request(
         "GET",

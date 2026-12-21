@@ -17,8 +17,19 @@ if [[ -z "${PROJECT}" || "${PROJECT}" == "(unset)" ]]; then
   echo "usage: scripts/cloud/deploy_auth.sh <project-id>" >&2
   exit 2
 fi
+ENV_MODE="${ENV_MODE:-demo}"
+if [[ "${ENV_MODE}" != "demo" && "${ENV_MODE}" != "prod" ]]; then
+  echo "ERROR: ENV_MODE must be 'demo' or 'prod' (got '${ENV_MODE}')" >&2
+  exit 2
+fi
 REGION="${REGION:-us-west1}"
-SQL_INSTANCE="${SQL_INSTANCE:-usali-demo}"
+if [[ "${ENV_MODE}" == "prod" ]]; then
+  SQL_INSTANCE="${SQL_INSTANCE:-usali-prod}"
+  APP_HOST="${APP_HOST:-app.example.com}"
+else
+  SQL_INSTANCE="${SQL_INSTANCE:-usali-demo}"
+  APP_HOST="${APP_HOST:-demo.example.com}"
+fi
 AR_REPO="${AR_REPO:-usali}"
 AUTH_HOST="${AUTH_HOST:-auth.example.com}"
 
@@ -46,13 +57,20 @@ _refuse_placeholder_host() {
   fi
 }
 _refuse_placeholder_host AUTH_HOST "${AUTH_HOST}"
-APP_HOST="${APP_HOST:-demo.example.com}"
+if [[ "${ENV_MODE}" == "prod" ]]; then
+  _refuse_placeholder_host APP_HOST "${APP_HOST}"
+fi
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}/usali-auth:$(git rev-parse --short HEAD)"
 
-echo "== [1/6] cloud realm (credentials stripped)"
+echo "== [1/6] cloud realm (ENV_MODE=${ENV_MODE}; credentials stripped)"
 BUILD="$(mktemp -d)"
-uv run python scripts/cloud/make_cloud_realm.py \
-  --app-host "https://${APP_HOST}" --out "${BUILD}/realm-usali-cloud.json"
+if [[ "${ENV_MODE}" == "prod" ]]; then
+  uv run python scripts/cloud/make_cloud_realm.py \
+    --app-host "https://${APP_HOST}" --prod --out "${BUILD}/realm-usali-cloud.json"
+else
+  uv run python scripts/cloud/make_cloud_realm.py \
+    --app-host "https://${APP_HOST}" --out "${BUILD}/realm-usali-cloud.json"
+fi
 cp scripts/cloud/keycloak.Dockerfile "${BUILD}/Dockerfile"
 # The login theme travels into the temp build context alongside the realm.
 cp -R scripts/cloud/keycloak-theme/open-hospitality "${BUILD}/open-hospitality"
@@ -92,9 +110,15 @@ done
 curl -fsS "${URL}/realms/usali/.well-known/openid-configuration" >/dev/null ||
   { echo "ERROR: discovery never came up at ${URL}" >&2; exit 1; }
 
-echo "== [5/6] credential pass (client secret + persona passwords)"
-uv run python scripts/cloud/configure_auth.py \
-  --project "${PROJECT}" --auth-url "${URL}"
+if [[ "${ENV_MODE}" == "prod" ]]; then
+  echo "== [5/6] credential pass (prod: client secret + runtime roles + theme)"
+  uv run python scripts/cloud/configure_auth.py \
+    --project "${PROJECT}" --auth-url "${URL}" --prod
+else
+  echo "== [5/6] credential pass (client secret + persona passwords)"
+  uv run python scripts/cloud/configure_auth.py \
+    --project "${PROJECT}" --auth-url "${URL}"
+fi
 
 echo "== [6/6] domain mapping (${AUTH_HOST})"
 if ! gcloud beta run domain-mappings describe --domain "${AUTH_HOST}" \

@@ -22,55 +22,145 @@ fi
 # Names are env-overridable: Cloud SQL reserves a deleted instance's
 # name for about a week, so a teardown-then-rebootstrap inside that
 # window needs SQL_INSTANCE pointed at a fresh name (see the runbook).
+# ENV_MODE=demo (default) preserves the exact demo defaults; ENV_MODE=prod
+# turns on Cloud KMS CMEK (ENABLE_CMEK=true), daily Cloud SQL backups,
+# usali-prod / usali-prod-photos naming, usali-email-intake-secret, and
+# skips demo persona passwords.
+ENV_MODE="${ENV_MODE:-demo}"
+if [[ "${ENV_MODE}" != "demo" && "${ENV_MODE}" != "prod" ]]; then
+  echo "ERROR: ENV_MODE must be 'demo' or 'prod' (got '${ENV_MODE}')" >&2
+  exit 2
+fi
 REGION="${REGION:-us-west1}"
-SQL_INSTANCE="${SQL_INSTANCE:-usali-demo}"
 AR_REPO="${AR_REPO:-usali}"
-BUCKET="gs://${PROJECT}-usali-demo-photos"
+if [[ "${ENV_MODE}" == "prod" ]]; then
+  ENABLE_CMEK="${ENABLE_CMEK:-true}"
+  SQL_INSTANCE="${SQL_INSTANCE:-usali-prod}"
+  BUCKET_NAME="${BUCKET:-${PROJECT}-usali-prod-photos}"
+  BUDGET_NAME="${BUDGET_NAME:-usali-prod-budget-25}"
+else
+  ENABLE_CMEK="${ENABLE_CMEK:-false}"
+  SQL_INSTANCE="${SQL_INSTANCE:-usali-demo}"
+  BUCKET_NAME="${BUCKET:-${PROJECT}-usali-demo-photos}"
+  BUDGET_NAME="${BUDGET_NAME:-usali-demo-budget-25}"
+fi
+BUCKET="gs://${BUCKET_NAME#gs://}"
+KMS_KEYRING="${KMS_KEYRING:-usali-prod}"
+KMS_KEY_NAME="${KMS_KEY_NAME:-usali-data-key}"
+KMS_KEY=""
 APP_SA_NAME="usali-app"
 DEPLOY_SA_NAME="usali-deploy"
 APP_SA="${APP_SA_NAME}@${PROJECT}.iam.gserviceaccount.com"
 DEPLOY_SA="${DEPLOY_SA_NAME}@${PROJECT}.iam.gserviceaccount.com"
-BUDGET_NAME="usali-demo-budget-25"
 SECRETS=(usali-db-password usali-app-db-password usali-provisioner-db-password
          keycloak-db-password keycloak-admin-password usali-hpke-private-key
          usali-field-encryption-key usali-admin-client-secret)
+if [[ "${ENV_MODE}" == "prod" ]]; then
+  SECRETS+=(usali-email-intake-secret)
+fi
 
 say() { printf '\n== %s\n' "$*"; }
 
-say "APIs (${PROJECT})"
-gcloud services enable \
-  run.googleapis.com sqladmin.googleapis.com \
-  artifactregistry.googleapis.com secretmanager.googleapis.com \
-  storage.googleapis.com billingbudgets.googleapis.com \
-  iam.googleapis.com \
-  --project "${PROJECT}"
+# A just-created service account or service identity can 400 as "does not
+# exist" for a short propagation window (observed on the FIRST live run:
+# the first binding landed, the second 400'd). Retry each binding through it.
+bind() { # gcloud args...
+  local attempt
+  for attempt in $(seq 8); do
+    if gcloud "$@" >/dev/null 2>&1; then
+      return 0
+    fi
+    echo "   binding not ready (attempt ${attempt}/8), retrying in 5s"
+    sleep 5
+  done
+  echo "ERROR: binding failed after retries: gcloud $*" >&2
+  return 1
+}
+
+say "APIs (${PROJECT}; ENV_MODE=${ENV_MODE}, ENABLE_CMEK=${ENABLE_CMEK})"
+APIS=(
+  run.googleapis.com sqladmin.googleapis.com
+  artifactregistry.googleapis.com secretmanager.googleapis.com
+  storage.googleapis.com billingbudgets.googleapis.com
+  iam.googleapis.com
+)
+if [[ "${ENABLE_CMEK}" == "true" ]]; then
+  APIS+=(cloudkms.googleapis.com)
+fi
+gcloud services enable "${APIS[@]}" --project "${PROJECT}"
+
+if [[ "${ENABLE_CMEK}" == "true" ]]; then
+  say "Cloud KMS CMEK (${KMS_KEYRING}/${KMS_KEY_NAME}, ${REGION}, 90d rotation)"
+  gcloud kms keyrings describe "${KMS_KEYRING}" \
+    --location="${REGION}" --project="${PROJECT}" >/dev/null 2>&1 ||
+    gcloud kms keyrings create "${KMS_KEYRING}" \
+      --location="${REGION}" --project="${PROJECT}"
+
+  if ! gcloud kms keys describe "${KMS_KEY_NAME}" \
+    --keyring="${KMS_KEYRING}" --location="${REGION}" \
+    --project="${PROJECT}" >/dev/null 2>&1; then
+    NEXT_ROTATION="$(python3 -c 'from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) + timedelta(days=90)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
+    gcloud kms keys create "${KMS_KEY_NAME}" \
+      --keyring="${KMS_KEYRING}" --location="${REGION}" --project="${PROJECT}" \
+      --purpose=encryption \
+      --rotation-period=90d \
+      --next-rotation-time="${NEXT_ROTATION}"
+  fi
+  KMS_KEY="projects/${PROJECT}/locations/${REGION}/keyRings/${KMS_KEYRING}/cryptoKeys/${KMS_KEY_NAME}"
+
+  SQL_SA="$(gcloud beta services identity create \
+    --service=sqladmin.googleapis.com --project="${PROJECT}" \
+    --format='value(email)')"
+  if [[ -z "${SQL_SA}" ]]; then
+    PROJECT_NUMBER="$(gcloud projects describe "${PROJECT}" --format='value(projectNumber)')"
+    SQL_SA="service-${PROJECT_NUMBER}@gcp-sa-cloud-sql.iam.gserviceaccount.com"
+  fi
+  GCS_SA="$(gcloud storage service-agent --project="${PROJECT}")"
+
+  for sa in "${SQL_SA}" "${GCS_SA}"; do
+    bind kms keys add-iam-policy-binding "${KMS_KEY_NAME}" \
+      --keyring="${KMS_KEYRING}" --location="${REGION}" --project="${PROJECT}" \
+      --member="serviceAccount:${sa}" \
+      --role="roles/cloudkms.cryptoKeyEncrypterDecrypter"
+  done
+fi
 
 say "Artifact Registry (${AR_REPO}, ${REGION})"
 gcloud artifacts repositories describe "${AR_REPO}" \
   --location="${REGION}" --project "${PROJECT}" >/dev/null 2>&1 ||
   gcloud artifacts repositories create "${AR_REPO}" \
     --repository-format=docker --location="${REGION}" \
-    --project "${PROJECT}" --description="usali cloud demo images"
+    --project "${PROJECT}" --description="usali cloud ${ENV_MODE} images"
 
 say "Cloud SQL (${SQL_INSTANCE}: Postgres 16, db-f1-micro, 10GB HDD, zonal)"
-# The demo tier (plan decision 8): shared-core, no SLA, ~\$9/mo — the
-# whole point is the smallest thing that serves two quiet databases.
+# The starter tier (plan decision 8): shared-core, ~\$9/mo — the whole
+# point is the smallest thing that serves two quiet databases. In prod,
+# automated daily backups (14-day retention) and CMEK disk encryption are
+# enabled at instance creation time.
+SQL_CREATE_ARGS=(
+  --project "${PROJECT}"
+  --database-version=POSTGRES_16 --edition=enterprise
+  --tier=db-f1-micro --region="${REGION}"
+  --storage-type=HDD --storage-size=10
+  --availability-type=zonal
+  --no-assign-ip
+  --no-storage-auto-increase
+)
+if [[ "${ENV_MODE}" == "prod" ]]; then
+  SQL_CREATE_ARGS+=(--backup-start-time=09:00 --retained-backups-count=14)
+fi
+if [[ "${ENABLE_CMEK}" == "true" ]]; then
+  SQL_CREATE_ARGS+=(--disk-encryption-key="${KMS_KEY}")
+fi
 gcloud sql instances describe "${SQL_INSTANCE}" \
   --project "${PROJECT}" >/dev/null 2>&1 ||
-  gcloud sql instances create "${SQL_INSTANCE}" \
-    --project "${PROJECT}" \
-    --database-version=POSTGRES_16 --edition=enterprise \
-    --tier=db-f1-micro --region="${REGION}" \
-    --storage-type=HDD --storage-size=10 \
-    --availability-type=zonal \
-    --no-assign-ip \
-    --no-storage-auto-increase
+  gcloud sql instances create "${SQL_INSTANCE}" "${SQL_CREATE_ARGS[@]}"
     # --no-assign-ip (K7): the app reaches the DB through the Cloud SQL
     # Auth Proxy sidecar via the instance connection name, never a public
     # IP — so no public IP is the right surface (defense in depth; no
     # cost change). --no-storage-auto-increase (K7): a 10 GB HDD that
-    # fills should fail LOUDLY on a fixed-size demo, not silently grow
-    # storage that Cloud SQL can never shrink back (irreversible spend).
+    # fills should fail LOUDLY rather than silently growing storage that
+    # Cloud SQL can never shrink back (irreversible spend).
 
 for db in usali keycloak; do
   gcloud sql databases describe "${db}" --instance="${SQL_INSTANCE}" \
@@ -135,6 +225,12 @@ sys.stdout.write(json.dumps({p: secrets.token_urlsafe(12) for p in personas}))
 PY
 }
 
+# Zero trailing newline (`sys.stdout.write`) so the stored bytes match
+# `wrangler secret put` (which strips trailing whitespace off stdin).
+gen_intake_secret() {
+  uv run python -c 'import secrets, sys; sys.stdout.write(secrets.token_urlsafe(48))'
+}
+
 ensure_secret usali-db-password gen_password
 # L2: the RLS-bound app role's password. The SERVING revision connects
 # as usali_app (no BYPASSRLS, not the table owner — FORCE RLS applies);
@@ -155,7 +251,11 @@ ensure_secret usali-field-encryption-key gen_field_key
 # never bound to the runtime SA (retrieve with
 # `gcloud secrets versions access latest --secret=usali-demo-persona-passwords`).
 ensure_secret usali-admin-client-secret gen_password
-ensure_secret usali-demo-persona-passwords gen_personas
+if [[ "${ENV_MODE}" == "prod" ]]; then
+  ensure_secret usali-email-intake-secret gen_intake_secret
+else
+  ensure_secret usali-demo-persona-passwords gen_personas
+fi
 
 say "Cloud SQL users (passwords from Secret Manager)"
 ensure_sql_user() { # user  secret-name
@@ -193,11 +293,16 @@ ensure_sql_user keycloak keycloak-db-password
 say "Photos bucket (${BUCKET}: uniform access, public access PREVENTED)"
 # The bucket only ever holds app-side ciphertext (K1) — and it is still
 # locked down as if it held the photos themselves.
+BUCKET_CREATE_ARGS=(
+  --project "${PROJECT}" --location="${REGION}"
+  --uniform-bucket-level-access --public-access-prevention
+)
+if [[ "${ENABLE_CMEK}" == "true" ]]; then
+  BUCKET_CREATE_ARGS+=(--default-encryption-key="${KMS_KEY}")
+fi
 gcloud storage buckets describe "${BUCKET}" \
   --project "${PROJECT}" >/dev/null 2>&1 ||
-  gcloud storage buckets create "${BUCKET}" \
-    --project "${PROJECT}" --location="${REGION}" \
-    --uniform-bucket-level-access --public-access-prevention
+  gcloud storage buckets create "${BUCKET}" "${BUCKET_CREATE_ARGS[@]}"
 
 say "Service accounts"
 ensure_sa() { # name  display
@@ -211,25 +316,10 @@ ensure_sa() { # name  display
     echo "   $1: exists"
   fi
 }
-ensure_sa "${APP_SA_NAME}" "usali demo runtime (app, auth, seed job)"
-ensure_sa "${DEPLOY_SA_NAME}" "usali demo deploys"
+ensure_sa "${APP_SA_NAME}" "usali ${ENV_MODE} runtime (app, auth, jobs)"
+ensure_sa "${DEPLOY_SA_NAME}" "usali ${ENV_MODE} deploys"
 
 say "IAM (least privilege; add-iam-policy-binding is a no-op when present)"
-# A just-created service account can 400 as "does not exist" for a
-# short propagation window (observed on the FIRST live run: the first
-# binding landed, the second 400'd). Retry each binding through it.
-bind() { # gcloud args...
-  local attempt
-  for attempt in $(seq 8); do
-    if gcloud "$@" >/dev/null 2>&1; then
-      return 0
-    fi
-    echo "   binding not ready (attempt ${attempt}/8), retrying in 5s"
-    sleep 5
-  done
-  echo "ERROR: binding failed after retries: gcloud $*" >&2
-  return 1
-}
 # Runtime SA: reach the database, read exactly its secrets, own exactly
 # its bucket's objects — nothing else.
 bind projects add-iam-policy-binding "${PROJECT}" \
@@ -279,10 +369,12 @@ fi
 
 say "Bootstrap complete"
 cat <<DONE
+   mode:      ${ENV_MODE} (CMEK: ${ENABLE_CMEK})
    project:   ${PROJECT}
    region:    ${REGION}
    sql:       ${SQL_INSTANCE} (databases: usali, keycloak)
    bucket:    ${BUCKET}
+   kms:       ${KMS_KEY:-disabled}
    registry:  ${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}
    runtime:   ${APP_SA}
    deploys:   ${DEPLOY_SA}

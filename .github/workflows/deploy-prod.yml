@@ -1,0 +1,73 @@
+name: Deploy prod
+
+# Manual, maintainer-gated promotion of a commit to the hardened production
+# pilot environment (app.mandati.ai). Thin wrapper around
+# scripts/cloud/deploy_prod.sh, preserving ADR-008's migrate-before-deploy
+# invariant:
+#   1. build linux/amd64 image and push to Artifact Registry
+#   2. deploy + execute usali-migrate (job.prod.sh: alembic -> usali seed-base)
+#   3. deploy usali-app (entrypoint.prod.sh: zero mocks, USALI_ENV=prod)
+#   4. repin usali-invite job
+#
+# Auth is Workload Identity Federation (no static JSON key in the repo).
+# Setup runbook: docs/deploy/prod-pilot-runbook.md.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write # required for WIF; nothing else is granted
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: prod
+      url: https://app.mandati.ai
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Authenticate to Google Cloud (WIF)
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.PROD_GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.PROD_GCP_DEPLOY_SA }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Deploy to prod (build → migrate job → serving revision)
+        env:
+          REGION: ${{ vars.PROD_GCP_REGION }}
+          SQL_INSTANCE: ${{ vars.PROD_GCP_SQL_INSTANCE }}
+          AR_REPO: ${{ vars.PROD_GCP_AR_REPO }}
+          AUTH_HOST: ${{ vars.PROD_AUTH_HOST }}
+          APP_HOST: ${{ vars.PROD_APP_HOST }}
+          INTAKE_HOST: ${{ vars.PROD_INTAKE_HOST }}
+          SMTP_HOST: ${{ vars.PROD_SMTP_HOST }}
+          SMTP_PORT: ${{ vars.PROD_SMTP_PORT }}
+          SMTP_USERNAME: ${{ vars.PROD_SMTP_USERNAME }}
+          SMTP_USERNAME_FROM_SECRET: ${{ vars.PROD_SMTP_USERNAME_FROM_SECRET }}
+          SMTP_FROM: ${{ vars.PROD_SMTP_FROM }}
+          LLM_PROVIDER: ${{ vars.PROD_LLM_PROVIDER }}
+          LLM_MODEL: ${{ vars.PROD_LLM_MODEL }}
+          QBO_BASE_URL: ${{ vars.PROD_QBO_BASE_URL }}
+          QBO_AUTHORIZE_URL: ${{ vars.PROD_QBO_AUTHORIZE_URL }}
+          QBO_TOKEN_URL: ${{ vars.PROD_QBO_TOKEN_URL }}
+          QBO_CLIENT_ID: ${{ vars.PROD_QBO_CLIENT_ID }}
+        run: |
+          set -euo pipefail
+          project="${{ vars.PROD_GCP_PROJECT }}"
+          if [[ -z "${project}" ]]; then
+            echo "::error::environment variable PROD_GCP_PROJECT is unset — see docs/deploy/prod-pilot-runbook.md" >&2
+            exit 2
+          fi
+          scripts/cloud/deploy_prod.sh "${project}"

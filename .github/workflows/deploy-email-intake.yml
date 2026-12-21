@@ -125,4 +125,6 @@ jobs:
         run: printf '%s' "$VALUE" | npx wrangler secret put FALLBACK_ADDRESS
 
       - name: Deploy the worker
-        run: npx wrangler deploy
+        env:
+          INTAKE_URL: ${{ vars.EMAIL_INTAKE_URL || 'https://app.mandati.ai/api/intake/email' }}
+        run: npx wrangler deploy --var "INTAKE_URL:${INTAKE_URL}"
