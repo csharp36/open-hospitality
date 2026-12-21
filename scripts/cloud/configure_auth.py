@@ -18,6 +18,7 @@ Usage:
 """
 
 import argparse
+import email.utils
 import json
 import subprocess
 import urllib.parse
@@ -93,6 +94,31 @@ def main() -> None:
         "--prod",
         action="store_true",
         help="production mode: skip demo persona passwords and demo organization",
+    )
+    parser.add_argument(
+        "--smtp-host",
+        default=None,
+        help="SMTP relay host (configured on the realm in --prod mode)",
+    )
+    parser.add_argument(
+        "--smtp-port",
+        default="587",
+        help="SMTP relay port (default: 587)",
+    )
+    parser.add_argument(
+        "--smtp-from",
+        default=None,
+        help="From address (or 'Display Name <email>') for Keycloak Email OTPs",
+    )
+    parser.add_argument(
+        "--smtp-username",
+        default=None,
+        help="SMTP username (ignored when --smtp-username-from-secret is set)",
+    )
+    parser.add_argument(
+        "--smtp-username-from-secret",
+        action="store_true",
+        help="use the usali-smtp-password secret as both SMTP username and password (e.g. Postmark)",
     )
     args = parser.parse_args()
     base = args.auth_url.rstrip("/")
@@ -199,8 +225,32 @@ def main() -> None:
     realm["displayName"] = "Open Hospitality"
     realm["displayNameHtml"] = "Open Hospitality"
     realm["organizationsEnabled"] = True
+    if args.prod:
+        realm["loginWithEmailAllowed"] = True
+        realm["duplicateEmailsAllowed"] = False
+        realm["resetPasswordAllowed"] = False
+        if args.smtp_host:
+            smtp_password = _secret(args.project, "usali-smtp-password")
+            smtp_user = (
+                smtp_password
+                if args.smtp_username_from_secret
+                else (args.smtp_username or "apikey")
+            )
+            display_name, from_addr = email.utils.parseaddr(args.smtp_from or "")
+            realm["smtpServer"] = {
+                "host": args.smtp_host,
+                "port": str(args.smtp_port),
+                "from": from_addr or "no-reply@mandati.ai",
+                "fromDisplayName": display_name or "Open Hospitality",
+                "auth": "true",
+                "starttls": "true",
+                "user": smtp_user,
+                "password": smtp_password,
+            }
     _request("PUT", f"{base}/admin/realms/usali", token=token, body=realm)
     print("realm branding (login theme + display name): set")
+    if args.prod and args.smtp_host:
+        print(f"realm smtpServer: configured ({args.smtp_host}:{args.smtp_port})")
 
     # The founding organization (L3, decision 3 — plan open question 3,
     # resolved): KC 26 realm import DOES carry the organizations config —

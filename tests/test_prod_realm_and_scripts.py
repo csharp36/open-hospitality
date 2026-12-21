@@ -75,6 +75,59 @@ def test_make_cloud_realm_prod_strips_demo_users_and_orgs() -> None:
     assert clients["usali-admin"]["secret"] == mod.SECRET_SENTINEL
 
 
+def test_make_cloud_realm_prod_passwordless_flow_and_passkey_policy() -> None:
+    mod = _load_script("make_cloud_realm", CLOUD / "make_cloud_realm.py")
+    dev_realm = json.loads(DEV_REALM_PATH.read_text())
+
+    prod_realm = mod.transform(
+        dev_realm,
+        app_host="https://app.mandati.ai",
+        auth_host="https://auth.mandati.ai",
+        prod=True,
+    )
+
+    assert prod_realm["browserFlow"] == "oh-passwordless-browser"
+    flows = {f["alias"]: f for f in prod_realm["authenticationFlows"]}
+    assert {
+        "oh-passwordless-browser",
+        "oh-passwordless-forms",
+        "oh-passwordless-methods",
+    } <= set(flows)
+
+    all_authenticators = [
+        ex.get("authenticator")
+        for f in prod_realm["authenticationFlows"]
+        for ex in f.get("authenticationExecutions", [])
+        if ex.get("authenticator")
+    ]
+    assert "auth-cookie" in all_authenticators
+    assert "auth-username-form" in all_authenticators
+    assert "webauthn-authenticator-passwordless" in all_authenticators
+    assert "oh-email-otp-authenticator" in all_authenticators
+    assert "auth-username-password-form" not in all_authenticators
+
+    # WebAuthn passwordless policy pinned to auth host with user verification.
+    assert prod_realm["webAuthnPolicyPasswordlessRpEntityName"] == "Open Hospitality"
+    assert prod_realm["webAuthnPolicyPasswordlessRpId"] == "auth.mandati.ai"
+    assert prod_realm["webAuthnPolicyPasswordlessSignatureAlgorithms"] == [
+        "ES256",
+        "RS256",
+    ]
+    assert prod_realm["webAuthnPolicyPasswordlessUserVerificationRequirement"] == "required"
+    assert prod_realm["webAuthnPolicyPasswordlessRequireResidentKey"] == "Yes"
+    assert prod_realm["webAuthnPolicyPasswordlessPasskeysEnabled"] is True
+
+    # Required action enables passkey registration without forcing on first login.
+    actions = {a["alias"]: a for a in prod_realm["requiredActions"]}
+    assert actions["webauthn-register-passwordless"]["enabled"] is True
+    assert actions["webauthn-register-passwordless"]["defaultAction"] is False
+
+    # Email login enabled, duplicate emails & password resets disabled.
+    assert prod_realm["loginWithEmailAllowed"] is True
+    assert prod_realm["duplicateEmailsAllowed"] is False
+    assert prod_realm["resetPasswordAllowed"] is False
+
+
 def test_make_cloud_realm_demo_default_preserves_demo_users_and_org() -> None:
     mod = _load_script("make_cloud_realm", CLOUD / "make_cloud_realm.py")
     dev_realm = json.loads(DEV_REALM_PATH.read_text())
@@ -101,6 +154,7 @@ def test_make_cloud_realm_demo_default_preserves_demo_users_and_org() -> None:
         "https://demo.mandati.ai/*"
     ]
     assert clients["usali-admin"]["secret"] == mod.SECRET_SENTINEL
+    assert demo_realm.get("browserFlow") != "oh-passwordless-browser"
 
 
 # -------------------------------------------------------- configure_auth.py
@@ -187,6 +241,99 @@ def test_configure_auth_prod_skips_demo_passwords_and_demo_org(
     assert len(realm_puts) == 1
     assert realm_puts[0]["loginTheme"] == "open-hospitality"
     assert realm_puts[0]["organizationsEnabled"] is True
+    assert realm_puts[0]["loginWithEmailAllowed"] is True
+    assert realm_puts[0]["resetPasswordAllowed"] is False
+
+
+def test_configure_auth_prod_wires_smtp_server_without_leaking_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    mod = _load_script("configure_auth", CLOUD / "configure_auth.py")
+
+    secrets_read: list[str] = []
+    requests_made: list[tuple[str, str, Any]] = []
+    fake_postmark_token = "pm-server-token-super-secret-value"
+
+    def fake_secret(project: str, name: str) -> str:
+        secrets_read.append(name)
+        if name == "usali-smtp-password":
+            return fake_postmark_token
+        return f"secret-{name}"
+
+    def fake_request(
+        method: str,
+        url: str,
+        *,
+        token: str | None = None,
+        form: dict[str, str] | None = None,
+        body: object = None,
+    ) -> bytes:
+        requests_made.append((method, url, body))
+        if url.endswith("/protocol/openid-connect/token"):
+            return json.dumps({"access_token": "tok"}).encode()
+        if url.endswith("/clients?clientId=usali-admin"):
+            return json.dumps([{"id": "cid-admin", "clientId": "usali-admin"}]).encode()
+        if url.endswith("/clients/cid-admin/service-account-user"):
+            return json.dumps({"id": "uid-sa"}).encode()
+        if url.endswith("/clients?clientId=realm-management"):
+            return json.dumps([{"id": "cid-rm"}]).encode()
+        if url.endswith("/clients/cid-rm/roles"):
+            return json.dumps([
+                {"id": f"r-{n}", "name": n} for n in mod._RUNTIME_RM_ROLES
+            ]).encode()
+        if url.endswith("/admin/realms/usali") and method == "GET":
+            return json.dumps({"realm": "usali"}).encode()
+        if url.endswith("/clients?clientId=operator-portal"):
+            return json.dumps([{"id": "cid-portal"}]).encode()
+        if url.endswith("/client-scopes"):
+            return json.dumps([{"id": "sc-org", "name": "organization"}]).encode()
+        if url.endswith("/default-client-scopes"):
+            return json.dumps([{"id": "sc-org", "name": "organization"}]).encode()
+        return b""
+
+    monkeypatch.setattr(mod, "_secret", fake_secret)
+    monkeypatch.setattr(mod, "_request", fake_request)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "configure_auth.py",
+            "--project",
+            "mandati-prod",
+            "--auth-url",
+            "https://auth.mandati.ai",
+            "--prod",
+            "--smtp-host",
+            "smtp.postmarkapp.com",
+            "--smtp-from",
+            "Open Hospitality <no-reply@mandati.ai>",
+            "--smtp-username-from-secret",
+        ],
+    )
+
+    mod.main()
+
+    captured = capsys.readouterr()
+    assert fake_postmark_token not in captured.out
+    assert fake_postmark_token not in captured.err
+    assert "usali-smtp-password" in secrets_read
+
+    realm_puts = [
+        body
+        for m, url, body in requests_made
+        if m == "PUT" and url.endswith("/admin/realms/usali")
+    ]
+    assert len(realm_puts) == 1
+    smtp = realm_puts[0]["smtpServer"]
+    assert smtp["host"] == "smtp.postmarkapp.com"
+    assert smtp["port"] == "587"
+    assert smtp["from"] == "no-reply@mandati.ai"
+    assert smtp["fromDisplayName"] == "Open Hospitality"
+    assert smtp["auth"] == "true"
+    assert smtp["starttls"] == "true"
+    assert smtp["user"] == fake_postmark_token
+    assert smtp["password"] == fake_postmark_token
 
 
 # -------------------------------------------------- PROD shell & workflows
@@ -235,6 +382,7 @@ def test_job_prod_has_zero_mocks_or_demo_seed() -> None:
 def test_deploy_prod_hardening_invariants() -> None:
     text = (CLOUD / "deploy_prod.sh").read_text()
     assert "USALI_ENV=prod" in text
+    assert "USALI_AUTH_MODE=passwordless" in text
     assert "USALI_BIOMETRIC_MATCHING_ENABLED=false" in text
     assert "USALI_CRM_PROVIDER=" in text
     assert 'USALI_EMAIL_INTAKE_DOMAIN=${INTAKE_HOST}' in text

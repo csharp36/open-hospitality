@@ -5,7 +5,9 @@ dedicated GCP project with Cloud KMS CMEK, automated daily Cloud SQL backups,
 a clean zero-demo Keycloak realm, real OPERA night-audit email intake, and
 optional Intuit QuickBooks Online OAuth — then retiring the old demo project.
 
-Design reference: [`../design/2026-12-21-sprint1-prod-foundation-opera-qbo-design.md`](../design/2026-12-21-sprint1-prod-foundation-opera-qbo-design.md).
+Design references:
+- [`../design/2026-12-21-sprint1-prod-foundation-opera-qbo-design.md`](../design/2026-12-21-sprint1-prod-foundation-opera-qbo-design.md)
+- [`../design/2026-12-21-sprint2-passwordless-email-otp-passkeys-design.md`](../design/2026-12-21-sprint2-passwordless-email-otp-passkeys-design.md)
 
 ---
 
@@ -72,18 +74,27 @@ gcloud secrets add-iam-policy-binding usali-gemini-api-key \
 
 ## 2. Deploy clean PROD Keycloak (`auth.mandati.ai`)
 
-Deploy Keycloak with `ENV_MODE=prod`. This invokes `make_cloud_realm.py --prod`
-(stripping all `dev-*` users and demo organizations while keeping
-`organizationsEnabled: true`, `service-account-usali-admin`, clients, roles,
-and the Open Hospitality login theme) and `configure_auth.py --prod` (setting
-the `usali-admin` client secret, granting runtime realm-management roles,
-applying branding, and ensuring `operator-portal` has `organization` as a
-default scope):
+Deploy Keycloak with `ENV_MODE=prod` and your Postmark SMTP settings. This:
+- builds and unit-tests the first-party Email OTP SPI (`oh-email-otp.jar`) into
+  the Keycloak image alongside the Open Hospitality pine-&-brass login theme,
+- invokes `make_cloud_realm.py --prod --auth-host https://auth.mandati.ai`
+  (stripping all `dev-*` users and demo organizations, pinning the passwordless
+  `oh-passwordless-browser` flow with native WebAuthn Passkeys + Email OTP,
+  disabling passwords, and keeping `organizationsEnabled: true`,
+  `service-account-usali-admin`, clients, and roles), and
+- invokes `configure_auth.py --prod` (setting the `usali-admin` client secret,
+  granting runtime realm-management roles, applying branding, wiring the
+  realm's Postmark `smtpServer` from `usali-smtp-password` so Email OTPs send
+  immediately, and ensuring `operator-portal` has `organization` as a default
+  scope):
 
 ```bash
 ENV_MODE=prod \
   AUTH_HOST=auth.mandati.ai \
   APP_HOST=app.mandati.ai \
+  SMTP_HOST=smtp.postmarkapp.com \
+  SMTP_FROM="Open Hospitality <no-reply@mandati.ai>" \
+  SMTP_USERNAME_FROM_SECRET=true \
   scripts/cloud/deploy_auth.sh "${PROD_PROJECT}"
 ```
 
@@ -231,7 +242,11 @@ gcloud run jobs execute usali-invite \
 
 2. Open the emailed `/signup?token=...` link on `https://app.mandati.ai`,
    verify your email OTP, create your workspace + Hotel #1 (choosing `opera` as
-   PMS source), and sign in through `https://auth.mandati.ai`.
+   PMS source — no password is required in PROD), and sign in passwordlessly
+   through `https://auth.mandati.ai` via a 6-digit Email OTP.
+   - Once signed in, click **Passkeys & Security** in the sidebar footer to
+     register a Passkey (TouchID, FaceID, Windows Hello, or YubiKey) for
+     one-tap biometric sign-in on future visits.
 3. **Add Hotel #2** directly in the UI: navigate to **`/property-config`**,
    click **"+ Add Property"**, enter Hotel #2's code, display name, `opera` PMS
    source, room count, and fiscal calendar, and submit. You will be switched

@@ -66,14 +66,18 @@ echo "== [1/6] cloud realm (ENV_MODE=${ENV_MODE}; credentials stripped)"
 BUILD="$(mktemp -d)"
 if [[ "${ENV_MODE}" == "prod" ]]; then
   uv run python scripts/cloud/make_cloud_realm.py \
-    --app-host "https://${APP_HOST}" --prod --out "${BUILD}/realm-usali-cloud.json"
+    --app-host "https://${APP_HOST}" \
+    --auth-host "https://${AUTH_HOST}" \
+    --prod \
+    --out "${BUILD}/realm-usali-cloud.json"
 else
   uv run python scripts/cloud/make_cloud_realm.py \
     --app-host "https://${APP_HOST}" --out "${BUILD}/realm-usali-cloud.json"
 fi
 cp scripts/cloud/keycloak.Dockerfile "${BUILD}/Dockerfile"
-# The login theme travels into the temp build context alongside the realm.
+# The login theme and first-party Email OTP SPI travel into the temp build context.
 cp -R scripts/cloud/keycloak-theme/open-hospitality "${BUILD}/open-hospitality"
+cp -R scripts/cloud/keycloak-spi "${BUILD}/keycloak-spi"
 
 echo "== [2/6] image build (linux/amd64 — Cloud Run's platform)"
 docker build --platform linux/amd64 -t "${IMAGE}" "${BUILD}"
@@ -111,9 +115,25 @@ curl -fsS "${URL}/realms/usali/.well-known/openid-configuration" >/dev/null ||
   { echo "ERROR: discovery never came up at ${URL}" >&2; exit 1; }
 
 if [[ "${ENV_MODE}" == "prod" ]]; then
-  echo "== [5/6] credential pass (prod: client secret + runtime roles + theme)"
-  uv run python scripts/cloud/configure_auth.py \
-    --project "${PROJECT}" --auth-url "${URL}" --prod
+  echo "== [5/6] credential pass (prod: client secret + runtime roles + theme + optional SMTP)"
+  SMTP_HOST="${SMTP_HOST:-}"
+  SMTP_PORT="${SMTP_PORT:-587}"
+  SMTP_FROM="${SMTP_FROM:-}"
+  SMTP_USERNAME="${SMTP_USERNAME:-}"
+  SMTP_USERNAME_FROM_SECRET="${SMTP_USERNAME_FROM_SECRET:-}"
+  CONFIGURE_ARGS=(--project "${PROJECT}" --auth-url "${URL}" --prod)
+  if [[ -n "${SMTP_HOST}" ]]; then
+    CONFIGURE_ARGS+=(--smtp-host "${SMTP_HOST}" --smtp-port "${SMTP_PORT}")
+    if [[ -n "${SMTP_FROM}" ]]; then
+      CONFIGURE_ARGS+=(--smtp-from "${SMTP_FROM}")
+    fi
+    if [[ "${SMTP_USERNAME_FROM_SECRET}" == "true" ]]; then
+      CONFIGURE_ARGS+=(--smtp-username-from-secret)
+    elif [[ -n "${SMTP_USERNAME}" ]]; then
+      CONFIGURE_ARGS+=(--smtp-username "${SMTP_USERNAME}")
+    fi
+  fi
+  uv run python scripts/cloud/configure_auth.py "${CONFIGURE_ARGS[@]}"
 else
   echo "== [5/6] credential pass (client secret + persona passwords)"
   uv run python scripts/cloud/configure_auth.py \
