@@ -26,13 +26,16 @@ finding fixed for ingestion.
 """
 
 from datetime import date
-from typing import Annotated, Any
+import re
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from usali import detect, fiscal
 from usali.auth import (
     ORG_ADMIN,
     PROPERTY_GM,
@@ -41,7 +44,6 @@ from usali.auth import (
     require_grants,
     require_operator,
 )
-from usali import fiscal
 from usali.fiscal import (
     FiscalCalendarNotConfigured,
     FiscalConfig,
@@ -63,6 +65,7 @@ from usali.models import (
     FiscalCalendar,
     OutOfOrderRoom,
     Property,
+    PropertyDetectionAlias,
     PropertyStatConfig,
     RoomInventory,
 )
@@ -73,6 +76,9 @@ from usali.workforce import (
 )
 
 require_config_writer = require_grants(ORG_ADMIN, PROPERTY_GM)
+require_property_creator = require_grants(ORG_ADMIN)
+
+_PROPERTY_ID_RE = re.compile(r"^[A-Z0-9_-]{2,16}$")
 
 router = APIRouter(prefix="/api/properties")
 
@@ -220,6 +226,73 @@ def get_fiscal_periods(
 # ---- write models ------------------------------------------------------
 
 
+class CreatePropertyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    property_id: str
+    name: str
+    pms_source: str
+    wage_jurisdiction: str = "US-FEDERAL"
+    total_rooms: int | None = Field(default=None, ge=1, le=10000)
+    calendar_type: Literal["calendar_month", "4-4-5"] | None = None
+    fiscal_year_start_month: int = Field(default=1, ge=1, le=12)
+
+    @field_validator("property_id", mode="before")
+    @classmethod
+    def _validate_property_id(cls, value: Any) -> Any:
+        if not isinstance(value, str):
+            return value
+        normalized = value.strip().upper()
+        if not _PROPERTY_ID_RE.match(normalized):
+            raise ValueError(
+                "property_id must be 2-16 characters of A-Z, 0-9, '_', or '-'"
+            )
+        return normalized
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _validate_name(cls, value: Any) -> Any:
+        if not isinstance(value, str):
+            return value
+        stripped = value.strip()
+        if not stripped or len(stripped) > 200:
+            raise ValueError("name must be between 1 and 200 characters")
+        return stripped
+
+    @field_validator("pms_source", mode="before")
+    @classmethod
+    def _validate_pms_source(cls, value: Any) -> Any:
+        if not isinstance(value, str):
+            return value
+        normalized = value.strip().upper()
+        allowed = {s.upper() for s in detect.supported_pms_sources()}
+        if normalized not in allowed:
+            raise ValueError(f"pms_source must be one of {sorted(allowed)}")
+        return normalized
+
+    @field_validator("wage_jurisdiction", mode="before")
+    @classmethod
+    def _validate_wage_jurisdiction(cls, value: Any) -> Any:
+        if not isinstance(value, str):
+            return value
+        stripped = value.strip()
+        if not stripped or len(stripped) > 10:
+            raise ValueError(
+                "wage_jurisdiction must be a non-empty string of at most 10 characters"
+            )
+        return stripped
+
+
+class CreatePropertyResponse(BaseModel):
+    property_id: str
+    name: str
+    pms_source: str
+    wage_jurisdiction: str
+    total_rooms: int | None
+    calendar_type: Literal["calendar_month", "4-4-5"] | None
+    fiscal_year_start_month: int | None
+
+
 class InventoryBody(BaseModel):
     effective_date: date
     total_rooms: int = Field(gt=0)
@@ -244,6 +317,75 @@ class FiscalBody(BaseModel):
 def _audit(session: Session, principal: Principal, action: str, property_id: str) -> None:
     session.add(AuditEvent(actor_subject=principal.subject, action=action,
                            resource_type="property", resource_id=property_id))
+
+
+@router.post("", status_code=201)
+def create_property(
+    body: CreatePropertyRequest,
+    request: Request,
+    principal: Principal = Depends(require_property_creator),
+) -> CreatePropertyResponse:
+    with _session(request) as session:
+        if session.get(Property, body.property_id) is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Property {body.property_id} already exists",
+            )
+        prop = Property(
+            property_id=body.property_id,
+            name=body.name,
+            pms_source=body.pms_source,
+            wage_jurisdiction=body.wage_jurisdiction,
+        )
+        session.add(prop)
+        try:
+            session.flush()
+        except IntegrityError:
+            session.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail=f"Property {body.property_id} already exists",
+            ) from None
+        session.add(
+            PropertyDetectionAlias(
+                property_id=prop.property_id,
+                pms_source=prop.pms_source,
+                match_phrase=prop.name,
+            )
+        )
+        if body.total_rooms is not None:
+            session.add(
+                RoomInventory(
+                    property_id=prop.property_id,
+                    effective_date=date(date.today().year, 1, 1),
+                    total_rooms=body.total_rooms,
+                )
+            )
+        if body.calendar_type is not None:
+            db_calendar_type = (
+                "445" if body.calendar_type == "4-4-5" else body.calendar_type
+            )
+            session.add(
+                FiscalCalendar(
+                    property_id=prop.property_id,
+                    calendar_type=db_calendar_type,
+                    fiscal_year_start_month=body.fiscal_year_start_month,
+                    week_start_weekday=0 if db_calendar_type == "445" else None,
+                )
+            )
+        _audit(session, principal, "property_created", prop.property_id)
+        session.commit()
+        return CreatePropertyResponse(
+            property_id=prop.property_id,
+            name=prop.name,
+            pms_source=prop.pms_source,
+            wage_jurisdiction=prop.wage_jurisdiction or body.wage_jurisdiction,
+            total_rooms=body.total_rooms,
+            calendar_type=body.calendar_type,
+            fiscal_year_start_month=(
+                body.fiscal_year_start_month if body.calendar_type is not None else None
+            ),
+        )
 
 
 @router.post("/{property_id}/inventory", status_code=201)

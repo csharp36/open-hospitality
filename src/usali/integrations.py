@@ -647,6 +647,7 @@ def resolve_qbo(factory: SessionFactory) -> QboClient | None:
         settings.qbo_client_secret,
         realm_id,
         DbTokenStore(factory),
+        token_url=settings.qbo_token_url,
     )
 
 

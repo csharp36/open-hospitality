@@ -164,6 +164,7 @@ def _exchange_qbo_code_from_settings(code: str) -> str:
         client_id=settings.qbo_client_id,
         client_secret=settings.qbo_client_secret,
         redirect_uri=qbo_redirect_uri(settings),
+        token_url=settings.qbo_token_url,
     )
 
 

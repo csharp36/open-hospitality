@@ -170,6 +170,21 @@ def _error_message(resp: httpx.Response) -> str:
     return _unparseable(resp)
 
 
+def _resolve_token_url(base_url: str, token_url: str = "") -> str:
+    """Resolve the OAuth2 token endpoint URL.
+
+    Real Intuit hosts OAuth2 token exchange/refresh on
+    `https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer`, distinct from
+    the Accounting v3 API host (`qbo_base_url`). When `token_url` is blank,
+    fall back to `base_url + _TOKEN_PATH` so `usali qbo-mock` and tests keep
+    hitting a single host.
+    """
+    override = token_url.strip()
+    if override:
+        return override
+    return f"{base_url.rstrip('/')}{_TOKEN_PATH}"
+
+
 def exchange_authorization_code(
     code: str,
     *,
@@ -177,6 +192,7 @@ def exchange_authorization_code(
     client_id: str,
     client_secret: str,
     redirect_uri: str,
+    token_url: str = "",
     transport: httpx.BaseTransport | None = None,
 ) -> str:
     """Trade Intuit's authorization `code` for the tenant's refresh token
@@ -217,12 +233,13 @@ def exchange_authorization_code(
     400 rather than a 500.
     """
     basic = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode("ascii")
+    resolved_token_url = _resolve_token_url(base_url, token_url)
     with httpx.Client(
-        base_url=base_url, transport=transport, headers={"Accept": "application/json"}
+        transport=transport, headers={"Accept": "application/json"}
     ) as http:
         try:
             resp = http.post(
-                _TOKEN_PATH,
+                resolved_token_url,
                 data={
                     "grant_type": "authorization_code",
                     "code": code,
@@ -327,10 +344,12 @@ class QboClient:
         realm_id: str,
         token_store: TokenStore,
         *,
+        token_url: str = "",
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self._realm_id = realm_id
         self._tokens = token_store
+        self._resolved_token_url = _resolve_token_url(base_url, token_url)
         basic = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode("ascii")
         self._basic_auth = f"Basic {basic}"
         self._access_token: str | None = None
@@ -356,7 +375,7 @@ class QboClient:
         """Mint a fresh access token via the refresh grant (lazily, and on 401)."""
         try:
             resp = self._http.post(
-                _TOKEN_PATH,
+                self._resolved_token_url,
                 data={
                     "grant_type": "refresh_token",
                     "refresh_token": self._tokens.load(),

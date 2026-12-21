@@ -83,6 +83,41 @@ def _emit(text: str, out: str | None) -> None:
         Path(out).write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
 
 
+@app.command("seed-base")
+def seed_base_cmd(
+    schedules_yaml: str | None = typer.Option(
+        None,
+        "--schedules",
+        help="Path to usali_schedules.yaml (defaults to repo mapping/usali_schedules.yaml).",
+    ),
+) -> None:
+    """Seed global USALI reference tables only (schedules + PMS mappings).
+
+    Idempotent and org-free: runs cleanly on a fresh production database with
+    zero organizations, creating zero properties, zero employees, and zero
+    demo data.
+    """
+    schedules_path = (
+        Path(schedules_yaml)
+        if schedules_yaml is not None
+        else Path(__file__).resolve().parents[2] / "mapping" / "usali_schedules.yaml"
+    )
+    engine = make_engine(get_settings().db_url)
+    try:
+        with make_session_factory(engine)() as s:
+            schedules_count = seed_schedules(s, schedules_path)
+            mapping_counts = load_all_base_mappings(s)
+            s.commit()
+    finally:
+        engine.dispose()
+    total_mappings = sum(mapping_counts.values())
+    mapping_summary = ", ".join(f"{src}={n}" for src, n in mapping_counts.items())
+    typer.echo(
+        f"Seeded {schedules_count} schedule rows and {total_mappings} base mapping "
+        f"entries ({mapping_summary}); zero orgs/properties/demo data created."
+    )
+
+
 @app.command("seed-schedules")
 def seed_schedules_cmd(
     yaml_path: str = typer.Argument("mapping/usali_schedules.yaml"),
@@ -781,6 +816,7 @@ def _qbo_client_from_settings() -> QboClient:
         settings.qbo_client_secret,
         settings.qbo_realm_id,
         StaticTokenStore(settings.qbo_refresh_token),
+        token_url=settings.qbo_token_url,
     )
 
 

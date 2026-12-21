@@ -84,6 +84,18 @@ class Settings(BaseSettings):
     # There is no companion redirect-URI setting: that is derived from
     # `public_base_url` (see `integrations_api.qbo_redirect_uri`).
     qbo_authorize_url: str = "http://127.0.0.1:9200/connect/oauth2"
+    # Intuit's OAuth2 TOKEN host — a third host distinct from BOTH the consent
+    # UI (`appcenter.intuit.com/connect/oauth2`) AND the Accounting v3 API host
+    # (`sandbox-quickbooks.api.intuit.com` or `quickbooks.api.intuit.com`):
+    # real Intuit exchanges authorization codes and refreshes tokens at
+    # `https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer`.
+    #
+    # Empty by default so `usali qbo-mock` and tests keep posting token grants
+    # to `qbo_base_url + "/oauth2/v1/tokens/bearer"`. When set to a non-empty
+    # non-loopback URL in production, `_refuse_dev_secrets_in_prod` enforces
+    # HTTPS because HTTP Basic client credentials and refresh tokens ride on
+    # every request to this endpoint.
+    qbo_token_url: str = ""
 
     # Payroll provider (Pillar C2). Which adapter the app uses; defaults target
     # the local mocks (`usali gusto-mock` / `usali adp-mock`). Go-live points
@@ -296,6 +308,13 @@ class Settings(BaseSettings):
                 if parts.scheme.lower() != "https" and parts.hostname not in _LOOPBACK_HOSTS:
                     raise ValueError(
                         f"{field_name} must use HTTPS for a non-loopback host in production"
+                    )
+            token_url = self.qbo_token_url.strip()
+            if token_url:
+                parts = urlsplit(token_url)
+                if parts.scheme.lower() != "https" and parts.hostname not in _LOOPBACK_HOSTS:
+                    raise ValueError(
+                        "qbo_token_url must use HTTPS for a non-loopback host in production"
                     )
         # Production may not compute face templates without a versioned
         # notice-at-collection in force (Civ. Code §1798.100; plan decision
