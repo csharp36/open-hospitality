@@ -307,7 +307,7 @@ def test_the_authorize_and_exchange_redirect_uris_are_the_same_string(monkeypatc
     seen: dict[str, str] = {}
 
     def _capture(code, *, base_url, client_id, client_secret, redirect_uri,
-                 transport=None):
+                 token_url="", transport=None):
         seen["redirect_uri"] = redirect_uri
         return "refresh"
 

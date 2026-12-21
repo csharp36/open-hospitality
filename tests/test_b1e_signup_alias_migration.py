@@ -70,6 +70,16 @@ _MIGRATED = (
         (2, "lakeside-test-lodge-ab12", "HOTELKEY", "Lakeside Test Lodge"),
     },
 )
+# Upgrading all the way to `head` also runs `p1a0choice`, which renames
+# SKYTOUCH -> CHOICEADVANTAGE across all pms_source columns.
+_MIGRATED_HEAD = (
+    {
+        ("HISJ", "OPERA"),
+        ("blank-9f9f", "CHOICEADVANTAGE"),
+        ("lakeside-test-lodge-ab12", "HOTELKEY"),
+    },
+    _MIGRATED[1],
+)
 
 
 def _state(engine):
@@ -142,7 +152,7 @@ def test_signup_properties_are_uppercased_and_aliased_once():
 
             command.upgrade(cfg, "head")
 
-            assert _state(engine) == _MIGRATED
+            assert _state(engine) == _MIGRATED_HEAD
             with engine.begin() as conn:
                 assert _forced(conn) == {
                     "property": True, "property_detection_alias": True}
@@ -151,7 +161,7 @@ def test_signup_properties_are_uppercased_and_aliased_once():
             # change nothing.
             with engine.begin() as conn:
                 _mig.backfill(conn)
-            assert _state(engine) == _MIGRATED
+            assert _state(engine) == _MIGRATED_HEAD
             engine.dispose()
     finally:
         if previous is None:

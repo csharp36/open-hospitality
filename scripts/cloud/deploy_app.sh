@@ -227,7 +227,7 @@ APP_SECRETS+=",USALI_EMAIL_INTAKE_SECRET=usali-email-intake-secret:latest"
 # `usali-app`. Unset -> deploys cleanly in deterministic mode.
 LLM_PROVIDER="${LLM_PROVIDER:-}"
 LLM_MODEL="${LLM_MODEL:-gemini-3.5-flash-lite}"
-APP_ENV="${COMMON_ENV},USALI_DB_USER=usali_app,USALI_PUBLIC_BASE_URL=https://${APP_HOST},USALI_OIDC_ISSUER=https://${AUTH_HOST}/realms/usali,USALI_OIDC_JWKS_URL=${AUTH_URL}/realms/usali/protocol/openid-connect/certs"
+APP_ENV="${COMMON_ENV},USALI_PUBLIC_BASE_URL=https://${APP_HOST},USALI_OIDC_ISSUER=https://${AUTH_HOST}/realms/usali,USALI_OIDC_JWKS_URL=${AUTH_URL}/realms/usali/protocol/openid-connect/certs"
 if [[ "${LLM_PROVIDER}" == "gemini" ]]; then
   APP_ENV+=",USALI_LLM_PROVIDER=gemini,USALI_LLM_MODEL=${LLM_MODEL}"
   APP_SECRETS+=",USALI_LLM_API_KEY=usali-gemini-api-key:latest"
@@ -260,7 +260,7 @@ gcloud run deploy usali-app \
   --allow-unauthenticated \
   --service-account "${APP_SA}" \
   --set-cloudsql-instances "${CLOUDSQL}" \
-  --set-env-vars "${APP_ENV}" \
+  --set-env-vars "${APP_ENV},USALI_DB_USER=usali_app" \
   --set-secrets "${APP_SECRETS}" \
   --memory 2Gi --cpu 2 --cpu-boost \
   --min-instances 0 --max-instances 2 --concurrency 40 \
