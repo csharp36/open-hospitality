@@ -242,7 +242,7 @@ roadmap:
       defined end, payment details, invoices, and the entitlement rules that
       decide what a plan includes. Distinct from the always-free self-hosted
       open-source core.
-    status: planned
+    status: shipped  # 2026-12-21; migration x1a0billing, BillingProvider port (Stripe REST v1 + LocalMockBillingProvider), /api/billing/*, signup card-on-file 30-day trial handoff, per-property seat sync, checklist probe, and /billing UI
     tags: [billing, productization]
 
   - id: OH-20

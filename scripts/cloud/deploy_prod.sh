@@ -67,6 +67,18 @@ if [[ -n "${QBO_BASE_URL}" && -z "${QBO_CLIENT_ID}" ]]; then
   exit 2
 fi
 
+# Optional self-serve Stripe subscription billing (OH-19).
+# Leave BILLING_PROVIDER empty or 'none' to deploy without Stripe bindings.
+BILLING_PROVIDER="${BILLING_PROVIDER:-none}"
+STRIPE_PRICE_ID="${STRIPE_PRICE_ID:-}"
+BILLING_TRIAL_DAYS="${BILLING_TRIAL_DAYS:-30}"
+BILLING_PRICE_DISPLAY="${BILLING_PRICE_DISPLAY:-\$39 / property / month}"
+if [[ "${BILLING_PROVIDER}" == "stripe" && -z "${STRIPE_PRICE_ID}" ]]; then
+  echo "ERROR: BILLING_PROVIDER=stripe but STRIPE_PRICE_ID is empty." >&2
+  echo "  Set STRIPE_PRICE_ID (and create secrets 'usali-stripe-secret-key' and 'usali-stripe-webhook-secret') or unset BILLING_PROVIDER." >&2
+  exit 2
+fi
+
 CLOUDSQL="${PROJECT}:${REGION}:${SQL_INSTANCE}"
 APP_SA="usali-app@${PROJECT}.iam.gserviceaccount.com"
 SHA="$(git rev-parse --short HEAD)"
@@ -153,6 +165,20 @@ if [[ -n "${QBO_BASE_URL}" ]]; then
   APP_ENV+=",USALI_QBO_CLIENT_ID=${QBO_CLIENT_ID}"
   APP_SECRETS+=",USALI_QBO_CLIENT_SECRET=usali-qbo-client-secret:latest"
   echo "QuickBooks Online: binding ${QBO_BASE_URL} (token host: ${QBO_TOKEN_URL})"
+fi
+
+# Optional Stripe billing binding (serving revision only).
+if [[ "${BILLING_PROVIDER}" == "stripe" ]]; then
+  APP_ENV+=",USALI_BILLING_PROVIDER=stripe"
+  APP_ENV+=",USALI_STRIPE_PRICE_ID=${STRIPE_PRICE_ID}"
+  APP_ENV+=",USALI_BILLING_TRIAL_DAYS=${BILLING_TRIAL_DAYS}"
+  APP_ENV+=",USALI_BILLING_PRICE_DISPLAY=${BILLING_PRICE_DISPLAY}"
+  APP_SECRETS+=",USALI_STRIPE_SECRET_KEY=usali-stripe-secret-key:latest"
+  APP_SECRETS+=",USALI_STRIPE_WEBHOOK_SECRET=usali-stripe-webhook-secret:latest"
+  echo "Stripe Billing: binding price ${STRIPE_PRICE_ID} (${BILLING_TRIAL_DAYS}-day trial) from Secret Manager"
+else
+  APP_ENV+=",USALI_BILLING_PROVIDER=none"
+  echo "Stripe Billing: disabled (set BILLING_PROVIDER=stripe and STRIPE_PRICE_ID to enable)"
 fi
 
 echo "== [2/5] migrate job (alembic upgrade head -> usali seed-base)"

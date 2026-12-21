@@ -63,6 +63,10 @@ jobs:
           QBO_AUTHORIZE_URL: ${{ vars.PROD_QBO_AUTHORIZE_URL }}
           QBO_TOKEN_URL: ${{ vars.PROD_QBO_TOKEN_URL }}
           QBO_CLIENT_ID: ${{ vars.PROD_QBO_CLIENT_ID }}
+          BILLING_PROVIDER: ${{ vars.PROD_BILLING_PROVIDER }}
+          STRIPE_PRICE_ID: ${{ vars.PROD_STRIPE_PRICE_ID }}
+          BILLING_TRIAL_DAYS: ${{ vars.PROD_BILLING_TRIAL_DAYS }}
+          BILLING_PRICE_DISPLAY: ${{ vars.PROD_BILLING_PRICE_DISPLAY }}
         run: |
           set -euo pipefail
           project="${{ vars.PROD_GCP_PROJECT }}"

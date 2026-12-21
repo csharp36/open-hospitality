@@ -158,10 +158,14 @@ milestone.
   covenant headroom, and accounting hygiene.
 - **Productization** — the marketing site (OH-16), the anonymous `/try`
   preview, invite-gated signup, the onboarding open-items checklist (OH-18),
-  per-tenant integration config with the `/integrations` page (OH-17), and the
+  per-tenant integration config with the `/integrations` page (OH-17), the
   per-org USALI mapping editor with global-base overrides and explicit
   open-period re-apply (OH-20, ADR-013, bundled with the `SKYTOUCH` →
-  `CHOICEADVANTAGE` rename).
+  `CHOICEADVANTAGE` rename), and self-serve Stripe subscription billing (OH-19,
+  shipped 2026-12-21: migration `x1a0billing`, `BillingProvider` port over
+  Stripe REST v1 + `LocalMockBillingProvider`, 30-day free-trial card-on-file
+  signup handoff, automatic per-property seat sync, HMAC-verified webhooks,
+  checklist probe, and `/billing` UI).
 
 **Open, carried forward into Tier 1:**
 
@@ -174,10 +178,6 @@ milestone.
 - **SMS alerting & scheduled alert triggers** — Slack/email notification
   delivery shipped as OH-26 (2026-12-06), but SMS vendor selection (§6) and
   scheduled push flash digests (remaining slice of OH-15) are still open.
-- **Billing** (OH-19) is greenfield: no plan model, no entitlement check, no
-  trial clock, no payment rail. D8 places it as an open item that becomes
-  required at trial end — a consumer of the checklist, not a parallel
-  subsystem.
 
 ---
 
@@ -201,7 +201,7 @@ G3+G4 → OH-29, G5+G6+G7 → OH-30, G8 → the forecasting item in Tier 2.
 
 | # | Work | Id | Why here |
 |---|---|---|---|
-| 5 | **Subscription billing and the open-core line** | OH-19 | Turns a tenant into revenue, and forces the Apache-2.0 boundary decision that must precede the hosted bank connection (§1.5, §6). Consumes the checklist for the trial-end open item. |
+| 5 | **Subscription billing and the open-core line** | OH-19 (shipped) | Shipped 2026-12-21 (migration `x1a0billing`, `docs/design/2026-12-21-sprint3-4-support-access-and-stripe-billing-design.md`): FORCE-RLS `org_subscription` table, zero-dependency Stripe REST v1 `BillingProvider` + `LocalMockBillingProvider`, 30-day free-trial card-on-file signup handoff with founder promo codes, automatic per-property seat sync, Stripe Customer Portal, HMAC-verified webhook sync, checklist `billing` probe, and `/billing` UI. Self-hosted installs stay free (`USALI_BILLING_PROVIDER=none`). |
 | 6 | **Bank feeds and reconciliation** via Plaid, behind a port — daily pulls, matching against PMS settlements, OTA payouts, payroll debits, vendor payments; unmatched queue; reconciliation status per account per period. | OH-28 (shipped in code) | Shipped 2026-12-06 (ADR-012, migration `q1a0bankrec`): `BankFeedProvider` port, Plaid Transactions adapter (`transactions`-only scope), `usali plaid-mock`, encrypted revocable tokens, audited sync, deterministic matcher, derived period reconciliation, and `/bank` UI. Live Plaid production keys still require the legal entity and pilot bank coverage check. |
 | 7 | **SynXis Property Hub and Visual Matrix parsers** (integrations #4 and #6). | OH-2 | Both stable, both emailed, together 7–8k US properties — the cheapest coverage per parser once #4 exists. Marriott (#5 of seven) waits for the Agilysys Stay report pack to settle, unless a Marriott owner turns up first. Needs sample packs from real properties. |
 | 8 | **Mapping editor** — global base dictionary plus RLS-isolated `org_mapping_override` layer, explicit open-period re-apply respecting closed GL periods, interactive editor in `CoveragePage`, and the `SKYTOUCH` → `CHOICEADVANTAGE` rename. | OH-20 (shipped) | Shipped 2026-12-06 (ADR-013, migrations `p1a0choice` and `p2a0mapovr`). Tenants can confirm `needs-review` base defaults, customize or add franchise-specific codes, reset to default, and explicitly re-apply open periods while closed books remain immutable. |
@@ -393,6 +393,17 @@ said such movements belong.
 - **Synced `docs/ROADMAP.md` with 2026-12-06 shipped features** — reflected
   `OH-7`, `OH-8`, `OH-10`, `OH-11`, `OH-14`, `OH-24`, `OH-26`, `OH-28`, and
   `OH-29` in §2 ("Where we are") and the Tier 2 table.
+
+### 7.5 Deltas applied 2026-12-21
+
+- **OH-19 `planned` → `shipped`** — Self-serve Stripe subscription billing
+  (`docs/design/2026-12-21-sprint3-4-support-access-and-stripe-billing-design.md`):
+  FORCE-RLS `org_subscription` table (migration `x1a0billing`), `BillingProvider`
+  port (`StripeBillingProvider` over `httpx` + HMAC-SHA256 webhook verification,
+  `LocalMockBillingProvider`, `DisabledBillingProvider`), `/api/billing/*`
+  endpoints, card-on-file 30-day free-trial signup handoff, automatic
+  per-property seat sync on `POST /api/properties`, `billing` onboarding
+  checklist probe, PROD deploy Secret Manager wiring, and `/billing` UI.
 
 ## 8. Deliberately not building
 

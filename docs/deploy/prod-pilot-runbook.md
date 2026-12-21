@@ -8,6 +8,7 @@ optional Intuit QuickBooks Online OAuth — then retiring the old demo project.
 Design references:
 - [`../design/2026-12-21-sprint1-prod-foundation-opera-qbo-design.md`](../design/2026-12-21-sprint1-prod-foundation-opera-qbo-design.md)
 - [`../design/2026-12-21-sprint2-passwordless-email-otp-passkeys-design.md`](../design/2026-12-21-sprint2-passwordless-email-otp-passkeys-design.md)
+- [`../design/2026-12-21-sprint3-4-support-access-and-stripe-billing-design.md`](../design/2026-12-21-sprint3-4-support-access-and-stripe-billing-design.md)
 
 ---
 
@@ -160,6 +161,10 @@ add required reviewers), configure these **Environment variables**:
 | `PROD_QBO_AUTHORIZE_URL` | no | `https://appcenter.intuit.com/connect/oauth2` (default) |
 | `PROD_QBO_TOKEN_URL` | no | `https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer` (default) |
 | `PROD_QBO_CLIENT_ID` | when QBO set | Intuit App Client ID (secret lives in Secret Manager as `usali-qbo-client-secret`) |
+| `PROD_BILLING_PROVIDER` | no | `stripe` to bind live Stripe billing; unset/`none` to keep billing disabled |
+| `PROD_STRIPE_PRICE_ID` | when billing set | Stripe recurring per-property Price ID (`price_...`) |
+| `PROD_BILLING_TRIAL_DAYS` | no | `30` (default free-trial length with card on file) |
+| `PROD_BILLING_PRICE_DISPLAY` | no | `$39 / property / month` (default display copy on `/billing`) |
 | `PROD_GCP_REGION` | no | `us-west1` (default) |
 | `PROD_GCP_SQL_INSTANCE` | no | `usali-prod` (default) |
 | `PROD_GCP_AR_REPO` | no | `usali` (default) |
@@ -309,7 +314,66 @@ Production Client Secret, and re-run `Deploy prod`.)*
 
 ---
 
-## 8. Cleanly tear down the old demo project
+## 8. Stripe Billing & Founder Promo Code Setup
+
+Enable self-serve per-property subscriptions (30-day free trial with card on
+file, automatic property seat sync, and 100%-off founder/pilot promo codes):
+
+1. **Create the Product & recurring Price in Stripe** (Test Mode first, then Live):
+   - Product: `Open Hospitality`
+   - Pricing model: **Standard pricing**, recurring monthly, `$39.00 USD` per unit (property).
+   - Copy the resulting Price ID (`price_...`).
+2. **Enable the Stripe Customer Portal:**
+   - In Stripe Dashboard → **Settings → Billing → Customer portal**, activate the
+     portal and allow customers to update payment methods, view/download invoices,
+     and cancel subscriptions.
+3. **Create a 100%-off Founder / Pilot Promo Code:**
+   - In **Product catalog → Coupons → Create coupon**: `100% off`, duration `Forever`
+     (or `Repeating` for 6–12 months), then add a customer-facing **Promotion code**
+     (e.g. `FOUNDER100`). Checkout sessions automatically set
+     `allow_promotion_codes=true`, so pilot hotel owners can enter the code right on
+     the $0.00 trial Checkout page.
+4. **Configure the Stripe Webhook endpoint:**
+   - In **Developers → Webhooks → Add endpoint**:
+     - Endpoint URL: `https://app.mandati.ai/api/billing/webhook`
+     - Events to listen to:
+       - `checkout.session.completed`
+       - `customer.subscription.created`
+       - `customer.subscription.updated`
+       - `customer.subscription.deleted`
+       - `invoice.payment_failed`
+   - Reveal and copy the webhook signing secret (`whsec_...`).
+5. **Store the Stripe secrets in GCP Secret Manager** (no trailing newline) and
+   grant `usali-app` read access:
+
+```bash
+printf '%s' "${STRIPE_SECRET_KEY}" | gcloud secrets create usali-stripe-secret-key \
+  --project="${PROD_PROJECT}" --replication-policy=user-managed \
+  --locations=us-west1 --data-file=-
+
+printf '%s' "${STRIPE_WEBHOOK_SECRET}" | gcloud secrets create usali-stripe-webhook-secret \
+  --project="${PROD_PROJECT}" --replication-policy=user-managed \
+  --locations=us-west1 --data-file=-
+
+for secret in usali-stripe-secret-key usali-stripe-webhook-secret; do
+  gcloud secrets add-iam-policy-binding "${secret}" \
+    --project="${PROD_PROJECT}" \
+    --member="serviceAccount:usali-app@${PROD_PROJECT}.iam.gserviceaccount.com" \
+    --role="roles/secretmanager.secretAccessor"
+done
+```
+
+6. **Set GitHub `prod` environment variables and redeploy:**
+   - `PROD_BILLING_PROVIDER` = `stripe`
+   - `PROD_STRIPE_PRICE_ID` = `<your price_... ID>`
+   - *(Optional)* `PROD_BILLING_TRIAL_DAYS` = `30`, `PROD_BILLING_PRICE_DISPLAY` = `$39 / property / month`
+   - Re-run **Actions → Deploy prod → Run workflow** and verify `/billing` shows
+     your plan, launches Checkout with the 30-day free trial ($0 due today), and
+     syncs status immediately upon webhook delivery.
+
+---
+
+## 9. Cleanly tear down the old demo project
 
 Once `app.mandati.ai`, `auth.mandati.ai`, and `intake.mandati.ai` are verified
 end-to-end (login, multi-property config, real night-audit intake):
