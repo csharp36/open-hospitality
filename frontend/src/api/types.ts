@@ -2270,3 +2270,71 @@ export interface AiAskResponse {
   evidence: AiEvidence[]
   suggested_followups: string[]
 }
+
+// --- Consent-Gated Support Access (Sprint 3) ---------------------------------
+
+export type SupportGrantScope = 'read_only' | 'read_write'
+export type SupportGrantStatus = 'pending' | 'active' | 'expired' | 'revoked'
+
+export interface CreateSupportGrantBody {
+  scope: SupportGrantScope
+  ttl_hours: number
+  reason: string
+}
+
+export interface CreatedSupportGrant {
+  grant_id: number
+  one_time_code: string
+  org_alias: string
+  scope: SupportGrantScope
+  reason: string
+  expires_at: string
+  created_at: string
+}
+
+export interface SupportGrantItem {
+  grant_id: number
+  scope: SupportGrantScope
+  reason: string
+  created_by_username: string
+  created_at: string
+  expires_at: string
+  redeemed_at: string | null
+  redeemed_by_username: string | null
+  revoked_at: string | null
+  status: SupportGrantStatus
+}
+
+export interface SupportAuditEvent {
+  event_id: number
+  occurred_at: string
+  actor_subject: string
+  action: string
+  resource_type: string
+  resource_id: string
+}
+
+export interface SupportGrantsResponse {
+  grants: SupportGrantItem[]
+  audit_events: SupportAuditEvent[]
+}
+
+export interface RevokedSupportGrant {
+  grant_id: number
+  revoked_at: string
+  status: 'revoked'
+}
+
+export interface RedeemSupportCodeResponse {
+  support_session_token: string
+  grant_id: number
+  org_alias: string
+  org_name: string
+  scope: SupportGrantScope
+  reason: string
+  expires_at: string
+}
+
+export interface EndSupportSessionResponse {
+  ended: boolean
+}

@@ -12,18 +12,30 @@
 // The Setup link is the one nav entry whose accessible name carries data —
 // match it with { name: /^Setup/ } unless you are pinning the count.
 
-import { useEffect, useMemo, useState, type ComponentType, type SVGProps } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ComponentType,
+  type SVGProps,
+} from 'react'
 import { Link, Outlet } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { currentTheme, toggleTheme, type Theme } from './lib/theme'
 import { GlobalPropertyProvider } from './lib/GlobalPropertyProvider'
 import { useGlobalProperty } from './lib/propertyContext'
 import { AiDrawerProvider, useAiDrawer } from './lib/aiDrawerContext'
 import { hasRole } from './lib/roles'
+import {
+  clearSupportSession,
+  getSupportSession,
+  subscribeSupportSession,
+} from './lib/supportSession'
 import { badgeLabel, useChecklist, type ChecklistBadge } from './lib/useChecklist'
 import { useAuth } from './auth/authContext'
-import { getMe } from './api/client'
+import { endSupportSession, getMe } from './api/client'
 import type { Me } from './api/types'
 import AskDrawer, { type QuickJumpRoute } from './components/AskDrawer'
 import BuildStamp from './components/BuildStamp'
@@ -150,6 +162,12 @@ const SECTIONS: NavSection[] = [
       { to: '/property-config', label: 'Property config', icon: FileIcon, show: isScheduler },
       { to: '/kiosk', label: 'Kiosk', icon: KioskIcon },
       { to: '/kiosk-devices', label: 'Kiosks', icon: KioskIcon, show: isScheduler },
+      {
+        to: '/support',
+        label: 'Support access',
+        icon: CoverageIcon,
+        show: (me) => hasRole(me, 'org_admin', 'platform_support'),
+      },
     ],
   },
 ]
@@ -160,6 +178,7 @@ const ROLE_LABELS: [string, string][] = [
   ['payroll_admin', 'Payroll Admin'],
   ['accountant', 'Accountant'],
   ['department_manager', 'Dept Manager'],
+  ['platform_support', 'Platform Support'],
 ]
 
 function primaryRoleLabel(me: Me | undefined): string | null {
@@ -484,6 +503,74 @@ function AskTopBarButton() {
   )
 }
 
+function formatSupportExpiry(iso: string): string {
+  const ms = Date.parse(iso)
+  if (Number.isNaN(ms)) return iso
+  return new Date(ms).toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
+function SupportSessionBanner() {
+  const session = useSyncExternalStore(subscribeSupportSession, getSupportSession)
+  const queryClient = useQueryClient()
+  const [ending, setEnding] = useState(false)
+
+  useEffect(() => {
+    if (session === null) return
+    const remainingMs = Date.parse(session.expires_at) - Date.now()
+    if (Number.isNaN(remainingMs) || remainingMs <= 0) {
+      clearSupportSession()
+      return
+    }
+    const clampedMs = Math.min(remainingMs, 2_147_483_647)
+    const timer = window.setTimeout(() => {
+      clearSupportSession()
+      void queryClient.invalidateQueries()
+    }, clampedMs)
+    return () => window.clearTimeout(timer)
+  }, [session, queryClient])
+
+  if (session === null) return null
+
+  const scopeLabel = session.scope === 'read_only' ? 'Read-Only' : 'Read+Write'
+
+  async function handleEndSession() {
+    setEnding(true)
+    try {
+      await endSupportSession()
+    } catch {
+      // Clear tab session even if the grant was already revoked or expired.
+    } finally {
+      clearSupportSession()
+      void queryClient.invalidateQueries()
+      setEnding(false)
+    }
+  }
+
+  return (
+    <div
+      role="status"
+      aria-label="Active support session"
+      className="flex flex-wrap items-center justify-between gap-3 border-b border-warn-amber/40 bg-warn-amber-soft px-4 py-2 text-xs font-semibold text-warn-amber md:px-6 print:hidden"
+    >
+      <span className="min-w-0">
+        SUPPORT SESSION · {session.org_name} ({session.org_alias}) · {scopeLabel} · Expires{' '}
+        {formatSupportExpiry(session.expires_at)}
+      </span>
+      <button
+        type="button"
+        disabled={ending}
+        onClick={() => void handleEndSession()}
+        className="shrink-0 rounded-control border border-warn-amber/50 bg-surface-raised px-2.5 py-1 text-xs font-semibold text-ink hover:bg-surface-sunken disabled:opacity-50"
+      >
+        {ending ? 'Ending…' : 'End session'}
+      </button>
+    </div>
+  )
+}
+
 function AskDrawerHost({ quickJumpRoutes }: { quickJumpRoutes: QuickJumpRoute[] }) {
   const { isOpen, pendingPrompt, closeAskDrawer, consumePendingPrompt } = useAiDrawer()
   return (
@@ -579,6 +666,7 @@ export default function Layout() {
           )}
 
           <div className="min-w-0">
+            <SupportSessionBanner />
             <header className="flex items-center gap-3 border-b border-line bg-surface-raised px-4 py-2.5 md:px-6 print:hidden">
               <button
                 type="button"

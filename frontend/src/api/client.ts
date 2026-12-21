@@ -118,9 +118,16 @@ import type {
   PacketSection,
   PortfolioRollupResponse,
   ReportingPacketPayload,
+  CreateSupportGrantBody,
+  CreatedSupportGrant,
+  EndSupportSessionResponse,
+  RedeemSupportCodeResponse,
+  RevokedSupportGrant,
+  SupportGrantsResponse,
 } from './types'
 import { getAccessToken, login } from '../auth/oidc'
 import { orgAliasesFromToken, resolveActiveOrg } from '../auth/activeOrg'
+import { getSupportSession } from '../lib/supportSession'
 
 // THE single header seam (Pillar L decision 6): every operator request goes
 // through here, so both the bearer token AND the active-org header are set in
@@ -134,8 +141,14 @@ export async function authHeaders(base?: HeadersInit): Promise<Headers> {
   const headers = new Headers(base)
   const token = await getAccessToken()
   if (token) headers.set('Authorization', `Bearer ${token}`)
-  const active = resolveActiveOrg(orgAliasesFromToken(token))
-  if (active) headers.set('X-Active-Org', active)
+  const supportSession = getSupportSession()
+  if (supportSession) {
+    headers.set('X-Support-Grant', supportSession.token)
+    headers.set('X-Active-Org', supportSession.org_alias)
+  } else {
+    const active = resolveActiveOrg(orgAliasesFromToken(token))
+    if (active) headers.set('X-Active-Org', active)
+  }
   return headers
 }
 
@@ -2046,4 +2059,54 @@ export async function postAiAsk(body: AiAskRequest): Promise<AiAskResponse> {
   if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
   if (!res.ok) await raiseApiError(res)
   return res.json() as Promise<AiAskResponse>
+}
+
+// --- Consent-Gated Support Access (Sprint 3) ---------------------------------
+
+export function getSupportGrants(): Promise<SupportGrantsResponse> {
+  return getJson('/api/support/grants')
+}
+
+export async function createSupportGrant(
+  body: CreateSupportGrantBody,
+): Promise<CreatedSupportGrant> {
+  const res = await fetch('/api/support/grants', {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<CreatedSupportGrant>
+}
+
+export async function revokeSupportGrant(grantId: number): Promise<RevokedSupportGrant> {
+  const res = await fetch(`/api/support/grants/${grantId}/revoke`, {
+    method: 'POST',
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<RevokedSupportGrant>
+}
+
+export async function redeemSupportCode(code: string): Promise<RedeemSupportCodeResponse> {
+  const res = await fetch('/api/support/redeem', {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ code }),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<RedeemSupportCodeResponse>
+}
+
+export async function endSupportSession(): Promise<EndSupportSessionResponse> {
+  const res = await fetch('/api/support/end', {
+    method: 'POST',
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<EndSupportSessionResponse>
 }

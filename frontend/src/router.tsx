@@ -40,6 +40,7 @@ import ArApPage from './pages/ArApPage'
 import PortfolioPage from './pages/PortfolioPage'
 import BridgePage from './pages/BridgePage'
 import NotificationsPage from './pages/NotificationsPage'
+import SupportPage from './pages/SupportPage'
 import RouteErrorCard from './components/RouteErrorCard'
 import { CallbackPage, RootShell } from './RootShell'
 
@@ -339,6 +340,12 @@ const notificationsRoute = createRoute({
   component: NotificationsPage,
 })
 
+const supportRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/support',
+  component: SupportPage,
+})
+
 const childRoutes = [
   callbackRoute,
   entryRoute,
@@ -362,6 +369,7 @@ const childRoutes = [
   portfolioRoute,
   bridgeRoute,
   notificationsRoute,
+  supportRoute,
   performanceRoute,
   payrollRoute,
   payrollDashboardRoute,
