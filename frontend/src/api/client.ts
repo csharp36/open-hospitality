@@ -22,6 +22,9 @@ import type {
   BankReconciliation,
   BankSyncResponse,
   BankTransaction,
+  BillingCheckoutResponse,
+  BillingPortalResponse,
+  BillingStatus,
   BudgetVarianceResponse,
   BudgetVersionDetail,
   BudgetVersionsResponse,
@@ -2109,4 +2112,30 @@ export async function endSupportSession(): Promise<EndSupportSessionResponse> {
   if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
   if (!res.ok) await raiseApiError(res)
   return res.json() as Promise<EndSupportSessionResponse>
+}
+
+// --- Self-Serve Stripe Billing (Sprint 4 / OH-19) ----------------------------
+
+export function getBillingStatus(): Promise<BillingStatus> {
+  return getJson('/api/billing/status')
+}
+
+export async function createBillingCheckout(): Promise<BillingCheckoutResponse> {
+  const res = await fetch('/api/billing/checkout', {
+    method: 'POST',
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<BillingCheckoutResponse>
+}
+
+export async function createBillingPortal(): Promise<BillingPortalResponse> {
+  const res = await fetch('/api/billing/portal', {
+    method: 'POST',
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<BillingPortalResponse>
 }

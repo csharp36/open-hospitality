@@ -135,6 +135,7 @@ function SignupFlow({
   const [result, setResult] = useState<{
     supported: boolean
     pmsName: string
+    checkoutUrl: string | null
   } | null>(null)
 
   async function sendCode() {
@@ -211,7 +212,12 @@ function SignupFlow({
         />
       )}
       {step === 'done' && result && (
-        <DoneStep email={email} supported={result.supported} pmsName={result.pmsName} />
+        <DoneStep
+          email={email}
+          supported={result.supported}
+          pmsName={result.pmsName}
+          checkoutUrl={result.checkoutUrl}
+        />
       )}
     </div>
   )
@@ -224,11 +230,14 @@ function DoneStep({
   email,
   supported,
   pmsName,
+  checkoutUrl,
 }: {
   email: string
   supported: boolean
   pmsName: string
+  checkoutUrl: string | null
 }) {
+  const hasCheckout = Boolean(checkoutUrl && checkoutUrl.trim().length > 0)
   return (
     <div role="status" className="mt-6 space-y-4 text-center">
       {supported ? (
@@ -241,10 +250,29 @@ function DoneStep({
           logged it and will email {email} when it&apos;s live.
         </p>
       )}
+      {hasCheckout && checkoutUrl !== null && (
+        <div className="space-y-3 rounded-card border border-accent/30 bg-accent-soft/40 p-4 text-left">
+          <p className="text-sm leading-relaxed text-ink">
+            Add your payment method to start your 30-day free trial — $0.00 due today,
+            auto-converts on day 31. Have a founder or pilot promo code? You can enter it on the
+            Stripe Checkout screen.
+          </p>
+          <a
+            href={checkoutUrl}
+            className="block w-full rounded-control bg-accent px-3 py-2 text-center text-sm font-medium text-accent-contrast hover:opacity-95"
+          >
+            Continue to Stripe Checkout ($0 due today)
+          </a>
+        </div>
+      )}
       <button
         type="button"
         onClick={() => void login(email)}
-        className="w-full rounded-control bg-accent px-3 py-2 text-sm font-medium text-accent-contrast disabled:opacity-50"
+        className={
+          hasCheckout
+            ? 'w-full rounded-control border border-line-strong bg-surface-raised px-3 py-2 text-sm font-medium text-ink hover:bg-surface-sunken disabled:opacity-50'
+            : 'w-full rounded-control bg-accent px-3 py-2 text-sm font-medium text-accent-contrast disabled:opacity-50'
+        }
       >
         Go to your workspace
       </button>
@@ -263,7 +291,7 @@ function DetailsStep({
   token: string
   cell: string
   isPasswordless: boolean
-  onDone: (r: { supported: boolean; pmsName: string }) => void
+  onDone: (r: { supported: boolean; pmsName: string; checkoutUrl: string | null }) => void
 }) {
   const [otp, setOtp] = useState('')
   const [workspaceName, setWorkspaceName] = useState('')
@@ -342,7 +370,9 @@ function DetailsStep({
         pms === 'other'
           ? pmsOther
           : (SUPPORTED_PMS.find((o) => o.value === pms)?.label ?? pms)
-      onDone({ supported: res.pms_supported, pmsName })
+      const checkoutUrl =
+        res.checkout_url && res.checkout_url.trim().length > 0 ? res.checkout_url : null
+      onDone({ supported: res.pms_supported, pmsName, checkoutUrl })
     } catch (e) {
       const status = e instanceof SignupError ? e.status : 0
       // The code is single-use and `otp.verify` DELETES it the moment it

@@ -42,6 +42,7 @@ export interface CompletePayload {
 export interface CompleteResult {
   org_alias: string
   pms_supported: boolean
+  checkout_url?: string | null
 }
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' }

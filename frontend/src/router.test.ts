@@ -12,6 +12,7 @@ import { isServedPath } from './router'
  * which is how /integrations shipped on the checklist before it was a route.
  */
 const CHECKLIST_ROUTES = [
+  '/billing',
   '/employees',
   '/integrations',
   '/property-config',

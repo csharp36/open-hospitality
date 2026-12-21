@@ -282,6 +282,35 @@ describe('SignupPage — success + handoff', () => {
     await userEvent.click(screen.getByRole('button', { name: /go to your workspace/i }))
     expect(login).toHaveBeenCalledWith('owner@hotel.test')
   })
+
+  it('shows card-on-file Stripe Checkout handoff when checkout_url is returned alongside workspace sign-in', async () => {
+    vi.mocked(getInvite).mockResolvedValue('owner@hotel.test')
+    vi.mocked(requestOtp).mockResolvedValue(undefined)
+    vi.mocked(completeSignup).mockResolvedValue({
+      org_alias: 'sunset-group',
+      pms_supported: true,
+      checkout_url: 'https://checkout.stripe.com/c/pay/cs_test_123',
+    })
+    renderSignup()
+    await userEvent.type(await screen.findByLabelText(/mobile/i), '+15550000000')
+    await userEvent.click(screen.getByRole('button', { name: /send code/i }))
+    await screen.findByLabelText(/verification code/i)
+    await fillValidDetails()
+    await userEvent.click(screen.getByRole('button', { name: /create workspace/i }))
+
+    expect(await screen.findByText(/30-day free trial/i)).toBeInTheDocument()
+    expect(screen.getByText(/\$0\.00 due today/i)).toBeInTheDocument()
+    expect(screen.getByText(/founder or pilot promo code/i)).toBeInTheDocument()
+
+    const checkoutLink = screen.getByRole('link', {
+      name: /Continue to Stripe Checkout \(\$0 due today\)/i,
+    })
+    expect(checkoutLink).toHaveAttribute('href', 'https://checkout.stripe.com/c/pay/cs_test_123')
+
+    // Secondary sign-in CTA stays available so users aren't trapped.
+    await userEvent.click(screen.getByRole('button', { name: /go to your workspace/i }))
+    expect(login).toHaveBeenCalledWith('owner@hotel.test')
+  })
 })
 
 // Fill the details step with valid values, applying per-field overrides so a

@@ -2338,3 +2338,38 @@ export interface RedeemSupportCodeResponse {
 export interface EndSupportSessionResponse {
   ended: boolean
 }
+
+// --- Self-Serve Stripe Billing (Sprint 4 / OH-19) ----------------------------
+
+export type BillingSubscriptionStatus =
+  | 'not_started'
+  | 'incomplete'
+  | 'trialing'
+  | 'active'
+  | 'past_due'
+  | 'canceled'
+
+export type BillingStatus = {
+  configured: boolean
+  provider: 'none' | 'mock' | 'stripe'
+  status: BillingSubscriptionStatus
+  plan_code: string
+  price_display: string
+  trial_days: number
+  property_count: number
+  property_seats: number
+  trial_ends_at: string | null
+  current_period_end: string | null
+  cancel_at_period_end: boolean
+  has_customer: boolean
+  has_subscription: boolean
+}
+
+export type BillingCheckoutResponse = {
+  checkout_url: string
+  session_id: string
+}
+
+export type BillingPortalResponse = {
+  portal_url: string
+}

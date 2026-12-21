@@ -41,6 +41,7 @@ import PortfolioPage from './pages/PortfolioPage'
 import BridgePage from './pages/BridgePage'
 import NotificationsPage from './pages/NotificationsPage'
 import SupportPage from './pages/SupportPage'
+import BillingPage from './pages/BillingPage'
 import RouteErrorCard from './components/RouteErrorCard'
 import { CallbackPage, RootShell } from './RootShell'
 
@@ -346,6 +347,22 @@ const supportRoute = createRoute({
   component: SupportPage,
 })
 
+export type BillingSearch = {
+  checkout?: 'success' | 'canceled'
+}
+
+const billingRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/billing',
+  component: BillingPage,
+  validateSearch: (search: Record<string, unknown>): BillingSearch => ({
+    checkout:
+      search.checkout === 'success' || search.checkout === 'canceled'
+        ? search.checkout
+        : undefined,
+  }),
+})
+
 const childRoutes = [
   callbackRoute,
   entryRoute,
@@ -370,6 +387,7 @@ const childRoutes = [
   bridgeRoute,
   notificationsRoute,
   supportRoute,
+  billingRoute,
   performanceRoute,
   payrollRoute,
   payrollDashboardRoute,

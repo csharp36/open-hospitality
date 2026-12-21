@@ -158,6 +158,7 @@ const SECTIONS: NavSection[] = [
       { to: '/coverage', label: 'Coverage', icon: CoverageIcon },
       { to: '/qbo', label: 'QBO', icon: SyncIcon },
       { to: '/integrations', label: 'Integrations', icon: SyncIcon, show: isOrgAdmin },
+      { to: '/billing', label: 'Billing', icon: WalletIcon, show: isOrgAdmin },
       { to: '/notifications', label: 'Notifications', icon: BellIcon },
       { to: '/property-config', label: 'Property config', icon: FileIcon, show: isScheduler },
       { to: '/kiosk', label: 'Kiosk', icon: KioskIcon },
