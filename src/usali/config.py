@@ -216,6 +216,11 @@ class Settings(BaseSettings):
     # SoftwareOpener for local/test only. `pii_hpke_private_key` is base64(PKCS8).
     pii_hpke_key_id: str = "dev-1"
     pii_hpke_private_key: str = ""  # set by the test/dev bootstrap; empty in prod
+    # Production deployments without payroll/sealed PII enabled set
+    # USALI_PII_OPENER_MODE=disabled to install a fail-closed DisabledOpener
+    # (zero private keys loaded; refuses all PII seal/open calls). Default
+    # "required" keeps the startup fail-fast refusal in prod until an HSM exists.
+    pii_opener_mode: Literal["required", "disabled"] = "required"
 
     # Notification/OTP delivery seam (Track B/B1, D-B6). "console" logs the
     # link/code and sends nothing (dev default); "smtp" is the B2 email adapter

@@ -108,6 +108,7 @@ AUTH_URL="$(gcloud run services describe usali-auth --project "${PROJECT}" \
 #   - USALI_CRM_PROVIDER= (empty) disables unconfigured CRM demand adapters.
 COMMON_ENV="USALI_ENV=prod"
 COMMON_ENV+=",USALI_AUTH_MODE=passwordless"
+COMMON_ENV+=",USALI_PII_OPENER_MODE=disabled"
 COMMON_ENV+=",USALI_PII_HPKE_KEY_ID=cloud-prod-1"
 COMMON_ENV+=",CLOUDSQL_INSTANCE=${CLOUDSQL}"
 COMMON_ENV+=",USALI_PHOTO_STORE_GCS_BUCKET=${BUCKET}"

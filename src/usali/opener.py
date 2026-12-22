@@ -56,6 +56,31 @@ class Opener(Protocol):
     ) -> SealedEnvelope: ...
 
 
+class DisabledOpener:
+    """Fail-closed Opener for production deployments without payroll PII enabled.
+
+    Never holds or loads any HPKE private key; every seal/open/reseal call
+    refuses loudly so accounting/OPERA/AI deployments can run with USALI_ENV=prod
+    while payroll PII remains honestly off until an HSM Opener is provisioned.
+    """
+
+    _MSG = (
+        "sealed PII vault is disabled in this deployment "
+        "(USALI_PII_OPENER_MODE=disabled); configure an HSM-backed Opener before enabling payroll PII"
+    )
+
+    def public_key(self, key_id: str | None = None) -> RecipientKey:
+        raise RuntimeError(self._MSG)
+
+    def open(self, envelope: SealedEnvelope, *, aad: bytes) -> bytes:
+        raise RuntimeError(self._MSG)
+
+    def reseal(
+        self, envelope: SealedEnvelope, recipient_public_key: bytes, *, aad: bytes
+    ) -> SealedEnvelope:
+        raise RuntimeError(self._MSG)
+
+
 def _pub_bytes(private: ec.EllipticCurvePrivateKey) -> bytes:
     return private.public_key().public_bytes(
         Encoding.X962, PublicFormat.UncompressedPoint

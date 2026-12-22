@@ -53,7 +53,7 @@ from usali.kiosk import admin_router as kiosk_admin_router
 from usali.kiosk import kiosk_router
 from usali.llm_provider import LLMProvider, llm_provider_from_settings
 from usali.notifications import Notifier, notifier_from_settings
-from usali.opener import Opener, SoftwareOpener
+from usali.opener import DisabledOpener, Opener, SoftwareOpener
 from usali.otp import OtpService
 from usali.payroll_run_api import router as payroll_run_router
 from usali.photo_store import PhotoStore, photo_store_from_settings
@@ -213,6 +213,10 @@ def _face_engine_from_settings() -> FaceEmbedder:
 
 
 def _opener_from_settings(settings: Settings) -> Opener:
+    # Accounting-only / non-payroll production deployments explicitly opt into
+    # DisabledOpener (zero keys loaded; every PII call fails closed loudly).
+    if settings.pii_opener_mode == "disabled":
+        return DisabledOpener()
     # Production requires an HSM-backed Opener; C1 does not build one (a deploy-
     # time drop-in against the Protocol, like S3PhotoStore). Refuse to fall back
     # to an in-process private key in prod.
