@@ -110,12 +110,12 @@ if [[ "${ENABLE_CMEK}" == "true" ]]; then
 
   SQL_SA="$(gcloud beta services identity create \
     --service=sqladmin.googleapis.com --project="${PROJECT}" \
-    --format='value(email)')"
+    --format='value(email)' 2>/dev/null | tail -n 1)"
   if [[ -z "${SQL_SA}" ]]; then
     PROJECT_NUMBER="$(gcloud projects describe "${PROJECT}" --format='value(projectNumber)')"
     SQL_SA="service-${PROJECT_NUMBER}@gcp-sa-cloud-sql.iam.gserviceaccount.com"
   fi
-  GCS_SA="$(gcloud storage service-agent --project="${PROJECT}")"
+  GCS_SA="$(gcloud storage service-agent --project="${PROJECT}" 2>/dev/null | tail -n 1)"
 
   for sa in "${SQL_SA}" "${GCS_SA}"; do
     bind kms keys add-iam-policy-binding "${KMS_KEY_NAME}" \
@@ -143,8 +143,10 @@ SQL_CREATE_ARGS=(
   --tier=db-f1-micro --region="${REGION}"
   --storage-type=HDD --storage-size=10
   --availability-type=zonal
-  --no-assign-ip
+  --assign-ip
+  --ssl-mode=ENCRYPTED_ONLY
   --no-storage-auto-increase
+  --quiet
 )
 if [[ "${ENV_MODE}" == "prod" ]]; then
   SQL_CREATE_ARGS+=(--backup-start-time=09:00 --retained-backups-count=14)
@@ -155,12 +157,12 @@ fi
 gcloud sql instances describe "${SQL_INSTANCE}" \
   --project "${PROJECT}" >/dev/null 2>&1 ||
   gcloud sql instances create "${SQL_INSTANCE}" "${SQL_CREATE_ARGS[@]}"
-    # --no-assign-ip (K7): the app reaches the DB through the Cloud SQL
-    # Auth Proxy sidecar via the instance connection name, never a public
-    # IP — so no public IP is the right surface (defense in depth; no
-    # cost change). --no-storage-auto-increase (K7): a 10 GB HDD that
-    # fills should fail LOUDLY rather than silently growing storage that
-    # Cloud SQL can never shrink back (irreversible spend).
+    # --assign-ip with ZERO --authorized-networks + --ssl-mode=ENCRYPTED_ONLY:
+    # GCP requires at least one connectivity mode (Public IP without VPC peering),
+    # and with zero authorized networks no external IP can connect directly —
+    # only IAM-authenticated Cloud SQL Auth Proxy over TLS reaches Postgres.
+    # --no-storage-auto-increase (K7): a 10 GB HDD that fills fails loudly
+    # rather than silently growing irreversible storage spend.
 
 for db in usali keycloak; do
   gcloud sql databases describe "${db}" --instance="${SQL_INSTANCE}" \
