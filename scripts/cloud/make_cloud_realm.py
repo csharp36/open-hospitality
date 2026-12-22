@@ -178,7 +178,6 @@ def transform(
         cloud["webAuthnPolicyPasswordlessSignatureAlgorithms"] = ["ES256", "RS256"]
         cloud["webAuthnPolicyPasswordlessUserVerificationRequirement"] = "required"
         cloud["webAuthnPolicyPasswordlessRequireResidentKey"] = "Yes"
-        cloud["webAuthnPolicyPasswordlessPasskeysEnabled"] = True
 
         cloud["requiredActions"] = _ensure_passkey_required_action(
             cloud.get("requiredActions")

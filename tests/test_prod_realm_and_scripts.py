@@ -115,7 +115,8 @@ def test_make_cloud_realm_prod_passwordless_flow_and_passkey_policy() -> None:
     ]
     assert prod_realm["webAuthnPolicyPasswordlessUserVerificationRequirement"] == "required"
     assert prod_realm["webAuthnPolicyPasswordlessRequireResidentKey"] == "Yes"
-    assert prod_realm["webAuthnPolicyPasswordlessPasskeysEnabled"] is True
+    # Keycloak 26.0 rejects unknown RealmRepresentation fields on import.
+    assert "webAuthnPolicyPasswordlessPasskeysEnabled" not in prod_realm
 
     # Required action enables passkey registration without forcing on first login.
     actions = {a["alias"]: a for a in prod_realm["requiredActions"]}
