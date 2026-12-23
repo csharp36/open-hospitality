@@ -181,8 +181,8 @@ export interface StagedTxn {
 export interface PropertyInfo {
   property_id: string
   pms_source: string
-  first_date: string
-  last_date: string
+  first_date: string | null
+  last_date: string | null
   // Registry display name (e.g. "HOLIDAY INN & SUITES SAN JOSE"); null when
   // the id has facts but no registry row.
   name: string | null

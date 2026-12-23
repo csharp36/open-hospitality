@@ -312,7 +312,23 @@ def test_create_property_cross_org_isolation(
     assert client.get("/api/properties/ORG1_P2/config", headers=h2).status_code == 403
     assert client.get("/api/properties/ORG2_P2/config", headers=h1).status_code == 403
 
-    # Each org CAN read its own newly created property
+    # Each org CAN read its own newly created property AND sees it immediately
+    # in GET /api/properties on Day 0 (before any night-audit facts exist).
+    list1 = client.get("/api/properties", headers=h1)
+    assert list1.status_code == 200, list1.text
+    by_id_1 = {p["property_id"]: p for p in list1.json()}
+    assert "ORG1_P2" in by_id_1 and "ORG2_P2" not in by_id_1
+    assert by_id_1["ORG1_P2"]["first_date"] is None
+    assert by_id_1["ORG1_P2"]["last_date"] is None
+    assert by_id_1["ORG1_P2"]["name"] == "Org One Second Hotel"
+
+    list2 = client.get("/api/properties", headers=h2)
+    assert list2.status_code == 200, list2.text
+    by_id_2 = {p["property_id"]: p for p in list2.json()}
+    assert "ORG2_P2" in by_id_2 and "ORG1_P2" not in by_id_2
+    assert by_id_2["ORG2_P2"]["first_date"] is None
+    assert by_id_2["ORG2_P2"]["last_date"] is None
+
     c1 = client.get("/api/properties/ORG1_P2/config", headers=h1)
     assert c1.status_code == 200
     assert c1.json()["inventory"][0]["total_rooms"] == 80

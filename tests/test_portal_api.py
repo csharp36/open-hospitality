@@ -81,12 +81,18 @@ def test_properties_endpoint(client):
     r = client.get("/api/properties")
     assert r.status_code == 200, r.text
     props = r.json()
-    assert {(p["property_id"], p["pms_source"]) for p in props} == {
-        ("HISJ", "OPERA"),
-        ("SSSJ", "AUTOCLERK"),
-    }
-    hisj = next(p for p in props if p["property_id"] == "HISJ")
-    assert hisj["first_date"] == hisj["last_date"] == "2026-07-07"
+    by_id = {p["property_id"]: p for p in props}
+    # Fact-backed properties carry their promoted date windows.
+    assert by_id["HISJ"]["pms_source"] == "OPERA"
+    assert by_id["HISJ"]["first_date"] == by_id["HISJ"]["last_date"] == "2026-07-07"
+    assert by_id["SSSJ"]["pms_source"] == "AUTOCLERK"
+    assert by_id["SSSJ"]["first_date"] == by_id["SSSJ"]["last_date"] == "2026-07-07"
+    # Registered properties with zero facts yet still appear so operators can
+    # select them on Day 0 (mint email intake, configure rooms, upload first PDF).
+    assert by_id["STDEMO"]["pms_source"] == "CHOICEADVANTAGE"
+    assert by_id["STDEMO"]["first_date"] is None and by_id["STDEMO"]["last_date"] is None
+    assert by_id["HKDEMO"]["pms_source"] == "HOTELKEY"
+    assert by_id["HKDEMO"]["first_date"] is None and by_id["HKDEMO"]["last_date"] is None
 
 
 def test_properties_endpoint_empty_database(bare_client):

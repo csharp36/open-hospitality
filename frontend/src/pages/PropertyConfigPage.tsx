@@ -9,6 +9,7 @@ import {
 } from '../api/client'
 import {
   OOO_REASONS, type CreatePropertyRequest, type CreatePropertyResponse, type FiscalConfig,
+  type PropertyInfo,
 } from '../api/types'
 import { useGlobalProperty } from '../lib/propertyContext'
 import { hasRole } from '../lib/roles'
@@ -132,6 +133,20 @@ export default function PropertyConfigPage() {
         <AddPropertyModal
           onClose={() => setAddOpen(false)}
           onCreated={(created) => {
+            qc.setQueryData<PropertyInfo[]>(['properties'], (prev) => {
+              const list = prev ?? []
+              if (list.some((p) => p.property_id === created.property_id)) return list
+              return [
+                ...list,
+                {
+                  property_id: created.property_id,
+                  pms_source: created.pms_source,
+                  first_date: null,
+                  last_date: null,
+                  name: created.name,
+                },
+              ].sort((a, b) => a.property_id.localeCompare(b.property_id))
+            })
             void qc.invalidateQueries({ queryKey: ['properties'] })
             setProperty(created.property_id)
             setAddOpen(false)

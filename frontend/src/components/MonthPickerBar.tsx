@@ -23,7 +23,9 @@ export default function MonthPickerBar({
   month,
   onMonthChange,
 }: MonthPickerBarProps) {
-  const months = selected !== undefined ? monthRange(selected.first_date, selected.last_date) : []
+  const hasData =
+    selected !== undefined && selected.first_date !== null && selected.last_date !== null
+  const months = hasData ? monthRange(selected.first_date!, selected.last_date!) : []
 
   return (
     // Card chrome (surface, border, radius, shadow) comes from the Card the
@@ -35,7 +37,7 @@ export default function MonthPickerBar({
         <select
           className={controlClass}
           value={month ?? ''}
-          disabled={selected === undefined}
+          disabled={!hasData}
           onChange={(e) => onMonthChange(e.target.value)}
         >
           <option value="" disabled>
@@ -51,7 +53,9 @@ export default function MonthPickerBar({
 
       {selected !== undefined && (
         <p className="pb-1.5 text-xs text-ink-muted">
-          Data available {selected.first_date} – {selected.last_date}
+          {hasData
+            ? `Data available ${selected.first_date} – ${selected.last_date}`
+            : 'No night-audit data uploaded yet.'}
         </p>
       )}
     </div>

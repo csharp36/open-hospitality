@@ -334,8 +334,8 @@ class StagedTxnModel(BaseModel):
 class PropertyInfoModel(BaseModel):
     property_id: str
     pms_source: str
-    first_date: date
-    last_date: date
+    first_date: date | None = None
+    last_date: date | None = None
     # Display name from the property registry; None when the id has facts but
     # no registry row (possible in tests seeded without seed-properties).
     name: str | None = None
@@ -745,20 +745,42 @@ router = APIRouter(prefix="/api")
 def properties(
     session: SessionDep, principal: Principal = Depends(require_operator)
 ) -> list[PropertyInfoModel]:
-    """Property picker bootstrap: every IN-SCOPE property with its date window."""
+    """Property picker bootstrap: every IN-SCOPE property (registered or fact-backed)
+    with its promoted data window (None when no night-audit facts have landed yet)."""
     scope = resolve_scope(principal, session)
-    names = {row.property_id: row.name for row in session.query(Property).all()}
-    return [
-        PropertyInfoModel(
+    registry_rows = session.query(Property).all()
+    names = {row.property_id: row.name for row in registry_rows}
+    by_key: dict[tuple[str, str], PropertyInfoModel] = {}
+    seen_ids: set[str] = set()
+
+    for p in reporting.list_properties(session):
+        if not scope.allows_property(p.property_id):
+            continue
+        by_key[(p.property_id, p.pms_source)] = PropertyInfoModel(
             property_id=p.property_id,
             pms_source=p.pms_source,
             first_date=p.first_date,
             last_date=p.last_date,
             name=names.get(p.property_id),
         )
-        for p in reporting.list_properties(session)
-        if scope.allows_property(p.property_id)
-    ]
+        seen_ids.add(p.property_id)
+
+    # Newly registered properties (from /signup or POST /api/properties) have no
+    # promoted facts until their first night audit lands. Include them so the
+    # global property selector, /property-config email intake minting, and
+    # manual night-audit upload work immediately on Day 0.
+    for row in registry_rows:
+        if row.property_id in seen_ids or not scope.allows_property(row.property_id):
+            continue
+        by_key[(row.property_id, row.pms_source)] = PropertyInfoModel(
+            property_id=row.property_id,
+            pms_source=row.pms_source,
+            first_date=None,
+            last_date=None,
+            name=row.name,
+        )
+
+    return [by_key[k] for k in sorted(by_key)]
 
 
 @router.get("/sos", dependencies=[Depends(require_property_access)])

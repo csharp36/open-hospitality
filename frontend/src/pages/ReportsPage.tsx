@@ -85,15 +85,16 @@ export default function ReportsPage() {
             <p className="text-sm font-medium text-ink">Pick a month to view the pack.</p>
             {selected !== undefined && (
               <p className="mt-0.5 text-xs text-ink-muted">
-                Available for {selected.property_id}: {selected.first_date.slice(0, 7)} to{' '}
-                {selected.last_date.slice(0, 7)}.
+                {selected.first_date !== null && selected.last_date !== null
+                  ? `Available for ${selected.property_id}: ${selected.first_date.slice(0, 7)} to ${selected.last_date.slice(0, 7)}.`
+                  : `No night-audit data uploaded yet for ${selected.property_id}.`}
               </p>
             )}
           </div>
-          {selected !== undefined && (
+          {selected !== undefined && selected.last_date !== null && (
             <button
               type="button"
-              onClick={() => updateSearch({ month: selected.last_date.slice(0, 7) })}
+              onClick={() => updateSearch({ month: selected.last_date!.slice(0, 7) })}
               className="rounded-control bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-contrast transition-opacity hover:opacity-90"
             >
               Load latest ({selected.last_date.slice(0, 7)})

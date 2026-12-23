@@ -39,7 +39,7 @@ export default function PortfolioPage() {
 
   // Default range derived from the widest available date span across properties.
   const latestEnd = properties.reduce(
-    (acc, p) => (acc === '' || p.last_date > acc ? p.last_date : acc),
+    (acc, p) => (p.last_date !== null && (acc === '' || p.last_date > acc) ? p.last_date : acc),
     '',
   )
   const defaultFrom = latestEnd ? `${latestEnd.slice(0, 7)}-01` : ''

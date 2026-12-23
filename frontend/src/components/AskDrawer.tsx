@@ -220,7 +220,7 @@ export default function AskDrawer({
       postAiAsk({
         question: vars.question,
         property_id: property,
-        as_of_date: selected?.last_date,
+        as_of_date: selected?.last_date ?? undefined,
         history: vars.history,
       }),
     onSuccess: (response) => {

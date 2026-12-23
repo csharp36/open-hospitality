@@ -76,7 +76,12 @@ export default function PerformancePage() {
   // data range alone seeds the default; nothing is latched, so a later
   // success re-derives the clamp in that render.
   let derived: { from: string; to: string } | undefined
-  if (selected !== undefined && (nightAudit.data !== undefined || nightAudit.isError)) {
+  if (
+    selected !== undefined &&
+    selected.first_date !== null &&
+    selected.last_date !== null &&
+    (nightAudit.data !== undefined || nightAudit.isError)
+  ) {
     const closedThrough = nightAudit.data?.closed_through
     const end =
       closedThrough !== undefined && closedThrough < selected.last_date
@@ -120,8 +125,8 @@ export default function PerformancePage() {
               type="date"
               className={controlClass}
               value={from}
-              min={selected?.first_date}
-              max={selected?.last_date}
+              min={selected?.first_date ?? undefined}
+              max={selected?.last_date ?? undefined}
               aria-label="From"
               onChange={(e) => {
                 if (property !== undefined) setOverride({ key: property, from: e.target.value, to })
@@ -134,8 +139,8 @@ export default function PerformancePage() {
               type="date"
               className={controlClass}
               value={to}
-              min={selected?.first_date}
-              max={selected?.last_date}
+              min={selected?.first_date ?? undefined}
+              max={selected?.last_date ?? undefined}
               aria-label="To"
               onChange={(e) => {
                 if (property !== undefined) setOverride({ key: property, from, to: e.target.value })
@@ -144,7 +149,9 @@ export default function PerformancePage() {
           </label>
           {selected !== undefined && (
             <p className="pb-1.5 text-xs text-ink-muted">
-              Data available {selected.first_date} – {selected.last_date}
+              {selected.first_date !== null && selected.last_date !== null
+                ? `Data available ${selected.first_date} – ${selected.last_date}`
+                : 'No night-audit data uploaded yet.'}
             </p>
           )}
         </form>

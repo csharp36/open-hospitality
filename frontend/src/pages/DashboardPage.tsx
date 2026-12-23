@@ -673,7 +673,7 @@ export default function DashboardPage() {
   // Default to the property's latest available business date so first load
   // lands directly on live numbers instead of an empty "today".
   const date = pickedDate ?? selected?.last_date ?? todayIso()
-  const isLatestClosed = selected !== undefined && date === selected.last_date
+  const isLatestClosed = selected?.last_date != null && date === selected.last_date
 
   const ready = property !== undefined
 
@@ -762,7 +762,9 @@ export default function DashboardPage() {
       title={
         selected === undefined
           ? undefined
-          : `Data available ${selected.first_date} – ${selected.last_date}`
+          : selected.first_date !== null && selected.last_date !== null
+            ? `Data available ${selected.first_date} – ${selected.last_date}`
+            : 'No night-audit data uploaded yet'
       }
       className={controlClass}
       value={date}
@@ -853,13 +855,15 @@ export default function DashboardPage() {
             No data for <span className="font-semibold text-ink">{date}</span>
             {selected === undefined
               ? '.'
-              : ` — data available ${selected.first_date} to ${selected.last_date}.`}
+              : selected.first_date !== null && selected.last_date !== null
+                ? ` — data available ${selected.first_date} to ${selected.last_date}.`
+                : ' — no night-audit data uploaded yet.'}
           </p>
-          {selected !== undefined && (
+          {selected !== undefined && selected.last_date !== null && (
             <button
               type="button"
               className="rounded-lg bg-accent px-3 py-1.5 text-sm font-semibold text-accent-contrast hover:opacity-90"
-              onClick={() => setPickedDate(selected.last_date)}
+              onClick={() => setPickedDate(selected.last_date!)}
             >
               Jump to latest data
             </button>

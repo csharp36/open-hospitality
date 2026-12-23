@@ -257,4 +257,28 @@ describe('PropertyConfigPage', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('dialog', { name: /add property/i })).toBeNull()
   })
+
+  it('selects a newly registered zero-fact property and mounts night-audit email intake', async () => {
+    vi.mocked(getProperties).mockResolvedValue([
+      {
+        property_id: 'NEWHTL',
+        pms_source: 'OPERA',
+        first_date: null,
+        last_date: null,
+        name: 'New Pilot Hotel',
+      },
+    ])
+    vi.mocked(getPropertyConfig).mockResolvedValue({
+      property_id: 'NEWHTL',
+      inventory: [],
+      out_of_order: [],
+      fiscal_calendar: null,
+      crm_ref: null,
+    })
+
+    renderPage()
+
+    expect(await screen.findByRole('region', { name: 'night-audit email' })).toBeInTheDocument()
+    expect(screen.queryByText(/no property selected yet/i)).toBeNull()
+  })
 })

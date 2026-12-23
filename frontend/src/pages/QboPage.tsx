@@ -142,7 +142,10 @@ export default function QboPage() {
   }
 
   const windowDates =
-    selected !== undefined && search.month !== undefined
+    selected !== undefined &&
+    selected.first_date !== null &&
+    selected.last_date !== null &&
+    search.month !== undefined
       ? datesInMonth(search.month, selected.first_date, selected.last_date)
       : []
   const dates = [...new Set([...windowDates, ...latestByDate.keys()])].sort()

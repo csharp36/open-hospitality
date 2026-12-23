@@ -133,21 +133,24 @@ export default function SosPage() {
             </p>
             {selected !== undefined && (
               <p className="mt-0.5 text-xs text-ink-muted">
-                Available for {selected.property_id}: {selected.first_date} to {selected.last_date}.
+                {selected.first_date !== null && selected.last_date !== null
+                  ? `Available for ${selected.property_id}: ${selected.first_date} to ${selected.last_date}.`
+                  : `No night-audit data uploaded yet for ${selected.property_id}.`}
               </p>
             )}
           </div>
-          {selected !== undefined && (
+          {selected !== undefined && selected.first_date !== null && selected.last_date !== null && (
             <button
               type="button"
               onClick={() => {
+                const firstDate = selected.first_date!
+                const lastDate = selected.last_date!
                 if (mode === 'single') {
-                  updateSearch({ date: selected.last_date, from: undefined, to: undefined })
+                  updateSearch({ date: lastDate, from: undefined, to: undefined })
                 } else {
-                  const monthStart = `${selected.last_date.slice(0, 7)}-01`
-                  const fromDate =
-                    selected.first_date > monthStart ? selected.first_date : monthStart
-                  updateSearch({ date: undefined, from: fromDate, to: selected.last_date })
+                  const monthStart = `${lastDate.slice(0, 7)}-01`
+                  const fromDate = firstDate > monthStart ? firstDate : monthStart
+                  updateSearch({ date: undefined, from: fromDate, to: lastDate })
                 }
               }}
               className="rounded-control bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-contrast transition-opacity hover:opacity-90"

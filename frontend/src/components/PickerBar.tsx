@@ -69,8 +69,8 @@ export default function PickerBar({
             type="date"
             className={controlClass}
             value={date ?? ''}
-            min={selected?.first_date}
-            max={selected?.last_date}
+            min={selected?.first_date ?? undefined}
+            max={selected?.last_date ?? undefined}
             disabled={selected === undefined}
             onChange={(e) => onDateChange(e.target.value)}
           />
@@ -83,8 +83,8 @@ export default function PickerBar({
               type="date"
               className={controlClass}
               value={from ?? ''}
-              min={selected?.first_date}
-              max={to ?? selected?.last_date}
+              min={selected?.first_date ?? undefined}
+              max={to ?? selected?.last_date ?? undefined}
               disabled={selected === undefined}
               onChange={(e) => onFromChange(e.target.value)}
             />
@@ -95,8 +95,8 @@ export default function PickerBar({
               type="date"
               className={controlClass}
               value={to ?? ''}
-              min={from ?? selected?.first_date}
-              max={selected?.last_date}
+              min={from ?? selected?.first_date ?? undefined}
+              max={selected?.last_date ?? undefined}
               disabled={selected === undefined}
               onChange={(e) => onToChange(e.target.value)}
             />
@@ -106,7 +106,9 @@ export default function PickerBar({
 
       {selected !== undefined && (
         <p className="pb-1.5 text-xs text-ink-muted">
-          Data available {selected.first_date} – {selected.last_date}
+          {selected.first_date !== null && selected.last_date !== null
+            ? `Data available ${selected.first_date} – ${selected.last_date}`
+            : 'No night-audit data uploaded yet.'}
         </p>
       )}
     </div>
