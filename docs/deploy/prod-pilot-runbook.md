@@ -281,7 +281,7 @@ Developer Sandbox company:
    and create a free app with the **Accounting (`com.intuit.quickbooks.accounting`)**
    scope (Intuit provisions a free Sandbox company automatically).
 2. Under **Keys & credentials (Development)**, add this exact Redirect URI:
-   - `https://app.mandati.ai/api/integrations/qbo/callback`
+   - `https://app.mandati.ai/api/integrations/accounting/callback`
 3. Copy the **Client Secret** into GCP Secret Manager (no trailing newline) and
    grant `usali-app` access:
 
