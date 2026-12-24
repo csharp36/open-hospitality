@@ -55,7 +55,7 @@ def _response(
     magic_hex: str,
     summary: dict[str, object] | None = None,
     text_preview: str | None = None,
-    table_preview: list[list[str]] | None = None,
+    table_preview: dict[str, object] | None = None,
     refusal_reason: str | None = None,
 ) -> dict[str, object]:
     return {
@@ -277,7 +277,11 @@ def _preview_xlsx(item_id: int, data: bytes, magic_hex: str) -> dict[str, object
         byte_size=len(data),
         magic_hex=magic_hex,
         summary=summary,
-        table_preview=table_rows,
+        table_preview=(
+            {"sheet_name": sheet_names[0], "rows": table_rows}
+            if sheet_names
+            else None
+        ),
     )
 
 

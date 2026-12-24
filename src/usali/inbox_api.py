@@ -311,9 +311,10 @@ def _property_name(session: Session, property_id: str | None) -> str | None:
 
 
 def _item_detail_payload(session: Session, item: InboxItem) -> dict[str, object]:
-    payload = _serialize_item(item, _property_name(session, item.property_id))
-    payload["batch"] = _batch_summary(session, item)
-    return payload
+    return {
+        "item": _serialize_item(item, _property_name(session, item.property_id)),
+        "batch": _batch_summary(session, item),
+    }
 
 
 class ReprocessInboxItemBody(BaseModel):

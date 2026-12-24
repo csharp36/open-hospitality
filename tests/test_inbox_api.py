@@ -415,7 +415,9 @@ def test_safe_preview_xml_pdf_xlsx_text_unknown_xxe_and_pan_masking() -> None:
     assert p_xlsx["truncated"] is True
     assert p_xlsx["text_preview"] is None
     table = p_xlsx["table_preview"]
-    assert isinstance(table, list) and len(table) == 50
+    assert isinstance(table, dict)
+    assert table["sheet_name"] == "AuditSheet"
+    assert isinstance(table["rows"], list) and len(table["rows"]) == 50
     assert _PAN_VISA not in str(table)
     assert "•••• 1111" in str(table)
     assert p_xlsx["summary"]["sheet_names"] == ["AuditSheet"]  # type: ignore[index]
@@ -757,7 +759,7 @@ def test_inbox_api_list_detail_preview_reprocess_rbac_support_and_rls(
     r_det = client.get(f"/api/inbox/{processed_item.item_id}", headers=_auth(admin_a))
     assert r_det.status_code == 200, r_det.text
     det = r_det.json()
-    assert det["property_name"] == "Holiday Inn Express SV"
+    assert det["item"]["property_name"] == "Holiday Inn Express SV"
     assert det["batch"]["batch_id"] == batch.batch_id
     assert det["batch"]["staged"] == 2
     assert det["batch"]["mapped"] == 1
@@ -810,12 +812,12 @@ def test_inbox_api_list_detail_preview_reprocess_rbac_support_and_rls(
     )
     assert r_re.status_code == 200, r_re.text
     re_body = r_re.json()
-    assert re_body["status"] == "processed"
-    assert re_body["report_type"] == "trial_balance"
-    assert re_body["business_date"] == "2026-07-07"
-    assert re_body["batch_id"] is not None
-    assert re_body["error_message"] is None
-    assert re_body["reprocessed_at"] is not None
+    assert re_body["item"]["status"] == "processed"
+    assert re_body["item"]["report_type"] == "trial_balance"
+    assert re_body["item"]["business_date"] == "2026-07-07"
+    assert re_body["item"]["batch_id"] is not None
+    assert re_body["item"]["error_message"] is None
+    assert re_body["item"]["reprocessed_at"] is not None
     audit_actions = db_session.execute(
         select(AuditEvent.action).where(
             AuditEvent.resource_type == "inbox_item",
