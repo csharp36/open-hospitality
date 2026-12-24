@@ -51,6 +51,9 @@ RUN useradd --system --create-home --uid 1001 usali
 WORKDIR /app
 ENV PATH="/app/.venv/bin:${PATH}" \
     USALI_FACE_MODEL_DIR=/app/models/face \
+    USALI_INBOX_DIR=/tmp/usali/inbox \
+    USALI_PROCESSED_DIR=/tmp/usali/processed \
+    USALI_FAILED_DIR=/tmp/usali/failed \
     PORT=8080
 
 COPY --from=python-deps /app/.venv /app/.venv
