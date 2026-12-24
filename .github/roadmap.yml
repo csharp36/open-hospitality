@@ -385,9 +385,10 @@ roadmap:
   - id: OH-34
     title: Missing-File Alerts
     summary: >
-      Per-property expected nightly report checklists with a configurable local
-      cutoff time (for example, 8:00 AM property time) and automated email
-      alerts to organization admins whenever an expected night-audit report has
-      not landed by the cutoff.
+      Auto-armed missing-file monitoring ("once files start arriving, notify me
+      if they stop") configurable both globally at the org level and per
+      property with a local cutoff time. Delivers alerts both directly into the
+      org-wide Admin Night-Audit Inbox (Needs attention) and via external email
+      to organization admins so silent PMS delivery outages are never missed.
     status: planned
     tags: [ingestion, inbox, notifications, alerts]

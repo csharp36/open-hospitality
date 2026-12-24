@@ -20,7 +20,7 @@ import {
   type ComponentType,
   type SVGProps,
 } from 'react'
-import { Link, Outlet } from '@tanstack/react-router'
+import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { currentTheme, toggleTheme, type Theme } from './lib/theme'
@@ -511,8 +511,31 @@ function SidebarContent({
   )
 }
 
+// Org-wide pages span every property in the active organization, so the
+// single-property top-bar dropdown is replaced with an honest org-scope pill
+// rather than showing a clickable switcher that does nothing on that route.
+const ORG_WIDE_ROUTES = new Set([
+  '/inbox',
+  '/portfolio',
+  '/billing',
+  '/support',
+  '/setup',
+  '/integrations',
+])
+
 function GlobalPropertySelect() {
+  const pathname = useRouterState({ select: (s) => s.location.pathname })
   const { property, setProperty, properties } = useGlobalProperty()
+  if (ORG_WIDE_ROUTES.has(pathname)) {
+    return (
+      <span
+        title="This view spans all properties in your organization"
+        className="rounded-full border border-line bg-surface-sunken px-3 py-1.5 text-xs font-medium text-ink-muted"
+      >
+        All properties · Org
+      </span>
+    )
+  }
   if (properties === undefined || properties.length === 0) return null
   return (
     <select
