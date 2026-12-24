@@ -514,8 +514,9 @@ function SidebarContent({
 // Org-wide pages span every property in the active organization, so the
 // single-property top-bar dropdown is replaced with an honest org-scope pill
 // rather than showing a clickable switcher that does nothing on that route.
+// `/inbox` portals its own `All properties` + per-property filter right into
+// `#topbar-slot`, so the default dropdown yields the top-bar slot to it.
 const ORG_WIDE_ROUTES = new Set([
-  '/inbox',
   '/portfolio',
   '/billing',
   '/support',
@@ -526,6 +527,7 @@ const ORG_WIDE_ROUTES = new Set([
 function GlobalPropertySelect() {
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const { property, setProperty, properties } = useGlobalProperty()
+  if (pathname === '/inbox') return null
   if (ORG_WIDE_ROUTES.has(pathname)) {
     return (
       <span

@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
@@ -765,8 +766,36 @@ function AdminInboxWorkspace() {
     }
   }
 
+  const [topbarSlot, setTopbarSlot] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    setTopbarSlot(document.getElementById('topbar-slot'))
+  }, [])
+
+  const propertyFilterSelect = (
+    <select
+      aria-label="Filter by property"
+      title="Filter inbox by property"
+      className={
+        topbarSlot !== null
+          ? 'rounded-full border border-line bg-surface px-3 py-1.5 text-sm font-medium text-ink'
+          : controlClass
+      }
+      value={propertyFilter}
+      onChange={(e) => setPropertyFilter(e.target.value)}
+    >
+      <option value="">All properties</option>
+      {orgProperties.map((p) => (
+        <option key={p.property_id} value={p.property_id}>
+          {p.property_id}
+          {p.name ? ` — ${p.name}` : ''}
+        </option>
+      ))}
+    </select>
+  )
+
   return (
     <div className="flex flex-col gap-4">
+      {topbarSlot !== null && createPortal(propertyFilterSelect, topbarSlot)}
       {/* Top filter bar */}
       <Card className="flex flex-col gap-3 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -807,20 +836,7 @@ function AdminInboxWorkspace() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="Filter by property"
-              className={controlClass}
-              value={propertyFilter}
-              onChange={(e) => setPropertyFilter(e.target.value)}
-            >
-              <option value="">All properties</option>
-              {orgProperties.map((p) => (
-                <option key={p.property_id} value={p.property_id}>
-                  {p.property_id}
-                  {p.name ? ` — ${p.name}` : ''}
-                </option>
-              ))}
-            </select>
+            {topbarSlot === null && propertyFilterSelect}
 
             <select
               aria-label="Filter by format"
