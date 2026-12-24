@@ -424,6 +424,8 @@ def test_workforce_onboard_operator_in_passwordless_mode_has_empty_required_acti
     monkeypatch.setenv("USALI_AUTH_MODE", "passwordless")
     verifier, mint = make_authkit()
     kc = InMemoryKeycloakAdmin()
+    kc_org_id = kc.create_organization(name="Org", alias=DEFAULT_ORG_ALIAS)
+    notifier = CapturingNotifier()
     app = create_app(
         inbox_dir=tmp_path / "in",
         processed_dir=tmp_path / "p",
@@ -431,6 +433,7 @@ def test_workforce_onboard_operator_in_passwordless_mode_has_empty_required_acti
         session_factory=make_session_factory(db_engine),
         token_verifier=verifier,
         keycloak_admin=kc,
+        notifier=notifier,
     )
     client = TestClient(app)
 
@@ -451,6 +454,8 @@ def test_workforce_onboard_operator_in_passwordless_mode_has_empty_required_acti
     assert kc.users[sub]["required_actions"] == []
     assert kc.users[sub]["email_verified"] is True
     assert kc.users[sub]["password"] is None
+    assert sub in kc.organizations[kc_org_id]["members"]
+    assert any(m["to"] == "gina@hotel.test" and "6-digit" in m["body"] for m in notifier.emails)
 
 
 def test_onboard_employee_adopt_path_passwordless_marks_ready(db_session):

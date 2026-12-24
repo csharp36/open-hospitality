@@ -22,6 +22,8 @@ from usali.models import (
     Employee,
     EmployeeAssignment,
     EmployeeFaceTemplate,
+    Organization,
+    Property,
     RoleAssignment,
     Timecard,
     UsaliLaborFact,
@@ -107,6 +109,17 @@ def onboard_employee(
                 realm_roles=[req.role],  # type: ignore[list-item]  # provision => role is not None
                 passwordless=passwordless,
             )
+        # Ensure the provisioned operator is a member of this tenant's Keycloak
+        # Organization so Keycloak emits the `organization` claim in their JWT
+        # on login (without membership, multi-tenant org resolution returns 403).
+        # Derive org_id from the target Property so both RLS request sessions
+        # and CLI/owner sessions (e.g. roster_seed) resolve the same org cleanly.
+        prop_row = session.get(Property, req.property_id)
+        org = session.get(Organization, prop_row.org_id) if prop_row is not None else None
+        if org is not None and org.kc_org_alias:
+            kc_org_id = kc.find_organization_by_alias(org.kc_org_alias)
+            if kc_org_id is not None:
+                kc.add_member(kc_org_id, subject)
 
     employee = Employee(
         keycloak_subject=subject,

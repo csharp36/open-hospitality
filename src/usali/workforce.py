@@ -9,6 +9,7 @@ the active org's RLS — never from token roles, which are realm-global and
 would follow an org_admin of tenant A into tenant B.
 """
 
+import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
@@ -42,6 +43,7 @@ from usali.models import (
     Department,
     Employee,
     EmployeeAssignment,
+    Organization,
     Property,
     RoleAssignment,
     Timecard,
@@ -54,6 +56,9 @@ from usali.onboarding import (
     terminate_employee,
 )
 from usali.rates import rate_on
+from usali.tenancy import current_org_id
+
+_LOG = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class Scope:
@@ -694,6 +699,7 @@ def onboard(
         raise HTTPException(
             status_code=422, detail="department_id is required for a department_manager"
         )
+    passwordless = getattr(request.app.state, "auth_mode", "password") == "passwordless"
     with _session(request) as session:
         _require_onboardable_property(session, principal, body.property_id)
         employee = onboard_employee(
@@ -704,13 +710,38 @@ def onboard(
                 position_id=body.position_id, compensation_note=body.compensation_note,
             ),
             actor_subject=principal.subject,
-            passwordless=getattr(request.app.state, "auth_mode", "password") == "passwordless",
+            passwordless=passwordless,
         )
+        org = session.get(Organization, current_org_id(session))
+        org_name = org.name if org is not None else "Open Hospitality"
         session.commit()
-        return OnboardedModel(
+        result = OnboardedModel(
             employee_id=employee.employee_id, keycloak_subject=employee.keycloak_subject,
             property_id=body.property_id, full_name=employee.full_name,
         )
+
+    # Best-effort welcome email for newly provisioned passwordless operators so
+    # they immediately have the sign-in URL and know to expect a 6-digit OTP.
+    notifier = getattr(request.app.state, "notifier", None)
+    if passwordless and result.keycloak_subject is not None and body.email and notifier is not None:
+        base_url = str(getattr(request.app.state, "public_base_url", "")).rstrip("/")
+        login_line = f"Sign in at: {base_url}\n" if base_url else ""
+        try:
+            notifier.send_email(
+                to=body.email,
+                subject=f"You've been added to {org_name} on Open Hospitality",
+                body=(
+                    f"Hi {result.full_name},\n\n"
+                    f"You have been given access to {org_name} on Open Hospitality.\n\n"
+                    f"{login_line}"
+                    f"Enter your email address ({body.email}) to receive a 6-digit sign-in code "
+                    f"— no password is needed."
+                ),
+            )
+        except Exception:
+            _LOG.warning("Failed to send operator welcome email to %s", body.email, exc_info=True)
+
+    return result
 
 
 class EmployeeWorkModel(BaseModel):
