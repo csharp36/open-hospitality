@@ -31,4 +31,8 @@ describe('checklist routes', () => {
   it('serves /gl, which the nav links to', () => {
     expect(isServedPath('/gl')).toBe(true)
   })
+
+  it('serves /inbox, which the org_admin nav links to', () => {
+    expect(isServedPath('/inbox')).toBe(true)
+  })
 })

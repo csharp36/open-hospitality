@@ -831,13 +831,13 @@ def test_a_message_of_many_parts_is_bounded_by_the_ceiling(
     # limit the route ASKS FOR is recorded here. What that limit then does is
     # tests/test_intake.py::test_a_limit_stops_the_walk_at_the_ceiling_plus_one.
     asked: list[int | None] = []
-    walk = intake_api.attachments_of
+    walk = intake_api.inbox_attachments_of
 
     def _record_limit(raw_bytes: bytes, *, limit: int | None = None):
         asked.append(limit)
         return walk(raw_bytes, limit=limit)
 
-    monkeypatch.setattr(intake_api, "attachments_of", _record_limit)
+    monkeypatch.setattr(intake_api, "inbox_attachments_of", _record_limit)
 
     started = time.monotonic()
     r = _post(client, raw, to=f"{HISJ_ADDRESS}@{_DOMAIN}")

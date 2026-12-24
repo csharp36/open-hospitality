@@ -13,6 +13,7 @@ from starlette.types import Scope
 
 from usali import integrations
 from usali.adaptors import autoclerk_transaction_summary, opera_trial_balance
+from usali.adaptors.magic import is_xml
 from usali.adaptors.pdf import extract_words_from_bytes
 from usali.adaptors.reader import ACCEPTED_FORMATS, is_pdf, is_xlsx
 from usali.ai_api import router as ai_router
@@ -28,7 +29,9 @@ from usali.crm_api import router as crm_router
 from usali.crm_feed import CrmFeed
 from usali.db import make_engine, make_session_factory
 from usali.detect import detect_report_signature
-from usali.ingestion import ProcessingError, process_bytes
+from usali.inbox_api import router as inbox_router
+from usali.inbox_store import InboxStore, inbox_store_from_settings
+from usali.ingestion import ProcessingError, process_bytes, process_document_bytes
 from usali.integrations_api import callback_router as integrations_callback_router
 from usali.integrations_api import qbo_redirect_uri
 from usali.integrations_api import router as integrations_router
@@ -316,6 +319,7 @@ def create_app(
     token_verifier: TokenVerifier | None = None,
     keycloak_admin: KeycloakAdmin | None = None,
     photo_store: PhotoStore | None = None,
+    inbox_store: InboxStore | None = None,
     opener: Opener | None = None,
     payroll_provider_factory: (
         Callable[[SessionFactory], integrations.ResolvedPayroll | None] | None
@@ -396,6 +400,8 @@ def create_app(
     # settings.photo_store_dir. Selection lives in photo_store_from_settings —
     # the demo seed uses the same function (one predicate, one function).
     app.state.photo_store = photo_store or photo_store_from_settings(settings)
+    # Admin Night-Audit Inbox 90-day encrypted archive (mirrors photo_store).
+    app.state.inbox_store = inbox_store or inbox_store_from_settings(settings)
     # Notification seam (B1/D-B6). Tests inject a capturing fake; the default is
     # config-selected (console-only in B1). One instance for the app's lifetime.
     app.state.notifier = notifier or notifier_from_settings(settings)
@@ -575,6 +581,8 @@ def create_app(
     # the Stripe webhook router is ungated and authenticates via HMAC-SHA256.
     app.include_router(billing_router, dependencies=operator_gates)
     app.include_router(billing_webhook_router)
+    # Admin Night-Audit Inbox: org_admin-only archive, safe preview, and reprocess.
+    app.include_router(inbox_router, dependencies=operator_gates)
     # Device-authenticated (X-Kiosk-Token), NOT an operator session — so this
     # router is deliberately included without require_operator.
     app.include_router(kiosk_router)
@@ -625,7 +633,7 @@ def create_app(
             # usali.adaptors.reader.read_words_from_bytes dispatches on, and
             # ingestion.process_bytes reads through, so this boundary and the
             # reader decide a format the same way.
-            if not (is_pdf(payload) or is_xlsx(payload)):
+            if not (is_pdf(payload) or is_xlsx(payload) or is_xml(payload)):
                 raise HTTPException(
                     status_code=422, detail=f"upload must be a {ACCEPTED_FORMATS}"
                 )
@@ -635,10 +643,17 @@ def create_app(
                 # anywhere. `upload_name` is the display name process_bytes
                 # records as source_file and uses as the artifact stem, which
                 # is why the scrub above still matters.
-                r = process_bytes(
-                    session, payload, upload_name,
-                    processed_dir=processed, failed_dir=failed,
-                )
+                if is_xml(payload):
+                    results = process_document_bytes(
+                        session, payload, upload_name,
+                        processed_dir=processed, failed_dir=failed,
+                    )
+                    r = results[0]
+                else:
+                    r = process_bytes(
+                        session, payload, upload_name,
+                        processed_dir=processed, failed_dir=failed,
+                    )
             except ProcessingError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {

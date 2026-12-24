@@ -127,6 +127,14 @@ import type {
   RedeemSupportCodeResponse,
   RevokedSupportGrant,
   SupportGrantsResponse,
+  InboxChannel,
+  InboxDetailResponse,
+  InboxFormat,
+  InboxListResponse,
+  InboxPreviewResponse,
+  InboxReprocessBody,
+  InboxReprocessResponse,
+  InboxStatusFilter,
 } from './types'
 import { getAccessToken, login } from '../auth/oidc'
 import { orgAliasesFromToken, resolveActiveOrg } from '../auth/activeOrg'
@@ -2138,4 +2146,48 @@ export async function createBillingPortal(): Promise<BillingPortalResponse> {
   if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
   if (!res.ok) await raiseApiError(res)
   return res.json() as Promise<BillingPortalResponse>
+}
+
+// --- Admin Night-Audit Inbox -------------------------------------------------
+
+export type InboxListParams = {
+  property_id?: string
+  status?: InboxStatusFilter
+  channel?: InboxChannel
+  format?: InboxFormat
+  limit?: number
+  offset?: number
+}
+
+export function getInboxItems(params: InboxListParams = {}): Promise<InboxListResponse> {
+  return getJson('/api/inbox', {
+    property_id: params.property_id,
+    status: params.status,
+    channel: params.channel,
+    format: params.format,
+    limit: params.limit !== undefined ? String(params.limit) : undefined,
+    offset: params.offset !== undefined ? String(params.offset) : undefined,
+  })
+}
+
+export function getInboxItem(itemId: number): Promise<InboxDetailResponse> {
+  return getJson(`/api/inbox/${itemId}`)
+}
+
+export function getInboxPreview(itemId: number): Promise<InboxPreviewResponse> {
+  return getJson(`/api/inbox/${itemId}/preview`)
+}
+
+export async function reprocessInboxItem(
+  itemId: number,
+  body: InboxReprocessBody = {},
+): Promise<InboxReprocessResponse> {
+  const res = await fetch(`/api/inbox/${itemId}/reprocess`, {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<InboxReprocessResponse>
 }

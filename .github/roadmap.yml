@@ -371,3 +371,23 @@ roadmap:
       ledger and in-house lists are not held by the system at all.
     status: shipped  # 2026-09-21; docs/design/2026-09-21-ingestion-boundary-redaction-design.md
     tags: [ingestion, compliance, privacy]
+
+  - id: OH-33
+    title: Searchable Night-Audit Inbox
+    summary: >
+      Full-text and metadata search across the Admin Night-Audit Inbox — filter
+      and find received email attachments and manual uploads by filename,
+      sender, subject, report type, business date, error text, or extracted
+      XML/PDF summary.
+    status: planned
+    tags: [ingestion, inbox, search]
+
+  - id: OH-34
+    title: Missing-File Alerts
+    summary: >
+      Per-property expected nightly report checklists with a configurable local
+      cutoff time (for example, 8:00 AM property time) and automated email
+      alerts to organization admins whenever an expected night-audit report has
+      not landed by the cutoff.
+    status: planned
+    tags: [ingestion, inbox, notifications, alerts]

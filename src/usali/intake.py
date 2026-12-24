@@ -32,7 +32,7 @@ import re
 import secrets
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from email import message_from_bytes, policy
 
 from usali.adaptors.magic import is_pdf, is_xlsx
@@ -474,3 +474,186 @@ def attachments_of(
         if limit is not None and len(found) > limit:
             break
     return found
+
+
+# --- Admin Inbox attachment extraction & subject date parsing ----------------
+
+_SMALL_INLINE_IMAGE_BYTES = 10 * 1024
+_MAX_INBOX_EXT_LEN = 16
+
+_MONTH_ABBR: dict[str, int] = {
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "may": 5,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
+}
+
+_SUBJ_ISO_YMD = re.compile(r"(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)")
+_SUBJ_MDY_SLASH4 = re.compile(r"(?<!\d)(\d{1,2})/(\d{1,2})/(\d{4})(?!\d)")
+_SUBJ_MDY_DASH4 = re.compile(r"(?<!\d)(\d{1,2})-(\d{1,2})-(\d{4})(?!\d)")
+_SUBJ_DMON_Y4 = re.compile(r"(?<!\d)(\d{1,2})[-\s]([A-Za-z]{3})[-\s](\d{4})(?!\d)")
+_SUBJ_DMON_Y2 = re.compile(r"(?<!\d)(\d{1,2})[-\s]([A-Za-z]{3})[-\s](\d{2})(?!\d)")
+_SUBJ_MDY_DASH2 = re.compile(r"(?<!\d)(\d{1,2})-(\d{1,2})-(\d{2})(?!\d)")
+_SUBJ_MDY_SLASH2 = re.compile(r"(?<!\d)(\d{1,2})/(\d{1,2})/(\d{2})(?!\d)")
+
+
+@dataclass(frozen=True)
+class InboxAttachment:
+    """One real attachment captured from an inbound email for Admin Inbox archival."""
+
+    name: str
+    data: bytes
+    content_type: str | None
+
+
+def _inbox_attachment_name(
+    filename: str | None, ordinal: int, taken: set[str]
+) -> str:
+    """Sanitize an arbitrary attachment filename while preserving its suffix."""
+    scrubbed = safe_component(filename or "")
+    head, dot, tail = scrubbed.rpartition(".")
+    if dot and head and tail and len(tail) <= _MAX_INBOX_EXT_LEN:
+        extension = f".{tail}"
+        stem = head
+    else:
+        extension = ""
+        stem = scrubbed
+    stem = stem[: _ATTACHMENT_NAME_MAX - len(extension)]
+    if stem in _UNUSABLE_STEMS:
+        stem = f"attachment-{ordinal}"
+        if len(stem) + len(extension) > _ATTACHMENT_NAME_MAX:
+            extension = ""
+    name = f"{stem}{extension}"
+    if name not in taken:
+        return name
+    suffix = f"-{ordinal}"
+    stem = stem[: _ATTACHMENT_NAME_MAX - len(extension) - len(suffix)]
+    return f"{stem}{suffix}{extension}"
+
+
+def inbox_attachments_of(
+    raw: bytes, *, limit: int | None = None
+) -> tuple[list[InboxAttachment], bool]:
+    """Extract real MIME attachments of ANY format for Admin Inbox archival.
+
+    Returns `(attachments, truncated)` where `truncated` is True when the
+    message contains more than `limit` qualifying attachments.
+
+    Excludes:
+    - inline email body parts (`text/plain` / `text/html` with no filename and
+      `Content-Disposition != "attachment"`), preserving `no_attachment` for
+      plain-text / HTML-only mail; and
+    - small inline signature images (`image/*` with `Content-Disposition !=
+      "attachment"` and size < 10 KB).
+
+    Remains 100% parser-free (zero pdfminer/openpyxl/XML imports).
+    """
+    try:
+        message = message_from_bytes(raw, policy=policy.default)
+    except Exception:
+        return [], False
+
+    found: list[InboxAttachment] = []
+    taken: set[str] = set()
+    for part in message.walk():
+        if part.get_content_maintype() == "multipart":
+            continue
+        try:
+            payload = part.get_payload(decode=True)
+        except Exception:
+            continue
+        if not isinstance(payload, bytes):
+            continue
+
+        disposition = (part.get_content_disposition() or "").strip().lower()
+        filename = part.get_filename()
+        content_type = (part.get_content_type() or "").strip().lower()
+        maintype = (part.get_content_maintype() or "").strip().lower()
+
+        if (
+            content_type in ("text/plain", "text/html")
+            and not filename
+            and disposition != "attachment"
+        ):
+            continue
+        if (
+            maintype == "image"
+            and len(payload) < _SMALL_INLINE_IMAGE_BYTES
+            and (disposition != "attachment" or bool(part.get("Content-ID")))
+        ):
+            continue
+
+        if limit is not None and len(found) >= limit:
+            return found, True
+
+        name = _inbox_attachment_name(filename, len(found) + 1, taken)
+        taken.add(name)
+        found.append(
+            InboxAttachment(
+                name=name,
+                data=payload,
+                content_type=content_type or None,
+            )
+        )
+    return found, False
+
+
+def extract_subject_date(subject: str) -> date | None:
+    """Parse an explicit business date from an email Subject header, or None.
+
+    Recognizes `YYYY-MM-DD`, `MM/DD/YYYY`, `MM-DD-YYYY`, `DD-MON-YYYY`,
+    `DD-MON-YY`, `MM-DD-YY`, and `MM/DD/YY`. Invalid calendar dates are
+    ignored cleanly rather than raising.
+    """
+    if not subject:
+        return None
+
+    for match in _SUBJ_ISO_YMD.finditer(subject):
+        try:
+            return date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        except ValueError:
+            continue
+
+    for pattern in (_SUBJ_MDY_SLASH4, _SUBJ_MDY_DASH4):
+        for match in pattern.finditer(subject):
+            try:
+                return date(int(match.group(3)), int(match.group(1)), int(match.group(2)))
+            except ValueError:
+                continue
+
+    for match in _SUBJ_DMON_Y4.finditer(subject):
+        month = _MONTH_ABBR.get(match.group(2).lower())
+        if month is None:
+            continue
+        try:
+            return date(int(match.group(3)), month, int(match.group(1)))
+        except ValueError:
+            continue
+
+    for match in _SUBJ_DMON_Y2.finditer(subject):
+        month = _MONTH_ABBR.get(match.group(2).lower())
+        if month is None:
+            continue
+        try:
+            return date(2000 + int(match.group(3)), month, int(match.group(1)))
+        except ValueError:
+            continue
+
+    for pattern in (_SUBJ_MDY_DASH2, _SUBJ_MDY_SLASH2):
+        for match in pattern.finditer(subject):
+            try:
+                return date(
+                    2000 + int(match.group(3)), int(match.group(1)), int(match.group(2))
+                )
+            except ValueError:
+                continue
+
+    return None

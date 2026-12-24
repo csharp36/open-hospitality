@@ -3504,3 +3504,105 @@ class OrgSubscription(OrgScoped, Base):
     )
 
 
+# =============================================================================
+# ADMIN NIGHT-AUDIT INBOX ARCHIVE
+# =============================================================================
+
+INBOX_CHANNELS: tuple[str, ...] = ("email", "upload")
+INBOX_FORMATS: tuple[str, ...] = ("pdf", "xlsx", "xml", "text", "unknown")
+INBOX_STATUSES: tuple[str, ...] = (
+    "processed",
+    "failed",
+    "unsupported",
+    "duplicate",
+    "wrong_property",
+    "needs_review",
+)
+INBOX_DATE_SOURCES: tuple[str, ...] = (
+    "report_body",
+    "email_subject",
+    "paired_trial_balance",
+    "email_date_inferred",
+    "night_audit_state",
+    "manual_override",
+)
+
+
+class InboxItem(OrgScoped, Base):
+    """Archived record for every emailed attachment and manual night-audit upload.
+
+    Raw file bytes live outside Postgres in CMEK-encrypted GCS (or local
+    encrypted archive) under `gcs_object_key` (`inbox/org-{org_id}/...`) with a
+    90-day lifecycle expiry (`expires_at`). Strictly isolated behind the L2
+    `org_wall` FORCE-RLS policy.
+    """
+
+    __tablename__ = "inbox_item"
+    __table_args__ = (
+        CheckConstraint(
+            "channel IN ('email', 'upload')",
+            name="ck_inbox_item_channel",
+        ),
+        CheckConstraint(
+            "detected_format IN ('pdf', 'xlsx', 'xml', 'text', 'unknown')",
+            name="ck_inbox_item_detected_format",
+        ),
+        CheckConstraint(
+            "status IN ('processed', 'failed', 'unsupported', 'duplicate', "
+            "'wrong_property', 'needs_review')",
+            name="ck_inbox_item_status",
+        ),
+        CheckConstraint(
+            "date_source IS NULL OR date_source IN ('report_body', 'email_subject', "
+            "'paired_trial_balance', 'email_date_inferred', 'night_audit_state', "
+            "'manual_override')",
+            name="ck_inbox_item_date_source",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "property_id"],
+            ["property.org_id", "property.property_id"],
+            name="fk_inbox_item_property_org",
+        ),
+        Index("ix_inbox_item_org_received", "org_id", "received_at"),
+        Index("ix_inbox_item_org_prop_received", "org_id", "property_id", "received_at"),
+        Index("ix_inbox_item_org_status_received", "org_id", "status", "received_at"),
+        Index("ix_inbox_item_org_sha256", "org_id", "sha256"),
+    )
+
+    item_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    property_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    email_event_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("email_intake_event.event_id", name="fk_inbox_item_email_event"),
+        nullable=True,
+    )
+    channel: Mapped[str] = mapped_column(String(16))
+    filename: Mapped[str] = mapped_column(String(255))
+    detected_format: Mapped[str] = mapped_column(String(16))
+    declared_content_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    byte_size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    gcs_object_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    sender: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    subject: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    status: Mapped[str] = mapped_column(String(32))
+    pms_source: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    report_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    business_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    date_source: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    batch_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("ingest_batch.batch_id", name="fk_inbox_item_batch"),
+        nullable=True,
+    )
+    error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    reprocessed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+

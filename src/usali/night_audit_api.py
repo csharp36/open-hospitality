@@ -47,9 +47,12 @@ from usali.adaptors import hotelkey as hk
 from usali.adaptors import opera_trial_balance as opera
 from usali.adaptors import choiceadvantage_hotel_journal as ca_journal
 from usali.adaptors import choiceadvantage_hotel_statistics as ca_stats
+from usali.adaptors.magic import is_xml
+from usali.adaptors.opera_trial_balance_xml import extract_business_date_xml
 from usali.adaptors.pack import split_pack
 from usali.adaptors.pdf import extract_pages_from_bytes
 from usali.adaptors.reader import ACCEPTED_FORMATS, is_pdf, is_xlsx
+from usali.adaptors.xml_safe import parse_xml_bytes
 from usali.auth import (
     ORG_ADMIN,
     PROPERTY_GM,
@@ -58,7 +61,14 @@ from usali.auth import (
     require_grants,
     require_operator,
 )
-from usali.ingestion import ProcessingError, process_bytes, process_pack_bytes
+from usali.inbox_api import archive_inbox_item
+from usali.inbox_store import InboxStore
+from usali.ingestion import (
+    ProcessingError,
+    process_bytes,
+    process_document_bytes,
+    process_pack_bytes,
+)
 from usali.intake import safe_component
 from usali.night_audit_validation import (
     ValidatedSection,
@@ -73,6 +83,7 @@ from usali.segment_promote import (
 from sqlalchemy import delete
 from usali.models import (
     AuditEvent,
+    IngestBatch,
     NightAuditAdjustment,
     NightAuditState,
     PmsDailySegmentStage,
@@ -194,84 +205,169 @@ async def upload_night_audit_report(
     payload = await file.read(_MAX_UPLOAD_BYTES + 1)
     if len(payload) > _MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="upload too large")
-    # The /ingest magic-byte refusal, mirrored: a blob that is neither format
-    # is refused before it reaches the pipeline at all. The same is_pdf/is_xlsx
-    # pair read_words_from_bytes dispatches on.
-    if not (is_pdf(payload) or is_xlsx(payload)):
+    if not (is_pdf(payload) or is_xlsx(payload) or is_xml(payload)):
         raise HTTPException(status_code=422, detail=f"upload must be a {ACCEPTED_FORMATS}")
 
     inbox, processed, failed = request.app.state.ingest_dirs
+    inbox_store: InboxStore | None = getattr(request.app.state, "inbox_store", None)
     with _session(request) as session:
         _require_onboardable_property(session, principal, property_id)
         prop = _get_property(session, property_id)
         state = get_or_init_state(session, prop)
 
-        # The artifact's stem and the `source_file` this upload records, kept
-        # prefixed by the property so one night's artifacts are readable side
-        # by side with another property's same-named export.
-        # BOTH components are scrubbed. property_id is gated by the Property
-        # lookup above so it cannot be arbitrary today, but it is still
-        # request-controlled text that ends up in a filed artifact's name, and
-        # the asymmetry (scrub one, trust the other) invites relaxing that gate
-        # later. safe_component is the single rule for both.
         name = (
             f"night-audit-{safe_component(property_id)}"
             f"-{safe_component(upload_name)}"
         )
 
-        # Every pre-ingest refusal below raises through this, and a refusal
-        # has nothing to undo: the payload was never written anywhere. It
-        # stays so the pack path and this one refuse through one call.
+        def _archive_upload(
+            *,
+            status: str,
+            report_type: str | None = None,
+            business_date: object = None,
+            date_source: str | None = None,
+            batch_id: int | None = None,
+            error_message: str | None = None,
+        ) -> None:
+            from datetime import date as _date
+            bdate = business_date if isinstance(business_date, _date) else None
+            archive_inbox_item(
+                session,
+                inbox_store,
+                property_id=property_id,
+                channel="upload",
+                filename=upload_name,
+                data=payload,
+                status=status,
+                declared_content_type=file.content_type,
+                pms_source=prop.pms_source,
+                report_type=report_type,
+                business_date=bdate,
+                date_source=date_source,
+                batch_id=batch_id,
+                error_message=error_message,
+            )
+            session.commit()
+
         def _refuse(status: int, detail: str) -> HTTPException:
             return HTTPException(status_code=status, detail=detail)
 
         if PACK_UPLOAD.get(prop.pms_source.upper()) is not None:
-            return _ingest_pack(session, request, prop, state, payload, name, _refuse)
+            resp = _ingest_pack(session, request, prop, state, payload, name, _refuse)
+            _archive_upload(
+                status="processed",
+                business_date=state.current_business_date,
+                date_source="report_body",
+            )
+            return resp
 
-        # -- Pre-ingest validation: right property, right report, right day. --
-        # The first two live in usali.night_audit_validation, so a second
-        # caller can run them over the same bytes; the DATE check below is this
-        # endpoint's alone (D-OH23.5 keeps email open to a late night's
-        # backfill).
         checked = validate_single(session, payload, property_id, prop.pms_source)
         if checked.outcome is not None:
+            archive_status = (
+                "wrong_property"
+                if checked.outcome == "wrong_property"
+                else ("unsupported" if checked.outcome == "not_a_night_audit_report" else "failed")
+            )
+            _archive_upload(status=archive_status, error_message=checked.detail)
             raise _refuse(422, checked.detail) from checked.cause
         words = checked.sections[0].words
         det = checked.sections[0].detection
-        # "business date == the current date" is this endpoint's whole point, so
-        # a missing extractor REFUSES rather than skipping the check. Skipping
-        # would silently drop the guarantee the moment a report type is added to
-        # REQUIRED_REPORTS without a matching _DATE_FNS entry -- two dicts that
-        # must agree, in different modules. test_night_audit pins them together,
-        # so this branch is unreachable while that test passes; it is the belt to
-        # that test's braces, and it fails LOUD.
-        date_fn = _DATE_FNS.get((det.pms_source, det.report_type))
-        if date_fn is None:
-            raise _refuse(
-                500,
-                f"no business-date extractor is registered for {det.pms_source}/"
-                f"{det.report_type}, so this upload cannot be checked against the "
-                "current business date — refusing rather than staging it unverified",
-            )
-        try:
-            report_date = date_fn(words)
-        except Exception as exc:
-            raise _refuse(422, f"could not read the report's business date: {exc}") from exc
+
+        xml_upload = is_xml(payload)
+        date_source = "report_body"
+        if xml_upload:
+            if det.report_type == "trial_balance":
+                try:
+                    report_date = extract_business_date_xml(parse_xml_bytes(payload))
+                except Exception as exc:
+                    _archive_upload(
+                        status="failed",
+                        report_type=det.report_type,
+                        error_message=f"could not read the report's business date: {exc}",
+                    )
+                    raise _refuse(
+                        422, f"could not read the report's business date: {exc}"
+                    ) from exc
+            else:
+                # Dateless OPERA XMLs (<MANAGER_REPORT>, <STAT_DMY_SEG>) inherit
+                # the property's current open night-audit business date.
+                report_date = state.current_business_date
+                date_source = "night_audit_state"
+        else:
+            date_fn = _DATE_FNS.get((det.pms_source, det.report_type))
+            if date_fn is None:
+                raise _refuse(
+                    500,
+                    f"no business-date extractor is registered for {det.pms_source}/"
+                    f"{det.report_type}, so this upload cannot be checked against the "
+                    "current business date — refusing rather than staging it unverified",
+                )
+            try:
+                report_date = date_fn(words)
+            except Exception as exc:
+                _archive_upload(
+                    status="failed",
+                    report_type=det.report_type,
+                    error_message=f"could not read the report's business date: {exc}",
+                )
+                raise _refuse(
+                    422, f"could not read the report's business date: {exc}"
+                ) from exc
+
         if report_date != state.current_business_date:
-            raise _refuse(
-                422,
+            msg = (
                 f"report is for {report_date.isoformat()} but the current "
                 f"business date is {state.current_business_date.isoformat()} — "
-                "use the Upload page for backfills",
+                "use the Upload page for backfills"
             )
+            _archive_upload(
+                status="failed",
+                report_type=det.report_type,
+                business_date=report_date,
+                date_source=date_source,
+                error_message=msg,
+            )
+            raise _refuse(422, msg)
 
         try:
-            r = process_bytes(
-                session, payload, name, processed_dir=processed, failed_dir=failed,
-                intake_channel="night_audit",
-            )
+            if xml_upload:
+                results = process_document_bytes(
+                    session, payload, name, processed_dir=processed, failed_dir=failed,
+                    intake_channel="night_audit",
+                    target_property_id=property_id,
+                    business_date_override=report_date,
+                )
+                r = results[0]
+            else:
+                r = process_bytes(
+                    session, payload, name, processed_dir=processed, failed_dir=failed,
+                    intake_channel="night_audit",
+                )
         except ProcessingError as exc:
+            _archive_upload(
+                status="failed",
+                report_type=det.report_type,
+                business_date=report_date,
+                date_source=date_source,
+                error_message=str(exc),
+            )
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        import hashlib
+        file_sha = hashlib.sha256(payload).hexdigest()
+        batch_id = session.execute(
+            select(IngestBatch.batch_id)
+            .where(IngestBatch.file_hash == file_sha, IngestBatch.status == "transformed")
+            .order_by(IngestBatch.batch_id.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+        _archive_upload(
+            status="processed",
+            report_type=r.report_type,
+            business_date=r.business_date,
+            date_source=date_source,
+            batch_id=batch_id,
+        )
 
         prop = _get_property(session, property_id)  # re-fetch post-commit
         return {

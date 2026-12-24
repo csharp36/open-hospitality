@@ -306,6 +306,30 @@ gcloud storage buckets describe "${BUCKET}" \
   --project "${PROJECT}" >/dev/null 2>&1 ||
   gcloud storage buckets create "${BUCKET}" "${BUCKET_CREATE_ARGS[@]}"
 
+if [[ "${ENV_MODE}" == "prod" ]]; then
+  say "Bucket lifecycle (90-day expiry on inbox/ archive prefix)"
+  LIFECYCLE_FILE="$(mktemp)"
+  trap 'rm -f "${LIFECYCLE_FILE}"' EXIT
+  cat >"${LIFECYCLE_FILE}" <<'JSON'
+{
+  "rule": [
+    {
+      "action": {"type": "Delete"},
+      "condition": {
+        "age": 90,
+        "matchesPrefix": ["inbox/"]
+      }
+    }
+  ]
+}
+JSON
+  gcloud storage buckets update "${BUCKET}" \
+    --project "${PROJECT}" \
+    --lifecycle-file="${LIFECYCLE_FILE}"
+  rm -f "${LIFECYCLE_FILE}"
+  trap - EXIT
+fi
+
 say "Service accounts"
 ensure_sa() { # name  display
   if ! gcloud iam service-accounts describe \

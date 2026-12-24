@@ -191,7 +191,7 @@ def test_the_coverage_worklist_sees_hotelkey_codes(seeded, tmp_path):
 def test_an_unknown_format_is_quarantined_loudly(seeded, tmp_path):
     bogus = tmp_path / "report.xlsx"
     bogus.write_bytes(b"hello, not a workbook")
-    with pytest.raises(ProcessingError, match="PDF or XLSX"):
+    with pytest.raises(ProcessingError, match="PDF, XLSX, or XML"):
         process_file(seeded, bogus, processed_dir=tmp_path / "done", failed_dir=tmp_path / "fail")
     assert len(list((tmp_path / "fail").glob("*.error.json"))) == 1
 

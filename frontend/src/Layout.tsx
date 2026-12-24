@@ -35,7 +35,7 @@ import {
 } from './lib/supportSession'
 import { badgeLabel, useChecklist, type ChecklistBadge } from './lib/useChecklist'
 import { useAuth } from './auth/authContext'
-import { endSupportSession, getMe } from './api/client'
+import { endSupportSession, getInboxItems, getMe } from './api/client'
 import type { Me } from './api/types'
 import AskDrawer, { type QuickJumpRoute } from './components/AskDrawer'
 import BuildStamp from './components/BuildStamp'
@@ -82,9 +82,29 @@ const OIDC_AUTHORITY: string =
   import.meta.env.VITE_OIDC_AUTHORITY ?? 'http://localhost:9080/realms/usali'
 const ACCOUNT_SECURITY_URL = `${OIDC_AUTHORITY.replace(/\/$/, '')}/account/#/account-security/signing-in`
 
-// The one nav entry that carries a badge, so the route is named once rather
-// than spelled twice — the `SECTIONS` item and the render-time match.
+// Nav entries that carry ambient badges, named once rather than spelled twice.
 const SETUP_PATH = '/setup'
+const INBOX_PATH = '/inbox'
+
+function InboxIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={18}
+      height={18}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M4 12h4.2a1 1 0 0 1 .9.55l1 2a1 1 0 0 0 .9.55h2a1 1 0 0 0 .9-.55l1-2a1 1 0 0 1 .9-.55H20" />
+      <path d="M5.5 5h13a1.5 1.5 0 0 1 1.48 1.25L21 12.5V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5.5l1.02-6.25A1.5 1.5 0 0 1 5.5 5z" />
+    </svg>
+  )
+}
 
 // `show` gates by role exactly as the old top bar did — the link is a
 // convenience; enforcement stays server-side. `soon` renders a muted,
@@ -155,6 +175,7 @@ const SECTIONS: NavSection[] = [
     label: 'Workspace & Feeds',
     items: [
       { to: SETUP_PATH, label: 'Setup', icon: ChecklistIcon },
+      { to: INBOX_PATH, label: 'Inbox', icon: InboxIcon, show: isOrgAdmin },
       { to: '/coverage', label: 'Coverage', icon: CoverageIcon },
       { to: '/qbo', label: 'QBO', icon: SyncIcon },
       { to: '/integrations', label: 'Integrations', icon: SyncIcon, show: isOrgAdmin },
@@ -240,6 +261,27 @@ function setupLinkName(label: string, badge: ChecklistBadge | null): string | un
   return badge === null ? undefined : `${label}: ${badge.title}`
 }
 
+function InboxBadge({ count, collapsed }: { count: number; collapsed: boolean }) {
+  const label = `${count} ${count === 1 ? 'item' : 'items'} need attention`
+  return (
+    <span
+      data-testid="inbox-badge"
+      aria-hidden="true"
+      title={label}
+      className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${badgeToneClasses.warn} ${
+        collapsed ? 'absolute right-1 top-0.5' : 'ml-auto'
+      }`}
+    >
+      {count > 99 ? '99+' : count}
+    </span>
+  )
+}
+
+function inboxLinkName(label: string, count: number): string | undefined {
+  if (count <= 0) return undefined
+  return `${label}: ${count} ${count === 1 ? 'item' : 'items'} need attention`
+}
+
 function SidebarContent({
   me,
   theme,
@@ -271,6 +313,15 @@ function SidebarContent({
   // failure belongs on /setup, which is where the operator went to find out.
   const checklist = useChecklist()
   const badge = checklist.data === undefined ? null : badgeLabel(checklist.data)
+
+  const canViewInbox = isOrgAdmin(me)
+  const inboxSummary = useQuery({
+    queryKey: ['inbox-badge'],
+    queryFn: () => getInboxItems({ limit: 1 }),
+    enabled: canViewInbox,
+    staleTime: 60_000,
+  })
+  const inboxAttentionCount = inboxSummary.data?.counts.needs_attention ?? 0
 
   const itemBase = `group relative flex w-full items-center gap-2.5 rounded-lg py-[7px] text-sm font-medium transition-colors ${
     collapsed ? 'justify-center px-2' : 'pl-2 pr-2.5'
@@ -368,6 +419,12 @@ function SidebarContent({
                     )
                   }
                   const isSetup = e.to === SETUP_PATH
+                  const isInbox = e.to === INBOX_PATH
+                  const ariaLabel = isSetup
+                    ? setupLinkName(e.label, badge)
+                    : isInbox
+                      ? inboxLinkName(e.label, inboxAttentionCount)
+                      : undefined
                   return (
                     <Link
                       key={e.to}
@@ -377,7 +434,7 @@ function SidebarContent({
                       activeOptions={e.exact === true ? { exact: true } : undefined}
                       onClick={onNavigate}
                       title={collapsed ? e.label : undefined}
-                      aria-label={isSetup ? setupLinkName(e.label, badge) : undefined}
+                      aria-label={ariaLabel}
                     >
                       <span className={`${chipBase} group-hover:text-accent`}>
                         <IconGlyph className="shrink-0" />
@@ -387,6 +444,9 @@ function SidebarContent({
                           count is the only thing still pointing at setup. */}
                       {isSetup && badge !== null && (
                         <SetupBadge badge={badge} collapsed={collapsed} />
+                      )}
+                      {isInbox && inboxAttentionCount > 0 && (
+                        <InboxBadge count={inboxAttentionCount} collapsed={collapsed} />
                       )}
                     </Link>
                   )

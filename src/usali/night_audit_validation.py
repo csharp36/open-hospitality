@@ -19,12 +19,18 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal, get_args
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from usali.adaptors.magic import is_xml
+from usali.adaptors.opera_manager_report_xml import extract_resort_code
 from usali.adaptors.pack import ReportSection, split_pack
 from usali.adaptors.pdf import Word, extract_pages_from_bytes
 from usali.adaptors.reader import is_pdf, read_words_from_bytes
+from usali.adaptors.registry import detect_xml_report
+from usali.adaptors.xml_safe import parse_xml_bytes
 from usali.detect import Detection, detect, load_registry
+from usali.models import Property
 from usali.night_audit import REQUIRED_REPORTS
 
 # The outcomes the validator can answer with, closed IN THE TYPE: mypy --strict
@@ -127,10 +133,72 @@ def _validate_detected(
     return Validation(None, "", (ValidatedSection(None, words, det),))
 
 
+def _validate_xml(
+    session: Session, data: bytes, property_id: str, pms_source: str
+) -> Validation:
+    """Validate an XML night-audit report: safe parse, known root tag, matching
+    PMS & required report set, and `<RESORT>` cross-check against other org
+    properties when present."""
+    try:
+        root = parse_xml_bytes(data)
+    except Exception as exc:
+        return Validation("unreadable", f"could not read XML report: {exc}", cause=exc)
+
+    detected = detect_xml_report(root)
+    if detected is None:
+        return Validation(
+            "not_a_night_audit_report",
+            f"unrecognized XML report root <{root.tag}>",
+        )
+    detected_pms, report_type = detected
+    if detected_pms != pms_source.upper():
+        return Validation(
+            "not_a_night_audit_report",
+            f"{detected_pms} {report_type} is not part of this property's night audit "
+            f"(property uses {pms_source})",
+        )
+    required = _required_reports(pms_source)
+    if report_type not in required:
+        return Validation(
+            "not_a_night_audit_report",
+            f"{report_type} is not part of this property's night audit "
+            f"({pms_source} requires: {', '.join(sorted(required))})",
+        )
+
+    resort = extract_resort_code(root)
+    if resort:
+        resort_upper = resort.upper()
+        registry_rows = load_registry(session)
+        matches_target = resort_upper == property_id.upper() or any(
+            row["property_id"] == property_id and row["match"].upper() == resort_upper
+            for row in registry_rows
+        )
+        if not matches_target:
+            for row in registry_rows:
+                if row["property_id"] != property_id and row["match"].upper() == resort_upper:
+                    return Validation(
+                        "wrong_property",
+                        f"XML report RESORT {resort!r} belongs to property "
+                        f"{row['property_id']}, not {property_id}",
+                    )
+            for other_id in session.execute(select(Property.property_id)).scalars().all():
+                if other_id != property_id and other_id.upper() == resort_upper:
+                    return Validation(
+                        "wrong_property",
+                        f"XML report RESORT {resort!r} belongs to property "
+                        f"{other_id}, not {property_id}",
+                    )
+
+    det = Detection(pms_source=detected_pms, report_type=report_type, property_id=property_id)
+    return Validation(None, "", (ValidatedSection(None, [], det),))
+
+
 def validate_single(
     session: Session, data: bytes, property_id: str, pms_source: str
 ) -> Validation:
     """The single-report checks: readable, this property, a required report."""
+    if is_xml(data):
+        return _validate_xml(session, data, property_id, pms_source)
     read = _read_and_detect(session, data)
     if isinstance(read, Validation):
         return read
@@ -225,6 +293,8 @@ def validate_document(
     tests/test_night_audit_validation.py::test_routing_agrees_with_the_ingest_path,
     over the two committed samples that go opposite ways.
     """
+    if is_xml(data):
+        return _validate_xml(session, data, property_id, pms_source)
     if not is_pdf(data):
         return validate_single(session, data, property_id, pms_source)
     try:

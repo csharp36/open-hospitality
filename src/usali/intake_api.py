@@ -51,19 +51,35 @@ comes back `failed`; see `_ingest_attachment`.
 
 import hashlib
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
 from email import message_from_bytes, policy
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Literal, cast, get_args
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import String, select
 from sqlalchemy.orm import Session
 
+from usali.adaptors.magic import sniff_format
+from usali.adaptors.opera_trial_balance_xml import extract_business_date_xml
+from usali.adaptors.registry import detect_xml_report
+from usali.adaptors.xml_safe import UnsafeXmlError, parse_xml_bytes
 from usali.config import get_settings
+from usali.inbox_api import archive_inbox_item, resolve_paired_trial_balance_date
+from usali.inbox_store import InboxStore
 from usali.ingestion import ProcessingError, process_document_bytes
-from usali.intake import attachments_of, local_part, safe_component, sender_allowed
-from usali.intake import verify_signature
+from usali.intake import (
+    InboxAttachment,
+    extract_subject_date,
+    inbox_attachments_of,
+    local_part,
+    safe_component,
+    sender_allowed,
+    verify_signature,
+)
 from usali.models import (
     EmailIntakeEvent,
     IngestBatch,
@@ -172,17 +188,99 @@ def _clip(column: str, value: str) -> str:
     return value if width is None else value[:width]
 
 
-def _subject_and_message_id(raw: bytes) -> tuple[str, str]:
-    """The two MIME headers the event keeps, or empty strings.
+def _subject_message_id_and_date(raw: bytes) -> tuple[str, str, datetime | None]:
+    """The MIME Subject, Message-ID, and Date headers (or empty/None).
 
     Never raises: an unparseable message still gets an event row, exactly as
-    `intake.attachments_of` still answers an empty attachment list for one.
+    `intake.inbox_attachments_of` still answers an empty attachment list for one.
     """
     try:
         message = message_from_bytes(raw, policy=policy.default)
-        return str(message.get("Subject", "")), str(message.get("Message-ID", ""))
+        subject = str(message.get("Subject", ""))
+        message_id = str(message.get("Message-ID", ""))
+        raw_date = message.get("Date")
+        parsed_dt: datetime | None = None
+        if raw_date:
+            try:
+                parsed_dt = parsedate_to_datetime(str(raw_date))
+                if parsed_dt.tzinfo is None:
+                    parsed_dt = parsed_dt.replace(tzinfo=UTC)
+            except Exception:
+                parsed_dt = None
+        return subject, message_id, parsed_dt
     except Exception:
-        return "", ""
+        return "", "", None
+
+
+_DEFAULT_INFER_TZ = ZoneInfo("America/Los_Angeles")
+
+
+@dataclass
+class _ArchivedOutcome:
+    entry: dict[str, object]
+    name: str
+    data: bytes
+    content_type: str | None
+    detected_format: str
+    inbox_status: str
+    pms_source: str | None = None
+    report_type: str | None = None
+    business_date: date | None = None
+    date_source: str | None = None
+    batch_id: int | None = None
+    error_message: str | None = None
+
+
+def _is_trial_balance_xml(data: bytes) -> bool:
+    if sniff_format(data) != "xml":
+        return False
+    try:
+        root = parse_xml_bytes(data)
+    except Exception:
+        return False
+    detected = detect_xml_report(root)
+    return detected == ("OPERA", "trial_balance")
+
+
+def _resolve_xml_date(
+    session: Session,
+    data: bytes,
+    *,
+    property_id: str,
+    subject: str,
+    received_at: datetime,
+    email_date: datetime | None,
+    sibling_tb_date: date | None,
+) -> tuple[str | None, str | None, date | None, str | None]:
+    """Return `(pms_source, report_type, business_date, date_source)` for XML bytes."""
+    try:
+        root = parse_xml_bytes(data)
+    except (UnsafeXmlError, ValueError, Exception):
+        return None, None, None, None
+    detected = detect_xml_report(root)
+    if detected is None:
+        return None, None, None, None
+    det_pms, det_report = detected
+    if det_report == "trial_balance":
+        try:
+            return det_pms, det_report, extract_business_date_xml(root), "report_body"
+        except Exception:
+            return det_pms, det_report, None, None
+    # Dateless OPERA XMLs (<MANAGER_REPORT>, <STAT_DMY_SEG>):
+    # 1. Same-email sibling Trial Balance TRX_DATE
+    if sibling_tb_date is not None:
+        return det_pms, det_report, sibling_tb_date, "paired_trial_balance"
+    # 2. Explicit date in email Subject
+    subj_date = extract_subject_date(subject)
+    if subj_date is not None:
+        return det_pms, det_report, subj_date, "email_subject"
+    # 3. Same-run Trial Balance received within ±2 hours for this property
+    paired = resolve_paired_trial_balance_date(session, property_id, received_at)
+    if paired is not None:
+        return det_pms, det_report, paired, "paired_trial_balance"
+    # 4. Fallback: email Date (or received_at) in local property timezone minus 1 day
+    anchor_dt = (email_date or received_at).astimezone(_DEFAULT_INFER_TZ)
+    return det_pms, det_report, anchor_dt.date() - timedelta(days=1), "email_date_inferred"
 
 
 def _stored(column: str, value: str) -> str:
@@ -254,47 +352,103 @@ def _entry(
 
 def _ingest_attachment(
     session: Session,
-    data: bytes,
-    name: str,
+    att: InboxAttachment,
     *,
     property_id: str,
     pms_source: str,
     processed_dir: Path,
     failed_dir: Path,
-) -> dict[str, object]:
-    """Dedupe, validate, ingest — one attachment, one entry.
-
-    The validator's two JUDGMENTS refuse the attachment with nothing staged
-    (D-OH23.5). `unreadable` does not: it means the bytes could not be read,
-    and a failure is the gate's to record — handing them to
-    `process_document_bytes` is what leaves the `failed` IngestBatch and the
-    error record D-OH23.9 calls the trace, so such an attachment comes back
-    `failed`. Both paths read through `adaptors.reader.read_words_from_bytes`
-    and route the same way, which
-    tests/test_night_audit_validation.py::test_routing_agrees_with_the_ingest_path
-    pins; the guard below is what happens if they ever disagree, and it
-    refuses to call such an ingest `ingested`.
-    """
+    subject: str,
+    received_at: datetime,
+    email_date: datetime | None,
+    sibling_tb_date: date | None,
+) -> _ArchivedOutcome:
+    """Dedupe, validate, ingest — one attachment, one entry + archive payload."""
+    data = att.data
+    name = _safe_name(att.name)
     sha256 = hashlib.sha256(data).hexdigest()
+    fmt = sniff_format(data)
+
     if len(data) > _MAX_ATTACHMENT_BYTES:
-        return _entry(name, data, sha256, "failed",
-                      error=f"attachment is too large ({len(data)} bytes)")
+        err = f"attachment is too large ({len(data)} bytes)"
+        return _ArchivedOutcome(
+            entry=_entry(name, data, sha256, "failed", error=err),
+            name=name, data=data, content_type=att.content_type,
+            detected_format=fmt, inbox_status="failed",
+            pms_source=pms_source, error_message=err,
+        )
+
+    if fmt not in ("pdf", "xlsx", "xml"):
+        err = f"unsupported file format ({fmt})"
+        return _ArchivedOutcome(
+            entry=_entry(name, data, sha256, "not_a_night_audit_report", error=err),
+            name=name, data=data, content_type=att.content_type,
+            detected_format=fmt, inbox_status="unsupported",
+            pms_source=pms_source, error_message=err,
+        )
+
+    xml_pms: str | None = None
+    xml_report: str | None = None
+    resolved_date: date | None = None
+    date_source: str | None = None
+    if fmt == "xml":
+        xml_pms, xml_report, resolved_date, date_source = _resolve_xml_date(
+            session,
+            data,
+            property_id=property_id,
+            subject=subject,
+            received_at=received_at,
+            email_date=email_date,
+            sibling_tb_date=sibling_tb_date,
+        )
+
     if _transformed_batch_ids(session, sha256):
-        return _entry(name, data, sha256, "duplicate")
+        existing_ids = _transformed_batch_ids(session, sha256)
+        return _ArchivedOutcome(
+            entry=_entry(name, data, sha256, "duplicate"),
+            name=name, data=data, content_type=att.content_type,
+            detected_format=fmt, inbox_status="duplicate",
+            pms_source=xml_pms or pms_source, report_type=xml_report,
+            business_date=resolved_date, date_source=date_source,
+            batch_id=existing_ids[0] if existing_ids else None,
+        )
 
     verdict = validate_for_property(session, data, property_id, pms_source)
     if verdict in _VALIDATION_REFUSALS:
         # The two judgments, and only those: `verdict` is narrowed by the
         # tuple above, which holds the same two names AttachmentOutcome does.
-        return _entry(name, data, sha256, cast(AttachmentOutcome, verdict))
+        inbox_status = "wrong_property" if verdict == "wrong_property" else "unsupported"
+        err_msg = (
+            "report belongs to a different property"
+            if verdict == "wrong_property"
+            else "not a recognized night-audit report for this property's PMS"
+        )
+        return _ArchivedOutcome(
+            entry=_entry(name, data, sha256, cast(AttachmentOutcome, verdict)),
+            name=name, data=data, content_type=att.content_type,
+            detected_format=fmt, inbox_status=inbox_status,
+            pms_source=xml_pms or pms_source, report_type=xml_report,
+            business_date=resolved_date, date_source=date_source,
+            error_message=err_msg,
+        )
 
     try:
-        process_document_bytes(
+        results = process_document_bytes(
             session, data, name, processed_dir=processed_dir, failed_dir=failed_dir,
             intake_channel="email",
+            target_property_id=property_id if fmt == "xml" else None,
+            business_date_override=resolved_date if fmt == "xml" else None,
         )
     except ProcessingError as exc:
-        return _entry(name, data, sha256, "failed", error=_masked(str(exc)))
+        err = _masked(str(exc))
+        return _ArchivedOutcome(
+            entry=_entry(name, data, sha256, "failed", error=err),
+            name=name, data=data, content_type=att.content_type,
+            detected_format=fmt, inbox_status="failed",
+            pms_source=xml_pms or pms_source, report_type=xml_report,
+            business_date=resolved_date, date_source=date_source,
+            error_message=err,
+        )
     if verdict is not None:
         raise RuntimeError(
             f"{name}: the validator answered {verdict} but the gate ingested it "
@@ -303,11 +457,23 @@ def _ingest_attachment(
             "test_routing_agrees_with_the_ingest_path)"
         )
     batch_ids = _transformed_batch_ids(session, sha256)
+    first_res = results[0] if results else None
+    final_date = first_res.business_date if first_res is not None else resolved_date
+    final_source = date_source if fmt == "xml" else ("report_body" if final_date is not None else None)
     # One attachment may stage several batches — a pack stages one per
     # recognized section. D-OH23.7's entry carries a single `batch_id`, so it
     # names the first; the sha256 beside it is what finds the others.
-    return _entry(name, data, sha256, "ingested",
-                  batch_id=batch_ids[0] if batch_ids else None)
+    return _ArchivedOutcome(
+        entry=_entry(name, data, sha256, "ingested",
+                     batch_id=batch_ids[0] if batch_ids else None),
+        name=name, data=data, content_type=att.content_type,
+        detected_format=fmt, inbox_status="processed",
+        pms_source=first_res.pms_source if first_res is not None else (xml_pms or pms_source),
+        report_type=first_res.report_type if first_res is not None else xml_report,
+        business_date=final_date,
+        date_source=final_source,
+        batch_id=batch_ids[0] if batch_ids else None,
+    )
 
 
 def _attachment_entries(
@@ -318,31 +484,45 @@ def _attachment_entries(
     pms_source: str,
     processed_dir: Path,
     failed_dir: Path,
-) -> list[dict[str, object]]:
-    """One entry per attachment, in the order the message carried them, plus
-    at most one `_SURPLUS_ENTRY` standing for everything past the ceiling.
+    subject: str,
+    received_at: datetime,
+    email_date: datetime | None,
+) -> tuple[list[dict[str, object]], list[_ArchivedOutcome]]:
+    """Process real MIME attachments (Trial Balance XMLs first so their TRX_DATE
+    anchors sibling dateless XMLs in the same message) and return both the
+    `EmailIntakeEvent` attachment entries and the archive records for `inbox_item`."""
+    found, truncated = inbox_attachments_of(raw, limit=_MAX_ATTACHMENTS)
+    if not found:
+        return [], []
 
-    `attachments_of` is asked for `_MAX_ATTACHMENTS + 1` and stops there, so
-    a message of many parts costs the ceiling rather than its part count, and
-    the surplus is one entry rather than one per part. Pinned by
-    tests/test_intake_email.py::test_attachments_past_the_cap_are_recorded_and_not_processed
-    and ::test_a_message_of_many_parts_is_bounded_by_the_ceiling.
-    """
-    found = attachments_of(raw, limit=_MAX_ATTACHMENTS)
-    entries: list[dict[str, object]] = [
-        # The same `_safe_name` the entry stores, so the name that reaches
-        # `IngestBatch.source_file` and the filed artifact's stem is the one
-        # the event log shows — and carries no card number either.
-        _ingest_attachment(
-            session, data, _safe_name(name), property_id=property_id,
-            pms_source=pms_source, processed_dir=processed_dir,
+    # Process Trial Balance XML attachments first while preserving original order
+    # in the returned entries list.
+    indexed = list(enumerate(found))
+    ordered = sorted(indexed, key=lambda pair: (0 if _is_trial_balance_xml(pair[1].data) else 1, pair[0]))
+
+    outcomes_by_idx: dict[int, _ArchivedOutcome] = {}
+    sibling_tb_date: date | None = None
+    for idx, att in ordered:
+        outcome = _ingest_attachment(
+            session, att,
+            property_id=property_id,
+            pms_source=pms_source,
+            processed_dir=processed_dir,
             failed_dir=failed_dir,
+            subject=subject,
+            received_at=received_at,
+            email_date=email_date,
+            sibling_tb_date=sibling_tb_date,
         )
-        for name, data in found[:_MAX_ATTACHMENTS]
-    ]
-    if len(found) > _MAX_ATTACHMENTS:
+        outcomes_by_idx[idx] = outcome
+        if outcome.report_type == "trial_balance" and outcome.business_date is not None:
+            sibling_tb_date = outcome.business_date
+
+    ordered_outcomes = [outcomes_by_idx[i] for i in range(len(found))]
+    entries = [o.entry for o in ordered_outcomes]
+    if truncated:
         entries.append(dict(_SURPLUS_ENTRY))
-    return entries
+    return entries, ordered_outcomes
 
 
 def _aggregate(entries: Sequence[dict[str, object]]) -> IntakeOutcome:
@@ -379,8 +559,8 @@ def _record(
     message_id: str,
     outcome: IntakeOutcome,
     entries: Sequence[dict[str, object]],
-) -> None:
-    """Write the event and commit it in its own transaction.
+) -> int:
+    """Write the event and commit it in its own transaction, returning `event_id`.
 
     Called LAST, after every attachment has been disposed of. A ProcessingError
     from the gate has already rolled its session back and committed the failed
@@ -388,7 +568,7 @@ def _record(
     that carried it; committing the event earlier would put it at the mercy of
     that rollback.
     """
-    session.add(EmailIntakeEvent(
+    event = EmailIntakeEvent(
         address_id=address_id,
         property_id=property_id,
         envelope_from=_stored("envelope_from", envelope_from),
@@ -397,8 +577,10 @@ def _record(
         message_id=_stored("message_id", message_id) or None,
         outcome=outcome,
         attachments=list(entries),
-    ))
+    )
+    session.add(event)
     session.commit()
+    return event.event_id
 
 
 def _resolve_address(
@@ -502,22 +684,48 @@ async def receive_email(request: Request) -> dict[str, object]:
         return {"outcome": UNKNOWN_ADDRESS, "attachments": []}
     address_id, org_id, property_id, sender_domains, revoked = found
 
-    # The message is parsed twice, once for these headers and once inside
-    # `attachments_of`; two cheap passes are worth more than threading a
-    # parsed message through the pure-function boundary `usali.intake` keeps.
-    subject, message_id = _subject_and_message_id(raw)
+    received_at = datetime.now(UTC)
+    subject, message_id, email_date = _subject_message_id_and_date(raw)
 
     _inbox, processed_dir, failed_dir = request.app.state.ingest_dirs
+    inbox_store: InboxStore | None = getattr(request.app.state, "inbox_store", None)
     factory = OrgBoundSessionFactory(base, org_id)
     with factory() as session:
-        def _finish(outcome: IntakeOutcome,
-                    entries: Sequence[dict[str, object]] = ()) -> dict[str, object]:
-            _record(
+        def _finish(
+            outcome: IntakeOutcome,
+            entries: Sequence[dict[str, object]] = (),
+            archived: Sequence[_ArchivedOutcome] = (),
+        ) -> dict[str, object]:
+            event_id = _record(
                 session, address_id=address_id, property_id=property_id,
                 envelope_from=envelope_from, auth_result=auth_result,
                 subject=subject, message_id=message_id, outcome=outcome,
                 entries=entries,
             )
+            if archived:
+                for item in archived:
+                    archive_inbox_item(
+                        session,
+                        inbox_store,
+                        property_id=property_id,
+                        channel="email",
+                        filename=item.name,
+                        data=item.data,
+                        status=item.inbox_status,
+                        detected_format=item.detected_format,
+                        declared_content_type=item.content_type,
+                        email_event_id=event_id,
+                        sender=envelope_from or None,
+                        subject=subject or None,
+                        pms_source=item.pms_source,
+                        report_type=item.report_type,
+                        business_date=item.business_date,
+                        date_source=item.date_source,
+                        batch_id=item.batch_id,
+                        error_message=item.error_message,
+                        received_at=received_at,
+                    )
+                session.commit()
             return {"outcome": outcome, "attachments": list(entries)}
 
         if revoked:
@@ -539,10 +747,11 @@ async def receive_email(request: Request) -> dict[str, object]:
                 detail=f"intake address names no property in org {org_id}",
             )
 
-        entries = _attachment_entries(
+        entries, archived = _attachment_entries(
             session, raw, property_id=property_id, pms_source=prop.pms_source,
             processed_dir=processed_dir, failed_dir=failed_dir,
+            subject=subject, received_at=received_at, email_date=email_date,
         )
         if not entries:
             return _finish("no_attachment")
-        return _finish(_aggregate(entries), entries)
+        return _finish(_aggregate(entries), entries, archived)

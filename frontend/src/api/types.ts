@@ -2373,3 +2373,112 @@ export type BillingCheckoutResponse = {
 export type BillingPortalResponse = {
   portal_url: string
 }
+
+// --- Admin Night-Audit Inbox -------------------------------------------------
+
+export type InboxStatus =
+  | 'processed'
+  | 'failed'
+  | 'unsupported'
+  | 'duplicate'
+  | 'wrong_property'
+  | 'needs_review'
+
+export type InboxStatusFilter = InboxStatus | 'needs_attention'
+export type InboxChannel = 'email' | 'upload'
+export type InboxFormat = 'pdf' | 'xlsx' | 'xml' | 'text' | 'unknown'
+export type InboxDateSource =
+  | 'report_body'
+  | 'email_subject'
+  | 'paired_trial_balance'
+  | 'email_date_inferred'
+  | 'night_audit_state'
+  | 'manual_override'
+
+export interface InboxItem {
+  item_id: number
+  property_id: string | null
+  email_event_id: number | null
+  channel: InboxChannel
+  filename: string
+  detected_format: InboxFormat
+  declared_content_type: string | null
+  byte_size: number
+  sha256: string
+  sender: string | null
+  subject: string | null
+  status: InboxStatus
+  pms_source: string | null
+  report_type: string | null
+  business_date: string | null
+  date_source: InboxDateSource | null
+  batch_id: number | null
+  error_message: string | null
+  received_at: string
+  reprocessed_at: string | null
+  expires_at: string
+}
+
+export interface InboxListCounts {
+  all: number
+  needs_attention: number
+  processed: number
+  duplicate: number
+}
+
+export interface InboxListResponse {
+  items: InboxItem[]
+  total: number
+  counts: InboxListCounts
+}
+
+export interface InboxBatchSummary {
+  batch_id: number
+  status: string
+  staged: number
+  mapped: number
+  unmapped: number
+}
+
+export interface InboxDetailResponse {
+  item: InboxItem
+  batch: InboxBatchSummary | null
+}
+
+export interface InboxPreviewSummary {
+  root_tag: string | null
+  resort_code: string | null
+  detected_pms: string | null
+  detected_report_type: string | null
+  detected_date: string | null
+  page_count: number | null
+  sheet_names: string[] | null
+  row_count: number | null
+}
+
+export interface InboxTablePreview {
+  sheet_name: string
+  rows: string[][]
+}
+
+export interface InboxPreviewResponse {
+  item_id: number
+  detected_format: InboxFormat
+  renderable: boolean
+  truncated: boolean
+  byte_size: number
+  magic_hex: string
+  summary: InboxPreviewSummary
+  text_preview: string | null
+  table_preview: InboxTablePreview | null
+  refusal_reason: string | null
+}
+
+export interface InboxReprocessBody {
+  business_date?: string | null
+  property_id?: string | null
+}
+
+export interface InboxReprocessResponse {
+  item: InboxItem
+}

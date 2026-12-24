@@ -28,6 +28,7 @@ named in `sections_dropped`.
 
 import dataclasses
 import hashlib
+import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
@@ -45,18 +46,24 @@ from usali.adaptors import hotelkey_ar_aging as hk_ar
 from usali.adaptors import hotelkey_hotel_statistics as hk_stats
 from usali.adaptors import hotelkey_settlement as hk_settlement
 from usali.adaptors import opera_manager_flash as flash
+from usali.adaptors import opera_manager_report_xml as mr_xml
 from usali.adaptors import opera_market_stats as market_stats
+from usali.adaptors import opera_market_stats_xml as ms_xml
 from usali.adaptors import opera_trial_balance as opera
+from usali.adaptors import opera_trial_balance_xml as tb_xml
 from usali.adaptors import choiceadvantage_hotel_journal as ca_journal
 from usali.adaptors import choiceadvantage_hotel_statistics as ca_stats
+from usali.adaptors.magic import is_xml
 from usali.adaptors.pack import split_pack
 from usali.adaptors.pdf import Word, extract_pages_from_bytes
 from usali.adaptors.reader import is_pdf, read_words_from_bytes
+from usali.adaptors.registry import detect_xml_report
+from usali.adaptors.xml_safe import parse_xml_bytes
 from usali.detect import Detection, detect, load_registry
 from usali import daily_reports, gl_posting
 from usali.ledger_promote import promote_ledgers
 from usali.ledger_stage import stage_ledgers
-from usali.models import IngestBatch, IngestionCoverage
+from usali.models import IngestBatch, IngestionCoverage, Property
 from usali.redaction import mask_pans
 from usali.retention import (
     RetainedSection,
@@ -324,6 +331,182 @@ _PIPELINES: dict[tuple[str, str], _Handler] = {
     ("HOTELKEY", "all_payments"): _run_hotelkey_all_payments,
     ("HOTELKEY", "ar_aging"): _run_hotelkey_ar_aging,
 }
+
+
+_XmlHandler = Callable[
+    [Session, ET.Element, Detection, Path, str, int, date | None],
+    tuple[IngestBatch, date, _Counts, list[Word]],
+]
+
+
+def _lines_to_words(lines: list[tuple[str, ...]]) -> list[Word]:
+    """Convert deterministic tabular summary rows into PAN-redacted `Word` tokens
+    so `retention.build_artifact` and `daily_reports.record_retained_report` work
+    identically for XML reports."""
+    words: list[Word] = []
+    for row_idx, cols in enumerate(lines):
+        top = float((row_idx + 1) * 12)
+        x0 = 10.0
+        for col in cols:
+            cleaned = mask_pans(col).strip()
+            if not cleaned:
+                continue
+            words.append(Word(text=cleaned, x0=x0, top=top))
+            x0 += max(len(cleaned) * 5.0 + 24.0, 72.0)
+    return words
+
+
+def _run_opera_trial_balance_xml(
+    session: Session,
+    root: ET.Element,
+    det: Detection,
+    path: Path,
+    file_hash: str,
+    edition: int,
+    business_date_override: date | None,
+) -> tuple[IngestBatch, date, _Counts, list[Word]]:
+    business_date = business_date_override or tb_xml.extract_business_date_xml(root)
+    records = tb_xml.parse_trial_balance_xml(
+        root, property_id=det.property_id, business_date=business_date
+    )
+    if not records:
+        raise ValueError("OPERA trial balance XML contains no transaction rows")
+    batch = stage_records(session, records, source_file=path.name, file_hash=file_hash)
+    r = transform(session, source=det.pms_source, business_date=business_date, edition=edition)
+    ledgers = tb_xml.parse_trial_balance_ledgers_xml(
+        root, property_id=det.property_id, business_date=business_date
+    )
+    if not ledgers:
+        raise ValueError(
+            "trial balance XML has no ledger reconciliation block — Opera format changed?"
+        )
+    stage_ledgers(session, ledgers, batch=batch, source_file=path.name, file_hash=file_hash)
+    promote_ledgers(
+        session, "mapping/ledgers.yaml", source=det.pms_source, business_date=business_date
+    )
+    lines: list[tuple[str, ...]] = [
+        ("OPERA", "TRIAL BALANCE (XML)", det.property_id, business_date.isoformat()),
+    ]
+    for rec in records:
+        lines.append((
+            rec.section or "",
+            rec.pms_trx_code,
+            rec.pms_trx_desc or "",
+            str(rec.raw_amount),
+        ))
+    for led in ledgers:
+        lines.append((led.ledger_label, str(led.amount)))
+    return batch, business_date, _Counts(len(records), r.mapped, r.unmapped, r.skipped), _lines_to_words(lines)
+
+
+def _run_opera_manager_flash_xml(
+    session: Session,
+    root: ET.Element,
+    det: Detection,
+    path: Path,
+    file_hash: str,
+    edition: int,
+    business_date_override: date | None,
+) -> tuple[IngestBatch, date, _Counts, list[Word]]:
+    if business_date_override is None:
+        raise ValueError(
+            "OPERA manager_flash XML carries no business date; supply business_date_override"
+        )
+    business_date = business_date_override
+    records = mr_xml.parse_manager_report_xml(
+        root, property_id=det.property_id, business_date=business_date
+    )
+    if not records:
+        raise ValueError("OPERA manager report XML contains no statistic rows")
+    batch = stage_statistics(session, records, source_file=path.name, file_hash=file_hash)
+    r = promote_statistics(
+        session, "mapping/statistics.yaml", source=det.pms_source, business_date=business_date
+    )
+    lines: list[tuple[str, ...]] = [
+        ("OPERA", "MANAGER REPORT (XML)", det.property_id, business_date.isoformat()),
+    ]
+    for rec in records:
+        yr_tag = "LY" if rec.is_prior_year else "CY"
+        lines.append((rec.metric_label, rec.period_label, yr_tag, str(rec.value)))
+    return batch, business_date, _Counts(len(records), r.promoted, 0, r.skipped), _lines_to_words(lines)
+
+
+def _run_opera_market_stats_xml(
+    session: Session,
+    root: ET.Element,
+    det: Detection,
+    path: Path,
+    file_hash: str,
+    edition: int,
+    business_date_override: date | None,
+) -> tuple[IngestBatch, date, _Counts, list[Word]]:
+    if business_date_override is None:
+        raise ValueError(
+            "OPERA market_stats XML carries no business date; supply business_date_override"
+        )
+    business_date = business_date_override
+    records = ms_xml.parse_market_stats_xml(
+        root, property_id=det.property_id, business_date=business_date
+    )
+    if not records:
+        raise ValueError("OPERA market stats XML contains no segment rows")
+    batch = stage_segments(session, records, source_file=path.name, file_hash=file_hash)
+    r = promote_segments(
+        session, "mapping/segments.yaml", source=det.pms_source, business_date=business_date
+    )
+    lines: list[tuple[str, ...]] = [
+        ("OPERA", "MARKET CODE STATISTICS (XML)", det.property_id, business_date.isoformat()),
+    ]
+    for rec in records:
+        lines.append((
+            rec.segment_code,
+            rec.segment_desc or "",
+            rec.measure,
+            rec.period_label,
+            str(rec.value),
+        ))
+    return batch, business_date, _Counts(len(records), r.promoted_segments, 0, r.skipped), _lines_to_words(lines)
+
+
+_XML_PIPELINES: dict[tuple[str, str], _XmlHandler] = {
+    ("OPERA", "trial_balance"): _run_opera_trial_balance_xml,
+    ("OPERA", "manager_flash"): _run_opera_manager_flash_xml,
+    ("OPERA", "market_stats"): _run_opera_market_stats_xml,
+}
+
+
+def _resolve_xml_property(
+    session: Session,
+    root: ET.Element,
+    pms_source: str,
+    report_type: str,
+    target_property_id: str | None,
+) -> str:
+    if target_property_id is not None:
+        return target_property_id
+    resort = mr_xml.extract_resort_code(root)
+    if resort:
+        resort_upper = resort.upper()
+        for row in load_registry(session):
+            if row["match"].upper() == resort_upper:
+                if row["pms_source"] != pms_source:
+                    raise ValueError(
+                        f"property {row['property_id']} is registered for {row['pms_source']}, "
+                        f"but the XML report looks like {pms_source}"
+                    )
+                return row["property_id"]
+        for prop in session.execute(select(Property)).scalars().all():
+            if prop.property_id.upper() == resort_upper:
+                if prop.pms_source.upper() != pms_source:
+                    raise ValueError(
+                        f"property {prop.property_id} is registered for {prop.pms_source}, "
+                        f"but the XML report looks like {pms_source}"
+                    )
+                return prop.property_id
+    raise ValueError(
+        f"could not resolve property for {pms_source} {report_type} XML; "
+        "pass target_property_id or register its RESORT code as a detection alias"
+    )
 
 
 def record_coverage(
@@ -638,6 +821,91 @@ def process_pack(
     )
 
 
+def process_xml_bytes(
+    session: Session,
+    data: bytes,
+    name: str,
+    *,
+    processed_dir: Path,
+    failed_dir: Path,
+    edition: int = 12,
+    intake_channel: str = "upload",
+    target_property_id: str | None = None,
+    business_date_override: date | None = None,
+) -> ProcessResult:
+    """Parse, stage, transform, GL-post, and retain one XML night-audit report."""
+    file_hash = _hash(data)
+    try:
+        root = parse_xml_bytes(data)
+        detected = detect_xml_report(root)
+        if detected is None:
+            raise ValueError(f"unrecognized XML report root <{root.tag}>")
+        pms_source, report_type = detected
+        handler = _XML_PIPELINES.get((pms_source, report_type))
+        if handler is None:
+            raise ValueError(f"no XML ingestion pipeline for ({pms_source}, {report_type})")
+        property_id = _resolve_xml_property(
+            session, root, pms_source, report_type, target_property_id
+        )
+        det = Detection(pms_source=pms_source, report_type=report_type, property_id=property_id)
+        batch, business_date, counts, words = handler(
+            session, root, det, Path(name), file_hash, edition, business_date_override
+        )
+        record_coverage(session, det.property_id, business_date, det.report_type)
+        batch.status = "transformed"
+        gl_posting.post_and_record(
+            session,
+            property_id=det.property_id,
+            business_date=business_date,
+            source_type="pms_daily",
+            actor="ingestion",
+        )
+        result = ProcessResult(
+            pms_source=det.pms_source,
+            report_type=det.report_type,
+            property_id=det.property_id,
+            business_date=business_date,
+            staged=counts.staged,
+            mapped=counts.mapped,
+            unmapped=counts.unmapped,
+            skipped=counts.skipped,
+            destination=Path(name),
+        )
+        section = RetainedSection(
+            title=name,
+            pms_source=det.pms_source,
+            report_type=det.report_type,
+            property_id=det.property_id,
+            business_date=business_date,
+            words=words,
+        )
+        retained, stats = retain_section(section)
+        daily_reports.record_retained_report(
+            session,
+            ingest_batch_id=batch.batch_id,
+            section=retained,
+            stats=stats,
+            source_file=name,
+            file_sha256=file_hash,
+            file_bytes=len(data),
+            kind="single",
+            intake_channel=intake_channel,
+        )
+        session.commit()
+    except Exception as exc:
+        session.rollback()
+        _record_failure(session, name, data, exc)
+        write_error_record(failed_dir, source_file=name, data=data, error=_safe_message(exc))
+        raise ProcessingError(f"{name}: {_safe_message(exc)}") from exc
+
+    return dataclasses.replace(
+        result,
+        destination=_file_artifact(
+            processed_dir, name, data, kind="single", sections=[section], sections_dropped=[]
+        ),
+    )
+
+
 def process_document_bytes(
     session: Session,
     data: bytes,
@@ -647,9 +915,11 @@ def process_document_bytes(
     failed_dir: Path,
     edition: int = 12,
     intake_channel: str = "upload",
+    target_property_id: str | None = None,
+    business_date_override: date | None = None,
 ) -> list[ProcessResult]:
     """Ingest one file whose shape is not known in advance: a single report
-    (PDF or XLSX) or a bundled night-audit pack (PDF only).
+    (PDF, XLSX, or XML) or a bundled night-audit pack (PDF only).
 
     Single-report detection is tried first; only a ValueError from `detect`
     (nothing matched, no property resolved, or the first matching signature
@@ -674,6 +944,18 @@ def process_document_bytes(
     reasons; the failed batch and the error record were already recorded by
     `process_pack_bytes`.
     """
+    if is_xml(data):
+        return [process_xml_bytes(
+            session,
+            data,
+            name,
+            processed_dir=processed_dir,
+            failed_dir=failed_dir,
+            edition=edition,
+            intake_channel=intake_channel,
+            target_property_id=target_property_id,
+            business_date_override=business_date_override,
+        )]
     if is_pdf(data):
         try:
             words = read_words_from_bytes(data)
@@ -708,6 +990,8 @@ def process_document(
     failed_dir: Path,
     edition: int = 12,
     intake_channel: str = "upload",
+    target_property_id: str | None = None,
+    business_date_override: date | None = None,
 ) -> list[ProcessResult]:
     """Read one file of unknown shape and run it through `process_document_bytes`.
 
@@ -719,6 +1003,8 @@ def process_document(
         session, p.read_bytes(), p.name,
         processed_dir=processed_dir, failed_dir=failed_dir, edition=edition,
         intake_channel=intake_channel,
+        target_property_id=target_property_id,
+        business_date_override=business_date_override,
     )
 
 

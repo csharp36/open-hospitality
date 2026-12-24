@@ -246,7 +246,7 @@ function SlotRow({ index, slot, propertyId, onUploaded }: {
         <input
           ref={fileRef}
           type="file"
-          accept="application/pdf,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          accept=".pdf,.xlsx,.xml,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/xml,text/xml"
           className="hidden"
           aria-label={`Upload ${slot.label}`}
           onChange={(e) => {
@@ -261,7 +261,7 @@ function SlotRow({ index, slot, propertyId, onUploaded }: {
           disabled={upload.isPending}
           className="rounded-control border border-line px-3 py-1.5 text-sm text-ink disabled:opacity-50"
         >
-          {upload.isPending ? 'Uploading…' : slot.landed ? 'Re-upload' : 'Upload PDF or XLSX'}
+          {upload.isPending ? 'Uploading…' : slot.landed ? 'Re-upload' : 'Upload PDF, XLSX, or XML'}
         </button>
       </span>
     </li>
@@ -408,7 +408,7 @@ function PackDropCard({ propertyId, packLabel, slots, onUploaded }: {
         <input
           ref={fileRef}
           type="file"
-          accept="application/pdf,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          accept=".pdf,.xlsx,.xml,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/xml,text/xml"
           className="hidden"
           aria-label="Upload audit pack"
           onChange={(e) => {
@@ -423,7 +423,7 @@ function PackDropCard({ propertyId, packLabel, slots, onUploaded }: {
           disabled={upload.isPending}
           className="rounded-control bg-accent px-4 py-2 text-sm font-medium text-accent-contrast disabled:opacity-50"
         >
-          {upload.isPending ? 'Splitting & ingesting…' : allLanded ? 'Re-upload pack' : 'Upload audit pack (PDF or XLSX)'}
+          {upload.isPending ? 'Splitting & ingesting…' : allLanded ? 'Re-upload pack' : 'Upload audit pack (PDF, XLSX, or XML)'}
         </button>
         {upload.isError && (
           <span className="text-sm text-danger-red">{errorMessage(upload.error)}</span>

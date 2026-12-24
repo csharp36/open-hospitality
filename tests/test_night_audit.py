@@ -1345,7 +1345,7 @@ def test_upload_refuses_non_pdf_bytes(db_session, db_engine, tmp_path):
         files={"file": ("evil.pdf", b"MZ this is not a pdf", "application/pdf")},
     )
     assert r.status_code == 422, r.text
-    assert "PDF or XLSX" in r.json()["detail"]
+    assert "PDF, XLSX, or XML" in r.json()["detail"]
     inbox = tmp_path / "inbox"
     assert not inbox.exists() or not any(inbox.iterdir())
     staged = db_session.execute(

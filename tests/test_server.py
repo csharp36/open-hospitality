@@ -120,7 +120,7 @@ def test_ingest_refuses_bytes_that_are_neither(db_url, founding_org, tmp_path):
     )
 
     assert resp.status_code == 422
-    assert resp.json()["detail"] == "upload must be a PDF or XLSX"
+    assert resp.json()["detail"] == "upload must be a PDF, XLSX, or XML"
     assert not (tmp_path / "inbox").exists()
 
 

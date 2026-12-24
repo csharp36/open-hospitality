@@ -42,6 +42,7 @@ import BridgePage from './pages/BridgePage'
 import NotificationsPage from './pages/NotificationsPage'
 import SupportPage from './pages/SupportPage'
 import BillingPage from './pages/BillingPage'
+import InboxPage from './pages/InboxPage'
 import RouteErrorCard from './components/RouteErrorCard'
 import { CallbackPage, RootShell } from './RootShell'
 
@@ -363,6 +364,12 @@ const billingRoute = createRoute({
   }),
 })
 
+const inboxRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/inbox',
+  component: InboxPage,
+})
+
 const childRoutes = [
   callbackRoute,
   entryRoute,
@@ -388,6 +395,7 @@ const childRoutes = [
   notificationsRoute,
   supportRoute,
   billingRoute,
+  inboxRoute,
   performanceRoute,
   payrollRoute,
   payrollDashboardRoute,

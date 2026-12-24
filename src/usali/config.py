@@ -191,6 +191,11 @@ class Settings(BaseSettings):
     # store (app-side ciphertext; Cloud Run disks are ephemeral). Empty
     # keeps the local encrypted-file store — the dev/pilot default.
     photo_store_gcs_bucket: str = ""
+    # Admin night-audit inbox archive: encrypted local directory fallback
+    # (separate from `inbox_dir` so ingestion boundary tests stay untouched).
+    # When `photo_store_gcs_bucket` is set, inbox blobs live in that CMEK
+    # bucket under `inbox/org-{org_id}/...` with a 90-day lifecycle rule.
+    inbox_store_dir: Path = Path("data/inbox_archive")
 
     # Face-verified clock-in (Pillar F). Ships DARK: matching is off until
     # explicitly enabled, and the kiosk falls back to the search-only flow.
