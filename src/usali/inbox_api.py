@@ -10,6 +10,7 @@ import hashlib
 from datetime import UTC, date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -458,6 +459,60 @@ def preview_inbox_item(
         return build_expired_preview(item_id, detected_format, byte_size)
 
     return build_safe_preview(item_id, raw_bytes)
+
+
+@router.get("/{item_id}/download")
+def download_inbox_item(
+    item_id: int,
+    request: Request,
+    principal: Principal = Depends(require_inbox_admin),
+) -> Response:
+    """Download the archived file bytes as an attachment (`org_admin` only;
+    permanently excluded from support-access sessions). Writes an AuditEvent."""
+    with _session(request) as session:
+        item = session.get(InboxItem, item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="inbox item not found")
+        org_id = current_org_id(session)
+        key = item.gcs_object_key
+        safe_name = safe_component(item.filename) or f"inbox-item-{item_id}"
+
+        if not key:
+            raise HTTPException(
+                status_code=410,
+                detail="File expired past 90-day archive retention",
+            )
+        if not key.startswith(f"inbox/org-{org_id}/"):
+            raise HTTPException(status_code=403, detail="archive key org mismatch")
+
+        inbox_store: InboxStore = request.app.state.inbox_store
+        try:
+            raw_bytes = inbox_store.get(key)
+        except InboxBlobNotFound as exc:
+            raise HTTPException(
+                status_code=410,
+                detail="File expired past 90-day archive retention",
+            ) from exc
+
+        session.add(
+            AuditEvent(
+                actor_subject=principal.subject[:64],
+                action="inbox_download",
+                resource_type="inbox_item",
+                resource_id=str(item.item_id),
+            )
+        )
+        session.commit()
+
+    return Response(
+        content=raw_bytes,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="{safe_name}"',
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.post("/{item_id}/reprocess")

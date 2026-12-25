@@ -2191,3 +2191,27 @@ export async function reprocessInboxItem(
   if (!res.ok) await raiseApiError(res)
   return res.json() as Promise<InboxReprocessResponse>
 }
+
+export async function downloadInboxItem(itemId: number, fallbackFilename: string): Promise<void> {
+  const res = await fetch(`/api/inbox/${itemId}/download`, {
+    method: 'GET',
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  const blob = await res.blob()
+  const disposition = res.headers.get('Content-Disposition') ?? ''
+  const match = /filename="([^"]+)"/.exec(disposition)
+  const filename = match?.[1] || fallbackFilename || `inbox-item-${itemId}`
+  const url = URL.createObjectURL(blob)
+  try {
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}

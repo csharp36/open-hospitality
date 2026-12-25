@@ -826,8 +826,28 @@ def test_inbox_api_list_detail_preview_reprocess_rbac_support_and_rls(
     ).scalars().all()
     assert "inbox_reprocess" in audit_actions
 
-    # --- Support Grant: read_write grant can READ /api/inbox, BLOCKED on POST ---
+    # --- Download (org_admin succeeds with safe headers + audit; expired -> 410) ---
+    r_dl = client.get(f"/api/inbox/{processed_item.item_id}/download", headers=_auth(admin_a))
+    assert r_dl.status_code == 200
+    assert r_dl.headers["content-type"] == "application/octet-stream"
+    assert "attachment; filename=" in r_dl.headers["content-disposition"]
+    assert r_dl.headers["x-content-type-options"] == "nosniff"
+    assert r_dl.headers["cache-control"] == "no-store"
+    assert len(r_dl.content) > 0
+    dl_actions = db_session.execute(
+        select(AuditEvent.action).where(
+            AuditEvent.resource_type == "inbox_item",
+            AuditEvent.resource_id == str(processed_item.item_id),
+        )
+    ).scalars().all()
+    assert "inbox_download" in dl_actions
+
+    r_dl_exp = client.get(f"/api/inbox/{unsupported_item.item_id}/download", headers=_auth(admin_a))
+    assert r_dl_exp.status_code == 410
+
+    # --- Support Grant: read_write grant can READ /api/inbox, BLOCKED on POST & /download ---
     assert _is_support_blocked_surface("POST", "/api/inbox/1/reprocess")
+    assert _is_support_blocked_surface("GET", "/api/inbox/1/download")
     assert not _is_support_blocked_surface("GET", "/api/inbox")
     assert not _is_support_blocked_surface("GET", "/api/inbox/1/preview")
 
@@ -850,6 +870,12 @@ def test_inbox_api_list_detail_preview_reprocess_rbac_support_and_rls(
         == 200
     )
     assert (
+        client.get(
+            f"/api/inbox/{processed_item.item_id}/download", headers=sup_headers
+        ).status_code
+        == 403
+    )
+    assert (
         client.post(
             f"/api/inbox/{failed_item.item_id}/reprocess",
             json={},
@@ -870,6 +896,12 @@ def test_inbox_api_list_detail_preview_reprocess_rbac_support_and_rls(
     assert (
         client.get(
             f"/api/inbox/{processed_item.item_id}/preview", headers=_auth(admin_b)
+        ).status_code
+        == 404
+    )
+    assert (
+        client.get(
+            f"/api/inbox/{processed_item.item_id}/download", headers=_auth(admin_b)
         ).status_code
         == 404
     )

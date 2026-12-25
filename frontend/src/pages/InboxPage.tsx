@@ -4,6 +4,7 @@ import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
+  downloadInboxItem,
   getInboxItem,
   getInboxItems,
   getInboxPreview,
@@ -392,6 +393,10 @@ function InboxDetailPane({
     },
   })
 
+  const downloadMutation = useMutation({
+    mutationFn: () => downloadInboxItem(item.item_id, item.filename),
+  })
+
   const statusMeta = STATUS_META[item.status]
   const dateSourceMeta = item.date_source ? DATE_SOURCE_META[item.date_source] : null
   const isProcessed = item.status === 'processed'
@@ -678,8 +683,24 @@ function InboxDetailPane({
               >
                 Reprocess with date
               </button>
+
+              <button
+                type="button"
+                disabled={downloadMutation.isPending}
+                title="Download original archived file"
+                onClick={() => downloadMutation.mutate()}
+                className="rounded-control border border-line-strong bg-surface-raised px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface-sunken disabled:opacity-45"
+              >
+                {downloadMutation.isPending ? 'Downloading…' : 'Download'}
+              </button>
             </div>
           </div>
+
+          {downloadMutation.isError && (
+            <p role="alert" className="text-xs text-danger-red">
+              Download failed: {errorMessage(downloadMutation.error)}
+            </p>
+          )}
 
           {(dateOverrideBlocked || propertyReassignBlocked) && (
             <p className="text-xs text-ink-muted">

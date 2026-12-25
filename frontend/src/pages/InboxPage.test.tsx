@@ -16,6 +16,7 @@ vi.mock('../api/client', async (importOriginal) => ({
   getInboxItem: vi.fn(),
   getInboxPreview: vi.fn(),
   reprocessInboxItem: vi.fn(),
+  downloadInboxItem: vi.fn(),
 }))
 
 vi.mock('../api/checklist', () => ({
@@ -26,6 +27,7 @@ vi.mock('../api/checklist', () => ({
 
 import {
   ApiError,
+  downloadInboxItem,
   getInboxItem,
   getInboxItems,
   getInboxPreview,
@@ -479,5 +481,34 @@ describe('InboxPage — reprocess, date override & processed guard', () => {
     expect(
       await within(details).findByText(/Already processed items cannot be reprocessed onto a different date/i),
     ).toBeInTheDocument()
+  })
+
+  it('downloads the archived file when Download is clicked', async () => {
+    const strItem = makeInboxItem({
+      item_id: 404,
+      filename: 'weekly_star_report.xlsx',
+      detected_format: 'xlsx',
+      status: 'unsupported',
+    })
+    vi.mocked(getInboxItems).mockResolvedValue({
+      items: [strItem],
+      total: 1,
+      counts: { all: 1, needs_attention: 1, processed: 0, duplicate: 0 },
+    })
+    vi.mocked(getInboxItem).mockResolvedValue({ item: strItem, batch: null })
+    vi.mocked(getInboxPreview).mockResolvedValue(
+      makePreview({ item_id: 404, detected_format: 'xlsx' }),
+    )
+    vi.mocked(downloadInboxItem).mockResolvedValue(undefined)
+
+    renderInboxRoute()
+
+    const details = await screen.findByRole('region', { name: 'Item details' })
+    const dlBtn = await within(details).findByRole('button', { name: 'Download' })
+    fireEvent.click(dlBtn)
+
+    await waitFor(() => {
+      expect(downloadInboxItem).toHaveBeenCalledWith(404, 'weekly_star_report.xlsx')
+    })
   })
 })
