@@ -271,6 +271,8 @@ def _is_support_blocked_surface(method: str, path: str) -> bool:
             return True
         if norm == "/api/inbox" or norm.startswith("/api/inbox/"):
             return True
+        if norm == "/api/benchmarks" or norm.startswith("/api/benchmarks/"):
+            return True
     return False
 
 

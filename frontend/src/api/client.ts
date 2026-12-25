@@ -135,6 +135,8 @@ import type {
   InboxReprocessBody,
   InboxReprocessResponse,
   InboxStatusFilter,
+  StrBenchmarksResponse,
+  StrUploadResponse,
 } from './types'
 import { getAccessToken, login } from '../auth/oidc'
 import { orgAliasesFromToken, resolveActiveOrg } from '../auth/activeOrg'
@@ -2214,4 +2216,36 @@ export async function downloadInboxItem(itemId: number, fallbackFilename: string
   } finally {
     URL.revokeObjectURL(url)
   }
+}
+
+// --- STR / Weekly STAR Benchmarks (OH-13) ------------------------------------
+
+export function getStrBenchmarks(
+  property: string,
+  weekEnd?: string,
+): Promise<StrBenchmarksResponse> {
+  return getJson('/api/benchmarks/str', {
+    property,
+    week_end: weekEnd,
+  })
+}
+
+export async function uploadStrReport(
+  property: string,
+  file: File,
+): Promise<StrUploadResponse> {
+  const form = new FormData()
+  form.append('file', file, file.name)
+  const qs = new URLSearchParams({ property })
+  const res = await fetch(`/api/benchmarks/str/upload?${qs}`, {
+    method: 'POST',
+    headers: await authHeaders(),
+    body: form,
+  })
+  if (res.status === 401) {
+    redirectToLogin()
+    await raiseApiError(res)
+  }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<StrUploadResponse>
 }

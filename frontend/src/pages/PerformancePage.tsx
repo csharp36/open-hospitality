@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 
 import { Badge, Card, PageHeader, controlClass } from '../components/ui'
+import StrSummaryStrip from '../components/StrSummaryStrip'
 import { getNightAudit, ApiError, getPerformance } from '../api/client'
 import type { CoreMetrics, PerformanceResponse } from '../api/types'
 import { useGlobalProperty } from '../lib/propertyContext'
@@ -113,6 +114,8 @@ export default function PerformancePage() {
         title="Performance"
         subtitle="Occupancy, ADR, RevPAR, TRevPAR, GOPPAR, and CPOR for the window — each against its prior period and prior year, with PMS reconciliation."
       />
+
+      <StrSummaryStrip propertyId={property} />
 
       <Card role="region" aria-label="performance window">
         <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => e.preventDefault()}>

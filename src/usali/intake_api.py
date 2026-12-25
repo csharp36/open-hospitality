@@ -66,11 +66,13 @@ from sqlalchemy.orm import Session
 from usali.adaptors.magic import sniff_format
 from usali.adaptors.opera_trial_balance_xml import extract_business_date_xml
 from usali.adaptors.registry import detect_xml_report
+from usali.adaptors.str_weekly_star import StrParseError, is_weekly_star_xlsx
 from usali.adaptors.xml_safe import UnsafeXmlError, parse_xml_bytes
 from usali.config import get_settings
 from usali.inbox_api import archive_inbox_item, resolve_paired_trial_balance_date
 from usali.inbox_store import InboxStore
 from usali.ingestion import ProcessingError, process_document_bytes
+from usali.str_service import ingest_weekly_star_bytes
 from usali.intake import (
     InboxAttachment,
     extract_subject_date,
@@ -385,6 +387,38 @@ def _ingest_attachment(
             name=name, data=data, content_type=att.content_type,
             detected_format=fmt, inbox_status="unsupported",
             pms_source=pms_source, error_message=err,
+        )
+
+    # Cross-PMS Weekly STAR (.xlsx) benchmark reports (OH-13): recognized by
+    # workbook structure before PMS-specific night-audit validation so hotels on
+    # any PMS (OPERA, AutoClerk, HotelKey, etc.) ingest STR via their existing
+    # @intake address. Commit immediately so a subsequent attachment's rollback
+    # in the same email cannot discard committed STAR facts.
+    if fmt == "xlsx" and is_weekly_star_xlsx(data):
+        try:
+            str_res = ingest_weekly_star_bytes(
+                session, data, property_id=property_id, source_file=name
+            )
+            session.commit()
+        except StrParseError as exc:
+            session.rollback()
+            err = _masked(str(exc))
+            return _ArchivedOutcome(
+                entry=_entry(name, data, sha256, "failed", error=err),
+                name=name, data=data, content_type=att.content_type,
+                detected_format=fmt, inbox_status="failed",
+                pms_source="STR", report_type="weekly_star",
+                error_message=err,
+            )
+        att_outcome: AttachmentOutcome = "duplicate" if str_res.duplicate else "ingested"
+        inbox_st = "duplicate" if str_res.duplicate else "processed"
+        return _ArchivedOutcome(
+            entry=_entry(name, data, sha256, att_outcome),
+            name=name, data=data, content_type=att.content_type,
+            detected_format=fmt, inbox_status=inbox_st,
+            pms_source="STR", report_type="weekly_star",
+            business_date=str_res.week_end, date_source="report_body",
+            error_message=None,
         )
 
     xml_pms: str | None = None

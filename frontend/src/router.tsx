@@ -26,6 +26,7 @@ import ChecklistPage from './pages/ChecklistPage'
 import IntegrationsPage from './pages/IntegrationsPage'
 import NightAuditPage from './pages/NightAuditPage'
 import PerformancePage from './pages/PerformancePage'
+import BenchmarksPage from './pages/BenchmarksPage'
 import TimecardsPage from './pages/TimecardsPage'
 import PayRunsPage from './pages/PayRunsPage'
 import PayrollDashboardPage from './pages/PayrollDashboardPage'
@@ -239,6 +240,12 @@ const performanceRoute = createRoute({
   component: PerformancePage,
 })
 
+const benchmarksRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/benchmarks',
+  component: BenchmarksPage,
+})
+
 const payrollRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/payroll',
@@ -397,6 +404,7 @@ const childRoutes = [
   billingRoute,
   inboxRoute,
   performanceRoute,
+  benchmarksRoute,
   payrollRoute,
   payrollDashboardRoute,
   scheduleRoute,

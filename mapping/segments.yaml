@@ -1,5 +1,7 @@
 # (source, segment_code) -> USALI Rooms segment. STRICT: promotion fails on unmapped codes.
 # Segments: TRANSIENT | GROUP | CONTRACT | COMPLIMENTARY | HOUSE_USE
+- {source: OPERA, code: "A", segment: GROUP, confidence: HIGH, review_status: reviewed, notes: "Association"}
+- {source: OPERA, code: "C", segment: GROUP, confidence: HIGH, review_status: reviewed, notes: "Corporate Group"}
 - {source: OPERA, code: "D", segment: TRANSIENT, confidence: HIGH, review_status: reviewed, notes: "Discount"}
 - {source: OPERA, code: "G", segment: TRANSIENT, confidence: MEDIUM, review_status: reviewed, notes: "Corp-Global negotiated; transient unless contracted"}
 - {source: OPERA, code: "H", segment: HOUSE_USE, confidence: HIGH, review_status: reviewed, notes: "House Use"}
@@ -9,6 +11,7 @@
 - {source: OPERA, code: "M", segment: TRANSIENT, confidence: MEDIUM, review_status: needs-review, notes: "Gov/Dipl/Military"}
 - {source: OPERA, code: "N", segment: COMPLIMENTARY, confidence: HIGH, review_status: reviewed, notes: "Complimentary"}
 - {source: OPERA, code: "P", segment: TRANSIENT, confidence: HIGH, review_status: reviewed, notes: "Corp-Key Accts and BTA"}
+- {source: OPERA, code: "R", segment: TRANSIENT, confidence: HIGH, review_status: reviewed, notes: "Rack"}
 - {source: OPERA, code: "V", segment: TRANSIENT, confidence: MEDIUM, review_status: needs-review, notes: "Industry Programs"}
 - {source: OPERA, code: "W", segment: TRANSIENT, confidence: MEDIUM, review_status: needs-review, notes: "Wholesale/FIT"}
 - {source: OPERA, code: "X", segment: TRANSIENT, confidence: LOW, review_status: needs-review, notes: "(Unassigned)"}

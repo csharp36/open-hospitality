@@ -19,6 +19,7 @@ import { useQueries, useQuery } from '@tanstack/react-query'
 import { getAiBriefing, getSos } from '../api/client'
 import type { AiBriefing, BriefingAlert, MetricRow, PropertyInfo, SosReport } from '../api/types'
 import { Badge, Card, controlClass, sectionHeadClass, type BadgeTone } from '../components/ui'
+import StrSummaryStrip from '../components/StrSummaryStrip'
 import BarGradients from '../components/BarGradients'
 import { barFill, barRampCss, barWidth, topRoundedBar } from '../lib/chartBars'
 import {
@@ -848,6 +849,8 @@ export default function DashboardPage() {
       {briefingQuery.data !== undefined && (
         <MorningBriefingCard briefing={briefingQuery.data} onAsk={openAskDrawer} />
       )}
+
+      <StrSummaryStrip propertyId={property} />
 
       {ready && dayQuery.isError && (
         <Card className="flex flex-wrap items-center justify-between gap-3">

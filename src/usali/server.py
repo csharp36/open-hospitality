@@ -75,6 +75,7 @@ from usali.notifications_api import router as notifications_router
 from usali.qbo_client import QboClient, exchange_authorization_code
 from usali.schedule_api import router as schedule_router
 from usali.signup_api import router as signup_router
+from usali.str_api import router as str_router
 from usali.support_api import redeem_router as support_redeem_router
 from usali.support_api import router as support_router
 from usali.tenancy import FOUNDING_ORG_ID, OrgBoundSessionFactory, SessionFactory
@@ -583,6 +584,9 @@ def create_app(
     app.include_router(billing_webhook_router)
     # Admin Night-Audit Inbox: org_admin-only archive, safe preview, and reprocess.
     app.include_router(inbox_router, dependencies=operator_gates)
+    # STR / Weekly STAR competitive benchmarking (OH-13): reads ride property access,
+    # direct upload narrows to org_admin | property_gm (blocked on support sessions).
+    app.include_router(str_router, dependencies=operator_gates)
     # Device-authenticated (X-Kiosk-Token), NOT an operator session — so this
     # router is deliberately included without require_operator.
     app.include_router(kiosk_router)

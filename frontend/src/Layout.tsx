@@ -106,6 +106,29 @@ function InboxIcon(props: SVGProps<SVGSVGElement>) {
   )
 }
 
+function BenchmarkIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={18}
+      height={18}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      {...props}
+    >
+      <path d="M3 12h18" strokeDasharray="2.5 2.5" />
+      <path d="M4 17l5-7 4 3 7-8" />
+      <circle cx="9" cy="10" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="13" cy="13" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="20" cy="5" r="1.4" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
+
 // `show` gates by role exactly as the old top bar did — the link is a
 // convenience; enforcement stays server-side. `soon` renders a muted,
 // non-interactive placeholder, and does NOT exempt an item from `show`:
@@ -138,6 +161,7 @@ const SECTIONS: NavSection[] = [
       { to: '/dashboard', label: 'Dashboard', icon: GaugeIcon },
       { to: '/portfolio', label: 'Portfolio', icon: BuildingIcon },
       { to: '/performance', label: 'Performance', icon: TrendUpIcon },
+      { to: '/benchmarks', label: 'STR Benchmarks', icon: BenchmarkIcon },
       { to: '/bridge', label: 'GOP Bridge & DSCR', icon: LayersIcon },
     ],
   },

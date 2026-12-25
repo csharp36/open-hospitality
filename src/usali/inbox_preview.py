@@ -22,6 +22,11 @@ from usali.adaptors.opera_manager_report_xml import extract_resort_code
 from usali.adaptors.opera_trial_balance_xml import extract_business_date_xml
 from usali.adaptors.pdf import cluster_rows, extract_pages_from_bytes
 from usali.adaptors.registry import detect_xml_report
+from usali.adaptors.str_weekly_star import (
+    StrParseError,
+    is_weekly_star_xlsx,
+    parse_weekly_star_xlsx,
+)
 from usali.adaptors.xml_safe import UnsafeXmlError, parse_xml_bytes, pretty_print_xml
 from usali.redaction import mask_pans
 
@@ -268,6 +273,15 @@ def _preview_xlsx(item_id: int, data: bytes, magic_hex: str) -> dict[str, object
     summary = _empty_summary()
     summary["sheet_names"] = sheet_names
     summary["row_count"] = len(table_rows)
+
+    if is_weekly_star_xlsx(data):
+        summary["detected_pms"] = "STR"
+        summary["detected_report_type"] = "weekly_star"
+        try:
+            parsed = parse_weekly_star_xlsx(data)
+            summary["detected_date"] = parsed.metadata.week_end.isoformat()
+        except StrParseError:
+            summary["detected_date"] = None
 
     return _response(
         item_id=item_id,

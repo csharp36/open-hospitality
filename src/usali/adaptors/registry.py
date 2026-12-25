@@ -16,6 +16,7 @@ VENDOR_FORMAT_REGISTRY: dict[tuple[str, str], tuple[str, ...]] = {
     ("CHOICEADVANTAGE", "pdf"): ("hotel_journal", "hotel_statistics"),
     ("HOTELKEY", "pdf"): ("hotel_statistics",),
     ("HOTELKEY", "xlsx"): ("settlement", "all_payments", "ar_aging"),
+    ("STR", "xlsx"): ("weekly_star",),
 }
 
 _XML_ROOT_MAP: dict[str, tuple[str, str]] = {

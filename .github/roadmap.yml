@@ -173,7 +173,7 @@ roadmap:
       STAR-reported against platform-computed revenue. Built behind a feature
       flag; enablement is gated on the operator's own STR license and a
       subscriber-terms review (see #15).
-    status: considering
+    status: shipped  # 2026-12-25; migration z1a0str, Weekly STAR .xlsx adaptor, email intake & /inbox reprocess, /api/benchmarks/str, Ask AI str_benchmarks tool, and /benchmarks UI
     tags: [analytics, ingestion]
     issue: 15
 

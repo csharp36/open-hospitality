@@ -3605,4 +3605,190 @@ class InboxItem(OrgScoped, Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+# =============================================================================
+# STR / WEEKLY STAR BENCHMARKING (OH-13)
+# =============================================================================
+
+STR_REPORT_KINDS: tuple[str, ...] = ("weekly_star", "monthly_star", "dstar")
+STR_GRANULARITIES: tuple[str, ...] = (
+    "daily",
+    "weekly",
+    "running_28d",
+    "dow_weekly",
+    "dow_28d",
+)
+STR_DAYS_OF_WEEK: tuple[str, ...] = (
+    "all",
+    "sun",
+    "mon",
+    "tue",
+    "wed",
+    "thu",
+    "fri",
+    "sat",
+)
+STR_SEGMENTS: tuple[str, ...] = ("total", "transient", "group", "contract")
+STR_METRICS: tuple[str, ...] = ("occupancy", "adr", "revpar")
+
+
+class StrReportRun(OrgScoped, Base):
+    """One ingested STR / Weekly STAR benchmark workbook per property (OH-13).
+
+    Strictly tenant-isolated via `OrgScoped` + L2 `org_wall` FORCE-RLS; STR
+    comp-set data is never pooled across organizations.
+    """
+
+    __tablename__ = "str_report_run"
+    __table_args__ = (
+        CheckConstraint(
+            "report_kind IN ('weekly_star', 'monthly_star', 'dstar')",
+            name="ck_str_report_run_report_kind",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "property_id"],
+            ["property.org_id", "property.property_id"],
+            name="fk_str_report_run_property_org",
+        ),
+        UniqueConstraint(
+            "org_id",
+            "property_id",
+            "file_hash",
+            name="uq_str_report_run_org_prop_hash",
+        ),
+        UniqueConstraint(
+            "org_id",
+            "run_id",
+            name="uq_str_report_run_org_id_run_id",
+        ),
+        Index(
+            "ix_str_report_run_org_prop_week",
+            "org_id",
+            "property_id",
+            "week_end",
+        ),
+    )
+
+    run_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, autoincrement=True
+    )
+    property_id: Mapped[str] = mapped_column(String(50))
+    str_property_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    chain_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    report_kind: Mapped[str] = mapped_column(
+        String(32),
+        default="weekly_star",
+        server_default=text("'weekly_star'"),
+    )
+    week_start: Mapped[date] = mapped_column(Date)
+    week_end: Mapped[date] = mapped_column(Date)
+    currency: Mapped[str] = mapped_column(
+        String(8),
+        default="USD",
+        server_default=text("'USD'"),
+    )
+    comp_set_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    file_hash: Mapped[str] = mapped_column(String(64))
+    source_file: Mapped[str] = mapped_column(String(255))
+    row_count: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default=text("0"),
+    )
+    ingested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class StrBenchmarkFact(OrgScoped, Base):
+    """Normalized STR comp-set benchmark facts (daily, weekly, 28d, DOW, segment).
+
+    `occupancy` is always stored on the 0–100 percentage scale. `day_of_week`
+    uses `'all'` for non-DOW grains so `uq_str_benchmark_fact_grain` stays
+    strictly non-null for PostgreSQL `ON CONFLICT DO UPDATE` upserts.
+    """
+
+    __tablename__ = "str_benchmark_fact"
+    __table_args__ = (
+        CheckConstraint(
+            "granularity IN ('daily', 'weekly', 'running_28d', 'dow_weekly', 'dow_28d')",
+            name="ck_str_benchmark_fact_granularity",
+        ),
+        CheckConstraint(
+            "day_of_week IN ('all', 'sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat')",
+            name="ck_str_benchmark_fact_day_of_week",
+        ),
+        CheckConstraint(
+            "segment IN ('total', 'transient', 'group', 'contract')",
+            name="ck_str_benchmark_fact_segment",
+        ),
+        CheckConstraint(
+            "metric IN ('occupancy', 'adr', 'revpar')",
+            name="ck_str_benchmark_fact_metric",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "property_id"],
+            ["property.org_id", "property.property_id"],
+            name="fk_str_benchmark_fact_property_org",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "run_id"],
+            ["str_report_run.org_id", "str_report_run.run_id"],
+            ondelete="CASCADE",
+            name="fk_str_benchmark_fact_run_org",
+        ),
+        UniqueConstraint(
+            "org_id",
+            "property_id",
+            "granularity",
+            "period_start",
+            "period_end",
+            "day_of_week",
+            "segment",
+            "metric",
+            name="uq_str_benchmark_fact_grain",
+        ),
+        Index(
+            "ix_str_benchmark_fact_lookup",
+            "org_id",
+            "property_id",
+            "granularity",
+            "period_end",
+        ),
+    )
+
+    fact_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, autoincrement=True
+    )
+    property_id: Mapped[str] = mapped_column(String(50))
+    run_id: Mapped[int] = mapped_column(BigInteger)
+    granularity: Mapped[str] = mapped_column(String(20))
+    period_start: Mapped[date] = mapped_column(Date)
+    period_end: Mapped[date] = mapped_column(Date)
+    day_of_week: Mapped[str] = mapped_column(
+        String(8),
+        default="all",
+        server_default=text("'all'"),
+    )
+    segment: Mapped[str] = mapped_column(
+        String(20),
+        default="total",
+        server_default=text("'total'"),
+    )
+    metric: Mapped[str] = mapped_column(String(16))
+    my_value: Mapped[Decimal | None] = mapped_column(Numeric(14, 4), nullable=True)
+    my_yoy_pct: Mapped[Decimal | None] = mapped_column(Numeric(14, 4), nullable=True)
+    comp_set_value: Mapped[Decimal | None] = mapped_column(Numeric(14, 4), nullable=True)
+    comp_set_yoy_pct: Mapped[Decimal | None] = mapped_column(
+        Numeric(14, 4), nullable=True
+    )
+    index_value: Mapped[Decimal | None] = mapped_column(Numeric(14, 4), nullable=True)
+    index_yoy_pct: Mapped[Decimal | None] = mapped_column(Numeric(14, 4), nullable=True)
+    rank_position: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rank_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+
 

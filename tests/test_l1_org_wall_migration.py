@@ -233,6 +233,9 @@ def test_l1_round_trips_on_an_empty_database():
                 "ix_org_subscription_org_id",
                 # y1a0inbox: admin night-audit inbox archive.
                 "ix_inbox_item_org_id",
+                # z1a0str (OH-13): STR / Weekly STAR benchmark runs & facts.
+                "ix_str_report_run_org_id",
+                "ix_str_benchmark_fact_org_id",
             }
             assert set(_l1._ORG_TABLES) | {"property"} <= org_id_tables()
 

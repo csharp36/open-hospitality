@@ -16,11 +16,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from usali.adaptors.magic import sniff_format
+from usali.adaptors.str_weekly_star import StrParseError, is_weekly_star_xlsx
 from usali.auth import ORG_ADMIN, Principal, request_session_factory, require_grants
 from usali.inbox_preview import build_expired_preview, build_safe_preview
 from usali.inbox_store import InboxBlobNotFound, InboxStore, inbox_key
 from usali.ingestion import ProcessingError, process_document_bytes
 from usali.intake import safe_component
+from usali.str_service import ingest_weekly_star_bytes
 from usali.models import (
     INBOX_CHANNELS,
     INBOX_FORMATS,
@@ -590,79 +592,115 @@ def reprocess_inbox_item(
         detected_fmt = sniff_format(raw_bytes)
         pms_source = prop.pms_source
         prop_id = prop.property_id
-
-        verdict = validate_for_property(session, raw_bytes, prop_id, pms_source)
         now = datetime.now(UTC)
 
-        if verdict == "wrong_property":
-            item.property_id = prop_id
-            item.detected_format = detected_fmt
-            item.status = "wrong_property"
-            item.error_message = "Report belongs to a different property"
-            item.reprocessed_at = now
-        elif verdict == "not_a_night_audit_report":
-            item.property_id = prop_id
-            item.detected_format = detected_fmt
-            item.status = "unsupported"
-            item.error_message = (
-                f"Not a recognized night-audit report for {pms_source}"
-            )
-            item.reprocessed_at = now
-        else:
-            date_override = (
-                body.business_date
-                if body.business_date is not None
-                else (existing_date if detected_fmt == "xml" else None)
-            )
+        # Cross-PMS Weekly STAR (.xlsx) benchmark reports (OH-13): check before
+        # PMS-specific validation so already-archived STAR files in /inbox flip
+        # cleanly from unsupported -> processed on 1-click Reprocess.
+        if detected_fmt == "xlsx" and is_weekly_star_xlsx(raw_bytes):
+            was_processed = item.status == "processed"
             try:
-                results = process_document_bytes(
-                    session,
-                    raw_bytes,
-                    filename,
-                    processed_dir=processed_dir,
-                    failed_dir=failed_dir,
-                    intake_channel=channel,
-                    target_property_id=prop_id,
-                    business_date_override=date_override,
+                str_res = ingest_weekly_star_bytes(
+                    session, raw_bytes, property_id=prop_id, source_file=filename
                 )
-            except ProcessingError as exc:
-                # process_document_bytes rolls back the session before recording
-                # a failed IngestBatch, so re-fetch the InboxItem in a fresh unit.
+            except StrParseError as exc:
+                session.rollback()
                 reloaded = session.get(InboxItem, item_id)
                 assert reloaded is not None
                 item = reloaded
                 item.property_id = prop_id
                 item.detected_format = detected_fmt
                 item.status = "failed"
+                item.pms_source = "STR"
+                item.report_type = "weekly_star"
                 item.error_message = _mask_and_clip(str(exc), 500)
                 item.reprocessed_at = now
             else:
-                reloaded = session.get(InboxItem, item_id)
-                assert reloaded is not None
-                item = reloaded
-                first = results[0]
-                latest_batch_id = session.execute(
-                    select(IngestBatch.batch_id)
-                    .where(
-                        IngestBatch.file_hash == sha256,
-                        IngestBatch.status == "transformed",
-                    )
-                    .order_by(IngestBatch.batch_id.desc())
-                    .limit(1)
-                ).scalar_one_or_none()
-                item.property_id = first.property_id
+                item.property_id = prop_id
                 item.detected_format = detected_fmt
-                item.status = "processed"
-                item.pms_source = first.pms_source
-                item.report_type = first.report_type
-                item.business_date = first.business_date
-                if body.business_date is not None:
-                    item.date_source = "manual_override"
-                elif existing_date_source is None:
-                    item.date_source = "report_body"
-                item.batch_id = latest_batch_id
+                item.status = (
+                    "processed"
+                    if (not str_res.duplicate or was_processed)
+                    else "duplicate"
+                )
+                item.pms_source = "STR"
+                item.report_type = "weekly_star"
+                item.business_date = str_res.week_end
+                item.date_source = "report_body"
                 item.error_message = None
                 item.reprocessed_at = now
+        else:
+            verdict = validate_for_property(session, raw_bytes, prop_id, pms_source)
+
+            if verdict == "wrong_property":
+                item.property_id = prop_id
+                item.detected_format = detected_fmt
+                item.status = "wrong_property"
+                item.error_message = "Report belongs to a different property"
+                item.reprocessed_at = now
+            elif verdict == "not_a_night_audit_report":
+                item.property_id = prop_id
+                item.detected_format = detected_fmt
+                item.status = "unsupported"
+                item.error_message = (
+                    f"Not a recognized night-audit report for {pms_source}"
+                )
+                item.reprocessed_at = now
+            else:
+                date_override = (
+                    body.business_date
+                    if body.business_date is not None
+                    else (existing_date if detected_fmt == "xml" else None)
+                )
+                try:
+                    results = process_document_bytes(
+                        session,
+                        raw_bytes,
+                        filename,
+                        processed_dir=processed_dir,
+                        failed_dir=failed_dir,
+                        intake_channel=channel,
+                        target_property_id=prop_id,
+                        business_date_override=date_override,
+                    )
+                except ProcessingError as exc:
+                    # process_document_bytes rolls back the session before recording
+                    # a failed IngestBatch, so re-fetch the InboxItem in a fresh unit.
+                    reloaded = session.get(InboxItem, item_id)
+                    assert reloaded is not None
+                    item = reloaded
+                    item.property_id = prop_id
+                    item.detected_format = detected_fmt
+                    item.status = "failed"
+                    item.error_message = _mask_and_clip(str(exc), 500)
+                    item.reprocessed_at = now
+                else:
+                    reloaded = session.get(InboxItem, item_id)
+                    assert reloaded is not None
+                    item = reloaded
+                    first = results[0]
+                    latest_batch_id = session.execute(
+                        select(IngestBatch.batch_id)
+                        .where(
+                            IngestBatch.file_hash == sha256,
+                            IngestBatch.status == "transformed",
+                        )
+                        .order_by(IngestBatch.batch_id.desc())
+                        .limit(1)
+                    ).scalar_one_or_none()
+                    item.property_id = first.property_id
+                    item.detected_format = detected_fmt
+                    item.status = "processed"
+                    item.pms_source = first.pms_source
+                    item.report_type = first.report_type
+                    item.business_date = first.business_date
+                    if body.business_date is not None:
+                        item.date_source = "manual_override"
+                    elif existing_date_source is None:
+                        item.date_source = "report_body"
+                    item.batch_id = latest_batch_id
+                    item.error_message = None
+                    item.reprocessed_at = now
 
         session.add(
             AuditEvent(

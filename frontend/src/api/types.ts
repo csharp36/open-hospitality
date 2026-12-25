@@ -2482,3 +2482,116 @@ export interface InboxReprocessBody {
 export interface InboxReprocessResponse {
   item: InboxItem
 }
+
+// --- STR / Weekly STAR Benchmarks (OH-13) ------------------------------------
+
+export interface StrMetricCard {
+  my_value: string | null
+  my_yoy_pct: string | null
+  comp_set_value: string | null
+  comp_set_yoy_pct: string | null
+  index_value: string | null
+  index_yoy_pct: string | null
+  rank_position: number | null
+  rank_total: number | null
+}
+
+export interface StrMetricTriplet {
+  occupancy: StrMetricCard | null
+  adr: StrMetricCard | null
+  revpar: StrMetricCard | null
+}
+
+export interface StrAvailableWeek {
+  run_id: number
+  week_start: string
+  week_end: string
+  source_file: string
+  row_count: number
+  ingested_at: string
+}
+
+export interface StrDowRow extends StrMetricTriplet {
+  day_of_week: 'sun' | 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat'
+}
+
+export interface StrSegmentRow extends StrMetricTriplet {
+  segment: 'total' | 'transient' | 'group' | 'contract'
+}
+
+export interface StrWeeklyTrendPoint {
+  week_start: string
+  week_end: string
+  my_occ: string | null
+  comp_occ: string | null
+  mpi: string | null
+  my_adr: string | null
+  comp_adr: string | null
+  ari: string | null
+  my_revpar: string | null
+  comp_revpar: string | null
+  rgi: string | null
+  revpar_rank_position: number | null
+  revpar_rank_total: number | null
+}
+
+export interface StrDailyPoint {
+  business_date: string
+  my_occ: string | null
+  comp_occ: string | null
+  mpi: string | null
+  my_adr: string | null
+  comp_adr: string | null
+  ari: string | null
+  my_revpar: string | null
+  comp_revpar: string | null
+  rgi: string | null
+}
+
+export interface StrReconciliation {
+  available: boolean
+  reason: string | null
+  basis: string | null
+  star_occupancy: string | null
+  pms_occupancy: string | null
+  occupancy_diff: string | null
+  star_adr: string | null
+  pms_adr: string | null
+  adr_diff: string | null
+  star_revpar: string | null
+  pms_revpar: string | null
+  revpar_diff: string | null
+}
+
+export interface StrBenchmarksResponse {
+  property_id: string
+  has_data: boolean
+  selected_week_start: string | null
+  selected_week_end: string | null
+  str_property_id: string | null
+  chain_id: string | null
+  currency: string
+  comp_set_size: number | null
+  available_weeks: StrAvailableWeek[]
+  weekly: StrMetricTriplet
+  running_28d: StrMetricTriplet
+  dow_weekly: StrDowRow[]
+  dow_28d: StrDowRow[]
+  segmentation: {
+    weekly: StrSegmentRow[]
+    running_28d: StrSegmentRow[]
+  }
+  weekly_trend: StrWeeklyTrendPoint[]
+  daily_series: StrDailyPoint[]
+  reconciliation: StrReconciliation
+}
+
+export interface StrUploadResponse {
+  run_id: number
+  property_id: string
+  week_start: string
+  week_end: string
+  row_count: number
+  duplicate: boolean
+  inbox_item_id: number
+}

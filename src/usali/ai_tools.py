@@ -35,6 +35,7 @@ from usali import (
     performance,
     portfolio,
     reporting,
+    str_service,
 )
 from usali.models import Department, Property, PropertyStatConfig
 
@@ -76,6 +77,7 @@ _MONTH_YEAR_RE = re.compile(
     r"(?:\s+(20\d{2}))?\b",
     re.IGNORECASE,
 )
+_STR_TOKEN_RE = re.compile(r"\b(str|star|mpi|ari|rgi)\b", re.IGNORECASE)
 
 COPILOT_SYSTEM_PROMPT = (
     "You are Open Hospitality's AI Financial Analyst for hotel owners. "
@@ -760,6 +762,15 @@ def tool_labor_privacy_check(
     return payload, disclosure_redacted, notes
 
 
+def tool_str_benchmarks(
+    session: Session,
+    *,
+    property_id: str,
+) -> dict[str, object]:
+    """Tool 9: Latest STR / Weekly STAR comp-set indices, rank, DOW, and trend."""
+    return str_service.get_str_summary_for_ai(session, property_id=property_id)
+
+
 # =============================================================================
 # DETERMINISTIC TOOL ROUTER
 # =============================================================================
@@ -814,6 +825,18 @@ def select_and_run_tools(
         if name not in selected and len(selected) < 4:
             selected.append(name)
 
+    wants_str = bool(_STR_TOKEN_RE.search(q_low)) or _contains_any(
+        q_low,
+        (
+            "comp set",
+            "compset",
+            "comp-set",
+            "market share",
+            "benchmark",
+            "competitor",
+            "index",
+        ),
+    )
     wants_portfolio = (
         len(mentioned_pids) >= 2
         or _contains_any(
@@ -963,6 +986,8 @@ def select_and_run_tools(
 
     if wants_labor_privacy:
         _add("labor_privacy_check")
+    if wants_str:
+        _add("str_benchmarks")
     if wants_portfolio:
         _add("portfolio_rollup")
     if wants_bridge:
@@ -1249,6 +1274,36 @@ def select_and_run_tools(
                 }
             )
 
+        elif tool_name == "str_benchmarks":
+            res = tool_str_benchmarks(session, property_id=target_pid)
+            facts["str_benchmarks"] = res
+            str_highlights: list[str] = []
+            if res.get("available"):
+                ws = res.get("week_start")
+                we = res.get("week_end")
+                if ws and we:
+                    str_highlights.append(f"Week: {ws} to {we}")
+                lw = res.get("latest_week")
+                if isinstance(lw, dict):
+                    if isinstance(lw.get("mpi"), str):
+                        str_highlights.append(f"MPI {_q1(Decimal(str(lw['mpi'])))}")
+                    if isinstance(lw.get("ari"), str):
+                        str_highlights.append(f"ARI {_q1(Decimal(str(lw['ari'])))}")
+                    if isinstance(lw.get("rgi"), str):
+                        str_highlights.append(f"RGI {_q1(Decimal(str(lw['rgi'])))}")
+                    if isinstance(lw.get("revpar_rank"), str):
+                        str_highlights.append(f"Rank #{lw['revpar_rank']}")
+            else:
+                str_highlights.append("No STR data ingested")
+            evidence.append(
+                {
+                    "tool": "str_benchmarks",
+                    "label": f"STR Comp-Set Benchmarks ({target_pid})",
+                    "deep_link": "/benchmarks",
+                    "highlights": str_highlights,
+                }
+            )
+
     followups = _build_suggested_followups(selected, len(allowed_properties) > 1)
     return ToolExecutionBundle(
         property_id=target_pid,
@@ -1400,7 +1455,91 @@ def compose_deterministic_answer(question: str, bundle: ToolExecutionBundle) -> 
                     )
         sections.append("\n".join(lines))
 
-    # 2. Portfolio Comparison
+    # 2. STR Comp-Set Benchmarks
+    str_data = bundle.facts.get("str_benchmarks")
+    if isinstance(str_data, dict):
+        lines = [f"### STR Comp-Set Benchmarks ({bundle.property_name})"]
+        if not str_data.get("available"):
+            lines.append(f"- {str_data.get('reason')}")
+        else:
+            ws = str_data.get("week_start")
+            we = str_data.get("week_end")
+            lw = str_data.get("latest_week")
+            if isinstance(lw, dict):
+                idx_bits: list[str] = []
+                if isinstance(lw.get("mpi"), str):
+                    idx_bits.append(f"MPI {_q1(Decimal(str(lw['mpi'])))}")
+                if isinstance(lw.get("ari"), str):
+                    idx_bits.append(f"ARI {_q1(Decimal(str(lw['ari'])))}")
+                if isinstance(lw.get("rgi"), str):
+                    idx_bits.append(f"RGI {_q1(Decimal(str(lw['rgi'])))}")
+                rank_clause = (
+                    f" (RevPAR Rank #{lw['revpar_rank']})"
+                    if isinstance(lw.get("revpar_rank"), str)
+                    else ""
+                )
+                if idx_bits:
+                    lines.append(
+                        f"- **Latest Week ({ws} to {we}):** "
+                        + ", ".join(idx_bits)
+                        + f"{rank_clause}."
+                    )
+                vs_bits: list[str] = []
+                if isinstance(lw.get("my_occ"), str) and isinstance(lw.get("comp_occ"), str):
+                    vs_bits.append(
+                        f"Occupancy {_fmt_pct(str(lw['my_occ']))} vs. Comp Set {_fmt_pct(str(lw['comp_occ']))}"
+                    )
+                if isinstance(lw.get("my_adr"), str) and isinstance(lw.get("comp_adr"), str):
+                    vs_bits.append(
+                        f"ADR {_fmt_money(str(lw['my_adr']))} vs. Comp Set {_fmt_money(str(lw['comp_adr']))}"
+                    )
+                if isinstance(lw.get("my_revpar"), str) and isinstance(lw.get("comp_revpar"), str):
+                    vs_bits.append(
+                        f"RevPAR {_fmt_money(str(lw['my_revpar']))} vs. Comp Set {_fmt_money(str(lw['comp_revpar']))}"
+                    )
+                if vs_bits:
+                    lines.append("- **Property vs. Comp Set:** " + "; ".join(vs_bits) + ".")
+            r28 = str_data.get("running_28d")
+            if isinstance(r28, dict):
+                r28_bits: list[str] = []
+                if isinstance(r28.get("mpi"), str):
+                    r28_bits.append(f"MPI {_q1(Decimal(str(r28['mpi'])))}")
+                if isinstance(r28.get("ari"), str):
+                    r28_bits.append(f"ARI {_q1(Decimal(str(r28['ari'])))}")
+                if isinstance(r28.get("rgi"), str):
+                    r28_bits.append(f"RGI {_q1(Decimal(str(r28['rgi'])))}")
+                if r28_bits:
+                    r28_rank = (
+                        f" (RevPAR Rank #{r28['revpar_rank']})"
+                        if isinstance(r28.get("revpar_rank"), str)
+                        else ""
+                    )
+                    lines.append(
+                        "- **Running 28-Day:** " + ", ".join(r28_bits) + f"{r28_rank}."
+                    )
+            strong = str_data.get("strongest_dow")
+            weak = str_data.get("weakest_dow")
+            if isinstance(strong, dict) and isinstance(weak, dict):
+                s_day = str(strong.get("day_of_week", "")).upper()
+                w_day = str(weak.get("day_of_week", "")).upper()
+                s_rgi = (
+                    f"RGI {_q1(Decimal(str(strong['rgi'])))}"
+                    if isinstance(strong.get("rgi"), str)
+                    else ""
+                )
+                w_rgi = (
+                    f"RGI {_q1(Decimal(str(weak['rgi'])))}"
+                    if isinstance(weak.get("rgi"), str)
+                    else ""
+                )
+                if s_day and w_day:
+                    lines.append(
+                        f"- **Day-of-Week Spread:** Strongest {s_day} ({s_rgi}), "
+                        f"weakest {w_day} ({w_rgi})."
+                    )
+        sections.append("\n".join(lines))
+
+    # 3. Portfolio Comparison
     port = bundle.facts.get("portfolio_rollup")
     if isinstance(port, dict):
         lines = [f"### Portfolio Roll-Up ({window_label})"]
