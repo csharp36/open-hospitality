@@ -178,3 +178,69 @@ def test_seed_accounting_demo_backfill_idempotent_and_calibrated(
         ]
         assert len(sssj_util_rows) == 1
         assert sssj_util_rows[0]["favorable"] is False
+
+
+def test_seed_extends_july_through_december_and_backfills_str(
+    db_session, db_engine, monkeypatch
+):
+    """Extending an already-seeded May–July world through Dec 25, 2026 must:
+    - Seed Aug–Dec financial/stat/segment/ledger facts via `extend_to`.
+    - Post Aug–Dec GL JEs, AP bills (May–Nov paid, Dec open), and backfill
+      P08–P12 lines onto the existing 2026 baseline BudgetVersion.
+    - Seed Weekly STAR benchmarks (July–Dec 2026) idempotently."""
+    import usali.synthetic_year as sy
+    from usali.models import StrBenchmarkFact, StrReportRun
+    from usali.str_service import get_str_benchmarks_payload
+
+    may_jul = _may_through_july_2026()
+    monkeypatch.setattr(sy, "synthetic_dates", lambda: may_jul)
+    factory = OrgBoundSessionFactory(make_session_factory(db_engine), FOUNDING_ORG_ID)
+
+    with factory() as session:
+        demo_seed._seed_base(session)
+        demo_seed._seed_property_config(session)
+
+        # Phase 1: original May–July world (like the existing demo DB)
+        demo_seed._seed_synthetic_year(session)
+        demo_seed._seed_accounting_demo(session)
+
+        # Phase 2: extend through Dec 25, 2026 + STR benchmarks
+        dec_25 = date(2026, 12, 25)
+        demo_seed._seed_synthetic_year(session, extend_to=dec_25)
+        demo_seed._seed_accounting_demo(session)
+        demo_seed._seed_str_demo(session, end_date=dec_25)
+
+        # Verify December GL, AP bills (8 months x 4 x 2 = 64 bills, 56 paid, 8 open)
+        assert int(session.scalar(select(func.count()).select_from(ApBill)) or 0) == 64
+        assert int(session.scalar(select(func.count()).select_from(ApPayment)) or 0) == 56
+        assert int(session.scalar(select(func.count()).select_from(BudgetVersion)) or 0) == 2
+
+        # Verify December budget variance (P12) backfilled onto existing BudgetVersion
+        dec_var = budget.compute_variance_report(
+            session, property_id="HISJ", fiscal_year=2026, from_period=12, to_period=12
+        )
+        assert len(dec_var["money"]) >= 6  # type: ignore[arg-type]
+
+        # Verify December profitability & DSCR work cleanly
+        dec_bridge = bridge.compute_gop_bridge(
+            session, property_id="HISJ", from_date=date(2026, 12, 1), to_date=dec_25
+        )
+        assert dec_bridge["available"] is True
+
+        # Verify STR benchmarks seeded through Dec 2026 and idempotent on re-run
+        run_count = int(session.scalar(select(func.count()).select_from(StrReportRun)) or 0)
+        fact_count = int(session.scalar(select(func.count()).select_from(StrBenchmarkFact)) or 0)
+        assert run_count >= 48  # ~25 weeks x 2 properties
+        assert fact_count > 0
+
+        hisj_str = get_str_benchmarks_payload(session, property_id="HISJ")
+        assert hisj_str["has_data"] is True
+        assert hisj_str["selected_week_end"] == "2026-12-19"
+        assert hisj_str["reconciliation"]["available"] is True
+
+        # Re-run everything: must be 100% idempotent
+        demo_seed._seed_accounting_demo(session)
+        demo_seed._seed_str_demo(session, end_date=dec_25)
+        assert int(session.scalar(select(func.count()).select_from(ApBill)) or 0) == 64
+        assert int(session.scalar(select(func.count()).select_from(StrReportRun)) or 0) == run_count
+        assert int(session.scalar(select(func.count()).select_from(StrBenchmarkFact)) or 0) == fact_count

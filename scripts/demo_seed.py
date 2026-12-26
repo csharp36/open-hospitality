@@ -54,6 +54,7 @@ The demo world (once, guarded by a sentinel audit event):
 """
 
 import argparse
+import calendar
 import json
 import sys
 from collections import defaultdict
@@ -112,6 +113,8 @@ from usali.models import (  # noqa: E402
     Schedule,
     Shift,
     SickLeaveLedger,
+    StrBenchmarkFact,
+    StrReportRun,
     UsaliFinancialFact,
     UsaliStatisticFact,
 )
@@ -556,7 +559,7 @@ def _seed_property_config(session: Session) -> None:
 _ACCOUNTING_PROPERTIES: tuple[str, ...] = ("HISJ", "SSSJ")
 _ACCOUNTING_START = date(2026, 5, 1)
 _ACCOUNTING_END = date(2026, 7, 31)
-_ACCOUNTING_MONTHS: tuple[int, ...] = (5, 6, 7)
+_ACCOUNTING_MONTHS: tuple[int, ...] = (5, 6, 7, 8, 9, 10, 11, 12)
 _DEMO_BUDGET_NAME = "2026 Operating Budget (Baseline)"
 _Q2 = Decimal("0.01")
 _Q4 = Decimal("0.0001")
@@ -600,69 +603,76 @@ _DEMO_AP_VENDORS: tuple[tuple[str, str, str, int, str], ...] = (
 # with summer utilities/OTA pressure).
 _AP_EXPENSE_SHARES: dict[str, dict[int, dict[str, Decimal]]] = {
     "HISJ": {
-        5: {
-            "ROOMS": Decimal("0.215"),
-            "ADMIN": Decimal("0.150"),
-            "OTA": Decimal("0.115"),
-            "UTIL": Decimal("0.075"),
-        },
-        6: {
-            "ROOMS": Decimal("0.210"),
-            "ADMIN": Decimal("0.148"),
-            "OTA": Decimal("0.112"),
-            "UTIL": Decimal("0.080"),
-        },
-        7: {
-            "ROOMS": Decimal("0.205"),
-            "ADMIN": Decimal("0.145"),
-            "OTA": Decimal("0.110"),
-            "UTIL": Decimal("0.085"),
-        },
+        5: {"ROOMS": Decimal("0.215"), "ADMIN": Decimal("0.150"), "OTA": Decimal("0.115"), "UTIL": Decimal("0.075")},
+        6: {"ROOMS": Decimal("0.210"), "ADMIN": Decimal("0.148"), "OTA": Decimal("0.112"), "UTIL": Decimal("0.080")},
+        7: {"ROOMS": Decimal("0.205"), "ADMIN": Decimal("0.145"), "OTA": Decimal("0.110"), "UTIL": Decimal("0.085")},
+        8: {"ROOMS": Decimal("0.208"), "ADMIN": Decimal("0.146"), "OTA": Decimal("0.112"), "UTIL": Decimal("0.086")},
+        9: {"ROOMS": Decimal("0.212"), "ADMIN": Decimal("0.148"), "OTA": Decimal("0.114"), "UTIL": Decimal("0.082")},
+        10: {"ROOMS": Decimal("0.215"), "ADMIN": Decimal("0.150"), "OTA": Decimal("0.116"), "UTIL": Decimal("0.078")},
+        11: {"ROOMS": Decimal("0.222"), "ADMIN": Decimal("0.154"), "OTA": Decimal("0.118"), "UTIL": Decimal("0.080")},
+        12: {"ROOMS": Decimal("0.228"), "ADMIN": Decimal("0.158"), "OTA": Decimal("0.120"), "UTIL": Decimal("0.084")},
     },
     "SSSJ": {
-        5: {
-            "ROOMS": Decimal("0.225"),
-            "ADMIN": Decimal("0.155"),
-            "OTA": Decimal("0.118"),
-            "UTIL": Decimal("0.080"),
-        },
-        6: {
-            "ROOMS": Decimal("0.225"),
-            "ADMIN": Decimal("0.155"),
-            "OTA": Decimal("0.120"),
-            "UTIL": Decimal("0.085"),
-        },
-        7: {
-            "ROOMS": Decimal("0.230"),
-            "ADMIN": Decimal("0.158"),
-            "OTA": Decimal("0.122"),
-            "UTIL": Decimal("0.095"),
-        },
+        5: {"ROOMS": Decimal("0.225"), "ADMIN": Decimal("0.155"), "OTA": Decimal("0.118"), "UTIL": Decimal("0.080")},
+        6: {"ROOMS": Decimal("0.225"), "ADMIN": Decimal("0.155"), "OTA": Decimal("0.120"), "UTIL": Decimal("0.085")},
+        7: {"ROOMS": Decimal("0.230"), "ADMIN": Decimal("0.158"), "OTA": Decimal("0.122"), "UTIL": Decimal("0.095")},
+        8: {"ROOMS": Decimal("0.228"), "ADMIN": Decimal("0.156"), "OTA": Decimal("0.122"), "UTIL": Decimal("0.094")},
+        9: {"ROOMS": Decimal("0.226"), "ADMIN": Decimal("0.156"), "OTA": Decimal("0.120"), "UTIL": Decimal("0.088")},
+        10: {"ROOMS": Decimal("0.228"), "ADMIN": Decimal("0.158"), "OTA": Decimal("0.120"), "UTIL": Decimal("0.084")},
+        11: {"ROOMS": Decimal("0.232"), "ADMIN": Decimal("0.160"), "OTA": Decimal("0.122"), "UTIL": Decimal("0.086")},
+        12: {"ROOMS": Decimal("0.236"), "ADMIN": Decimal("0.162"), "OTA": Decimal("0.124"), "UTIL": Decimal("0.090")},
     },
 }
 
 # Budget-to-actual multipliers per (property, period_num) so /budgets variance
-# reporting tells a sharp, realistic story: HISJ beating July revenue and
-# controlling costs; SSSJ slightly behind revenue and over budget on utilities.
+# reporting tells a sharp, realistic story across May–December 2026: HISJ
+# beating peak/fall revenue and controlling costs; SSSJ slightly behind revenue
+# and over budget on utilities.
 _BUDGET_REV_MULT: dict[str, dict[int, Decimal]] = {
-    "HISJ": {5: Decimal("1.01"), 6: Decimal("0.98"), 7: Decimal("0.96")},
-    "SSSJ": {5: Decimal("0.99"), 6: Decimal("1.01"), 7: Decimal("1.03")},
+    "HISJ": {
+        5: Decimal("1.01"), 6: Decimal("0.98"), 7: Decimal("0.96"),
+        8: Decimal("0.97"), 9: Decimal("0.98"), 10: Decimal("0.97"),
+        11: Decimal("0.99"), 12: Decimal("0.98"),
+    },
+    "SSSJ": {
+        5: Decimal("0.99"), 6: Decimal("1.01"), 7: Decimal("1.03"),
+        8: Decimal("1.02"), 9: Decimal("1.01"), 10: Decimal("1.02"),
+        11: Decimal("1.03"), 12: Decimal("1.02"),
+    },
 }
 _BUDGET_EXP_MULT: dict[str, dict[int, dict[str, Decimal]]] = {
     "HISJ": {
         5: {"5100": Decimal("1.00"), "5200": Decimal("1.00"), "5300": Decimal("1.01"), "5500": Decimal("1.02")},
         6: {"5100": Decimal("1.02"), "5200": Decimal("1.01"), "5300": Decimal("1.02"), "5500": Decimal("1.03")},
         7: {"5100": Decimal("1.03"), "5200": Decimal("1.02"), "5300": Decimal("1.03"), "5500": Decimal("1.04")},
+        8: {"5100": Decimal("1.02"), "5200": Decimal("1.01"), "5300": Decimal("1.02"), "5500": Decimal("1.03")},
+        9: {"5100": Decimal("1.01"), "5200": Decimal("1.01"), "5300": Decimal("1.02"), "5500": Decimal("1.02")},
+        10: {"5100": Decimal("1.02"), "5200": Decimal("1.01"), "5300": Decimal("1.02"), "5500": Decimal("1.03")},
+        11: {"5100": Decimal("1.01"), "5200": Decimal("1.00"), "5300": Decimal("1.01"), "5500": Decimal("1.02")},
+        12: {"5100": Decimal("1.01"), "5200": Decimal("1.01"), "5300": Decimal("1.02"), "5500": Decimal("1.03")},
     },
     "SSSJ": {
         5: {"5100": Decimal("0.99"), "5200": Decimal("1.00"), "5300": Decimal("0.99"), "5500": Decimal("0.97")},
         6: {"5100": Decimal("0.98"), "5200": Decimal("0.99"), "5300": Decimal("0.98"), "5500": Decimal("0.95")},
         7: {"5100": Decimal("0.97"), "5200": Decimal("0.98"), "5300": Decimal("0.96"), "5500": Decimal("0.91")},
+        8: {"5100": Decimal("0.98"), "5200": Decimal("0.99"), "5300": Decimal("0.97"), "5500": Decimal("0.93")},
+        9: {"5100": Decimal("0.99"), "5200": Decimal("0.99"), "5300": Decimal("0.98"), "5500": Decimal("0.95")},
+        10: {"5100": Decimal("0.98"), "5200": Decimal("0.99"), "5300": Decimal("0.97"), "5500": Decimal("0.94")},
+        11: {"5100": Decimal("0.97"), "5200": Decimal("0.98"), "5300": Decimal("0.97"), "5500": Decimal("0.93")},
+        12: {"5100": Decimal("0.98"), "5200": Decimal("0.98"), "5300": Decimal("0.97"), "5500": Decimal("0.92")},
     },
 }
 _BUDGET_OCC_MULT: dict[str, dict[int, Decimal]] = {
-    "HISJ": {5: Decimal("1.005"), 6: Decimal("0.985"), 7: Decimal("0.970")},
-    "SSSJ": {5: Decimal("0.995"), 6: Decimal("1.005"), 7: Decimal("1.020")},
+    "HISJ": {
+        5: Decimal("1.005"), 6: Decimal("0.985"), 7: Decimal("0.970"),
+        8: Decimal("0.980"), 9: Decimal("0.985"), 10: Decimal("0.975"),
+        11: Decimal("0.990"), 12: Decimal("0.985"),
+    },
+    "SSSJ": {
+        5: Decimal("0.995"), 6: Decimal("1.005"), 7: Decimal("1.020"),
+        8: Decimal("1.015"), 9: Decimal("1.010"), 10: Decimal("1.015"),
+        11: Decimal("1.020"), 12: Decimal("1.015"),
+    },
 }
 
 # Below-GOP bridge & debt schedule parameters calibrated so:
@@ -783,24 +793,28 @@ def _seed_accounting_demo(session: Session) -> None:
     if inserted_accts:
         session.commit()
 
-    # Discover which target properties have financial facts in May–July 2026.
+    # Discover all seeded financial facts from May 2026 onward (naturally
+    # covering May–July in fixed unit tests AND May–today in cloud demos).
     fact_pairs = set(
         session.execute(
             select(UsaliFinancialFact.property_id, UsaliFinancialFact.business_date)
             .where(
                 UsaliFinancialFact.property_id.in_(_ACCOUNTING_PROPERTIES),
                 UsaliFinancialFact.business_date >= _ACCOUNTING_START,
-                UsaliFinancialFact.business_date <= _ACCOUNTING_END,
             )
             .distinct()
         ).all()
     )
     active_props = sorted({pid for pid, _ in fact_pairs})
     if not active_props:
-        print("  no May–July 2026 financial facts found — accounting backfill skipped")
+        print("  no May 2026+ financial facts found — accounting backfill skipped")
         return
 
-    # 2. GL Journal Posting for unposted pms_daily dates in 2026-05-01..2026-07-31.
+    max_fact_date = max(d for _, d in fact_pairs)
+    seeded_months = sorted({(d.year, d.month) for _, d in fact_pairs})
+    latest_ym = seeded_months[-1]
+
+    # 2. GL Journal Posting for unposted pms_daily dates from 2026-05-01 onward.
     already_posted = set(
         session.execute(
             select(GlPostingLedger.property_id, GlPostingLedger.business_date).where(
@@ -809,7 +823,7 @@ def _seed_accounting_demo(session: Session) -> None:
                 GlPostingLedger.status == "posted",
                 GlPostingLedger.entry_id.is_not(None),
                 GlPostingLedger.business_date >= _ACCOUNTING_START,
-                GlPostingLedger.business_date <= _ACCOUNTING_END,
+                GlPostingLedger.business_date <= max_fact_date,
             )
         ).all()
     )
@@ -851,22 +865,25 @@ def _seed_accounting_demo(session: Session) -> None:
             existing_vendors[v_name] = vendor
         vendors_by_code[inv_code] = vendor
 
-    existing_invoices = set(
-        session.execute(
-            select(ApBill.property_id, ApBill.invoice_number).where(
+    existing_bills_by_key = {
+        (b.property_id, b.invoice_number): b
+        for b in session.execute(
+            select(ApBill).where(
                 ApBill.property_id.in_(active_props),
                 ApBill.invoice_number.like("DEMO-%"),
             )
-        ).all()
-    )
+        ).scalars().all()
+    }
     bills_created = 0
+    bills_settled = 0
     for pid in active_props:
         prop_shares = _AP_EXPENSE_SHARES.get(pid)
         if prop_shares is None:
             continue
-        for month in _ACCOUNTING_MONTHS:
-            m_start = date(2026, month, 1)
-            m_end = date(2026, month + 1, 1) - timedelta(days=1)
+        for year, month in seeded_months:
+            m_start = date(year, month, 1)
+            m_last_day = calendar.monthrange(year, month)[1]
+            m_end = min(date(year, month, m_last_day), max_fact_date)
             month_nets = _posted_gl_nets_for_window(
                 session,
                 property_id=pid,
@@ -885,13 +902,28 @@ def _seed_accounting_demo(session: Session) -> None:
             if monthly_rev <= Decimal("0"):
                 continue
 
-            # Mid-month date (15th) lands cleanly inside BOTH calendar months
-            # (HISJ) and 4-4-5 fiscal periods P05/P06/P07 (SSSJ).
-            bill_date = date(2026, month, 15)
-            shares = prop_shares[month]
+            # Mid-month date (15th, or m_end for partial early-month runs) lands
+            # cleanly inside both calendar months (HISJ) and 4-4-5 periods (SSSJ).
+            bill_date = min(date(year, month, 15), m_end)
+            shares = prop_shares.get(month, prop_shares[7])
             for inv_code, _v_name, acct_code, _terms_days, line_desc in _DEMO_AP_VENDORS:
-                inv_num = f"DEMO-{pid}-2026-{month:02d}-{inv_code}"
-                if (pid, inv_num) in existing_invoices:
+                inv_num = f"DEMO-{pid}-{year}-{month:02d}-{inv_code}"
+                existing_bill = existing_bills_by_key.get((pid, inv_num))
+                if existing_bill is not None:
+                    # Settle previously-open demo bills from prior months once
+                    # newer months arrive (e.g. July bills when extending to Dec).
+                    if (year, month) < latest_ym and existing_bill.status == "approved":
+                        arap.record_ap_payment(
+                            session,
+                            bill=existing_bill,
+                            payment_date=date(year, month, min(28, m_last_day)),
+                            amount=Decimal(str(existing_bill.total_amount)),
+                            cash_account_code="1000",
+                            reference=f"ACH-{inv_num}",
+                            actor_subject="demo-seed",
+                            actor_username="demo-seed",
+                        )
+                        bills_settled += 1
                     continue
                 amount = (monthly_rev * shares[inv_code]).quantize(_Q2)
                 if amount <= Decimal("0"):
@@ -906,11 +938,11 @@ def _seed_accounting_demo(session: Session) -> None:
                     lines=[
                         arap.BillLineInput(
                             account_code=acct_code,
-                            description=f"{line_desc} (2026-{month:02d})",
+                            description=f"{line_desc} ({year}-{month:02d})",
                             amount=amount,
                         )
                     ],
-                    memo=f"Monthly operating bill for 2026-{month:02d} (demo seed)",
+                    memo=f"Monthly operating bill for {year}-{month:02d} (demo seed)",
                     actor_subject="demo-seed",
                     actor_username="demo-seed",
                 )
@@ -920,29 +952,36 @@ def _seed_accounting_demo(session: Session) -> None:
                     actor_subject="demo-seed",
                     actor_username="demo-seed",
                 )
-                # Settle May & June bills so /arap shows paid history alongside
-                # open July payables.
-                if month in (5, 6):
+                # Settle every completed prior month so /arap shows paid history
+                # alongside open current-month payables.
+                if (year, month) < latest_ym:
                     arap.record_ap_payment(
                         session,
                         bill=bill,
-                        payment_date=date(2026, month, 28),
+                        payment_date=date(year, month, min(28, m_last_day)),
                         amount=amount,
                         cash_account_code="1000",
                         reference=f"ACH-{inv_num}",
                         actor_subject="demo-seed",
                         actor_username="demo-seed",
                     )
-                existing_invoices.add((pid, inv_num))
+                existing_bills_by_key[(pid, inv_num)] = bill
                 bills_created += 1
-    if bills_created:
+    if bills_created or bills_settled:
         session.commit()
 
-    # 4. Baseline 2026 Annual Budget (May–July / P05–P07 calibrated within ±3–9%).
+    # 4. Baseline 2026 Annual Budget (creates version if absent; backfills newly
+    #    seeded periods like P08–P12 onto an already-existing baseline idempotently).
     budgets_created = 0
+    budget_lines_backfilled = 0
+    seeded_2026_months = sorted({m for y, m in seeded_months if y == 2026})
     for pid in active_props:
-        has_budget = session.execute(
-            select(BudgetVersion.budget_version_id).where(
+        f_cfg = fiscal.config_for(session, pid)
+        if f_cfg is None:
+            continue
+
+        version = session.execute(
+            select(BudgetVersion).where(
                 BudgetVersion.property_id == pid,
                 BudgetVersion.fiscal_year == 2026,
                 (
@@ -951,83 +990,102 @@ def _seed_accounting_demo(session: Session) -> None:
                 ),
             ).limit(1)
         ).scalar_one_or_none()
-        if has_budget is not None:
-            continue
-        f_cfg = fiscal.config_for(session, pid)
-        if f_cfg is None:
-            continue
+        created_new = version is None
+        if version is None:
+            version = BudgetVersion(
+                property_id=pid,
+                fiscal_year=2026,
+                name=_DEMO_BUDGET_NAME,
+                status="draft",
+                is_baseline=False,
+                notes="2026 operating budget calibrated for demo variance reporting",
+                created_by="demo-seed",
+            )
+            session.add(version)
+            session.flush()
 
-        version = BudgetVersion(
-            property_id=pid,
-            fiscal_year=2026,
-            name=_DEMO_BUDGET_NAME,
-            status="draft",
-            is_baseline=False,
-            notes="2026 operating budget calibrated for May–July demo variance reporting",
-            created_by="demo-seed",
+        existing_line_keys = set(
+            session.execute(
+                select(
+                    BudgetLine.line_kind,
+                    BudgetLine.line_code,
+                    BudgetLine.period_num,
+                ).where(BudgetLine.budget_version_id == version.budget_version_id)
+            ).all()
         )
-        session.add(version)
-        session.flush()
 
         rev_mults = _BUDGET_REV_MULT[pid]
         exp_mults = _BUDGET_EXP_MULT[pid]
         occ_mults = _BUDGET_OCC_MULT[pid]
         lines_added = 0
 
-        for p_num in _ACCOUNTING_MONTHS:
+        for p_num in seeded_2026_months:
             p_start, p_end = fiscal.resolve_period(f_cfg, f"2026-P{p_num:02d}")
+            eff_end = min(p_end, max_fact_date)
+            if eff_end < p_start:
+                continue
             p_nets = _posted_gl_nets_for_window(
                 session,
                 property_id=pid,
                 start=p_start,
-                end=p_end,
+                end=eff_end,
                 accounts=active_accounts,
             )
+            rev_mult = rev_mults.get(p_num, Decimal("1.00"))
+            exp_mult_map = exp_mults.get(p_num, exp_mults[7])
+            occ_mult = occ_mults.get(p_num, Decimal("1.00"))
+
             bud_room_rev = Decimal("0")
             for code in ("4000", "4100", "4200"):
                 act = p_nets.get(code, Decimal("0"))
                 if act <= Decimal("0"):
                     continue
-                bud_amt = (act * rev_mults[p_num]).quantize(_Q2)
+                bud_amt = (act * rev_mult).quantize(_Q2)
                 if code == "4000":
                     bud_room_rev = bud_amt
-                session.add(
-                    BudgetLine(
-                        budget_version_id=version.budget_version_id,
-                        line_kind="account",
-                        line_code=code,
-                        period_num=p_num,
-                        amount=bud_amt,
+                key = ("account", code, p_num)
+                if key not in existing_line_keys:
+                    session.add(
+                        BudgetLine(
+                            budget_version_id=version.budget_version_id,
+                            line_kind="account",
+                            line_code=code,
+                            period_num=p_num,
+                            amount=bud_amt,
+                        )
                     )
-                )
-                lines_added += 1
+                    existing_line_keys.add(key)
+                    lines_added += 1
 
             for code in ("5100", "5200", "5300", "5500"):
                 act = p_nets.get(code, Decimal("0"))
                 if act <= Decimal("0"):
                     continue
-                bud_amt = (act * exp_mults[p_num][code]).quantize(_Q2)
-                session.add(
-                    BudgetLine(
-                        budget_version_id=version.budget_version_id,
-                        line_kind="account",
-                        line_code=code,
-                        period_num=p_num,
-                        amount=bud_amt,
+                bud_amt = (act * exp_mult_map[code]).quantize(_Q2)
+                key = ("account", code, p_num)
+                if key not in existing_line_keys:
+                    session.add(
+                        BudgetLine(
+                            budget_version_id=version.budget_version_id,
+                            line_kind="account",
+                            line_code=code,
+                            period_num=p_num,
+                            amount=bud_amt,
+                        )
                     )
-                )
-                lines_added += 1
+                    existing_line_keys.add(key)
+                    lines_added += 1
 
             # Statistical budget lines (rooms available, occupied, occ %, ADR, RevPAR).
             try:
-                avail = Decimal(str(inventory.rooms_available(session, pid, p_start, p_end)))
+                avail = Decimal(str(inventory.rooms_available(session, pid, p_start, eff_end)))
             except inventory.InventoryNotConfigured:
                 avail = Decimal("0")
             occ_raw = session.execute(
                 select(func.sum(UsaliStatisticFact.value)).where(
                     UsaliStatisticFact.property_id == pid,
                     UsaliStatisticFact.business_date >= p_start,
-                    UsaliStatisticFact.business_date <= p_end,
+                    UsaliStatisticFact.business_date <= eff_end,
                     UsaliStatisticFact.metric_code == "ROOMS_OCCUPIED",
                     UsaliStatisticFact.period == "DAY",
                     UsaliStatisticFact.is_prior_year.is_(False),
@@ -1036,7 +1094,7 @@ def _seed_accounting_demo(session: Session) -> None:
             act_occ = Decimal(str(occ_raw)) if occ_raw is not None else Decimal("0")
             if avail > Decimal("0") and act_occ > Decimal("0"):
                 bud_occ = min(
-                    (act_occ * occ_mults[p_num]).quantize(Decimal("1")),
+                    (act_occ * occ_mult).quantize(Decimal("1")),
                     avail,
                 )
                 bud_occ_pct = ((bud_occ / avail) * Decimal("100")).quantize(_Q2)
@@ -1049,27 +1107,34 @@ def _seed_accounting_demo(session: Session) -> None:
                     stat_cells.append(("ADR", (bud_room_rev / bud_occ).quantize(_Q2)))
                     stat_cells.append(("REVPAR", (bud_room_rev / avail).quantize(_Q2)))
                 for stat_code, stat_val in stat_cells:
-                    session.add(
-                        BudgetLine(
-                            budget_version_id=version.budget_version_id,
-                            line_kind="statistic",
-                            line_code=stat_code,
-                            period_num=p_num,
-                            amount=stat_val,
+                    key = ("statistic", stat_code, p_num)
+                    if key not in existing_line_keys:
+                        session.add(
+                            BudgetLine(
+                                budget_version_id=version.budget_version_id,
+                                line_kind="statistic",
+                                line_code=stat_code,
+                                period_num=p_num,
+                                amount=stat_val,
+                            )
                         )
-                    )
-                    lines_added += 1
+                        existing_line_keys.add(key)
+                        lines_added += 1
 
-        if lines_added > 0:
+        if created_new:
+            if lines_added > 0:
+                session.flush()
+                budget.activate_budget_version(
+                    session, version=version, actor_subject="demo-seed"
+                )
+                budgets_created += 1
+            else:
+                session.delete(version)
+                session.flush()
+        elif lines_added > 0:
+            budget_lines_backfilled += lines_added
             session.flush()
-            budget.activate_budget_version(
-                session, version=version, actor_subject="demo-seed"
-            )
-            budgets_created += 1
-        else:
-            session.delete(version)
-            session.flush()
-    if budgets_created:
+    if budgets_created or budget_lines_backfilled:
         session.commit()
 
     # 5. GOP Bridge Config & Debt Schedule (idempotent).
@@ -1126,7 +1191,8 @@ def _seed_accounting_demo(session: Session) -> None:
         f"{inserted_accts} GL account(s) seeded, "
         f"{posted_count} pms_daily JE(s) posted ({len(already_posted)} already posted), "
         f"{bills_created} AP bill(s) posted, "
-        f"{budgets_created} 2026 baseline budget(s), "
+        f"{budgets_created} 2026 baseline budget(s) "
+        f"({budget_lines_backfilled} period line(s) backfilled), "
         f"{bridge_cfgs} bridge config(s), {tranches_created} debt tranche(s)"
     )
 
@@ -1695,15 +1761,21 @@ def _seed_documents(session: Session) -> None:
           "HotelKey statistics 2026-08-13)")
 
 
-def _seed_synthetic_year(session: Session) -> None:
-    """The cloud world's financials (K6b): 365 INVENTED days per property
-    through the real stage -> transform/promote pipeline. Replaces
-    `_seed_documents` under --synthetic-year — the sample PDFs carry real
-    production figures, and the public instance must be fictitious by
-    construction. Idempotent per (property, day): every stream of a day
-    shares one file_hash marker, statuses flip to `transformed` together
-    in the day's single transaction, and a re-run skips the day whole —
-    a partially seeded day can never be stranded half-done."""
+def _seed_synthetic_year(
+    session: Session, *, extend_to: date | None = None
+) -> None:
+    """The cloud world's financials (K6b): INVENTED days per property through
+    the real stage -> transform/promote pipeline. Replaces `_seed_documents`
+    under --synthetic-year — the sample PDFs carry real production figures, and
+    the public instance must be fictitious by construction. Idempotent per
+    (property, day): every stream of a day shares one file_hash marker, statuses
+    flip to `transformed` together in the day's single transaction, and a re-run
+    skips the day whole — a partially seeded day can never be stranded half-done.
+
+    When `extend_to` is provided (e.g. yesterday in `main()`), appends dates from
+    `YEAR_END + 1` through `extend_to` onto the canonical 365-day year so the
+    live demo always stays fresh through today without breaking fixed-date tests.
+    """
     import hashlib
 
     from usali.ledger_promote import promote_ledgers
@@ -1713,8 +1785,20 @@ def _seed_synthetic_year(session: Session) -> None:
     from usali.stage import stage_records
     from usali.stats_promote import promote_statistics
     from usali.stats_stage import stage_statistics
-    from usali.synthetic_year import PROPERTY_SOURCE, synthetic_dates, synthetic_day
+    from usali.synthetic_year import (
+        PROPERTY_SOURCE,
+        YEAR_END,
+        synthetic_dates,
+        synthetic_day,
+    )
     from usali.transform import transform
+
+    days = list(synthetic_dates())
+    if extend_to is not None and days and days[-1] == YEAR_END and extend_to > YEAR_END:
+        cur = YEAR_END + timedelta(days=1)
+        while cur <= extend_to:
+            days.append(cur)
+            cur += timedelta(days=1)
 
     done = set(session.execute(
         select(IngestBatch.file_hash)
@@ -1725,17 +1809,9 @@ def _seed_synthetic_year(session: Session) -> None:
     segments_yaml = str(REPO_ROOT / "mapping" / "segments.yaml")
     for pid, source in sorted(PROPERTY_SOURCE.items()):
         report_type = "manager_flash" if source == "OPERA" else "manager_report"
-        # Coverage BACKFILL (idempotent): a world first seeded before issue #9
-        # added coverage recording has transformed facts but NO coverage rows,
-        # so every day reads 'incomplete' and complete_days — and thus every
-        # trend/comparison — excludes it. The per-day seed loop below only
-        # records coverage for NEWLY-seeded days, so it can never repair an
-        # already-seeded world. Ensure coverage here for days whose facts are
-        # already present; this runs on every deploy and no-ops once the rows
-        # exist. Guarded on `marker in done` so a coverage row never precedes
-        # the facts it attests to (complete_days must not count a factless day).
+        # Coverage BACKFILL (idempotent): ensure coverage for already-seeded days.
         backfilled = 0
-        for day_date in synthetic_dates():
+        for day_date in days:
             marker = hashlib.sha256(
                 f"synthetic-v1:{pid}:{day_date}".encode()).hexdigest()
             if marker in done:
@@ -1744,7 +1820,7 @@ def _seed_synthetic_year(session: Session) -> None:
         session.commit()
 
         seeded = skipped = 0
-        for day_date in synthetic_dates():
+        for day_date in days:
             marker = hashlib.sha256(
                 f"synthetic-v1:{pid}:{day_date}".encode()).hexdigest()
             if marker in done:
@@ -1769,10 +1845,7 @@ def _seed_synthetic_year(session: Session) -> None:
                                             source_file=name, file_hash=marker))
             promote_statistics(session, stats_yaml, source=source,
                                business_date=day_date)
-            # Coverage row for the day's statistics report (issue #9). The
-            # synthetic path stages/promotes directly, so unlike process_file
-            # it must record coverage itself — without it complete_days (and
-            # therefore every trend/comparison) would ignore the seeded days.
+            # Coverage row for the day's statistics report (issue #9).
             record_coverage(session, pid, day_date, report_type)
             batches.append(stage_segments(session, day.segments,
                                           source_file=name, file_hash=marker))
@@ -1784,6 +1857,106 @@ def _seed_synthetic_year(session: Session) -> None:
             seeded += 1
         print(f"  {pid}: {seeded} synthetic days seeded, {skipped} already "
               f"present ({backfilled} coverage backfilled)")
+
+
+def _seed_str_demo(session: Session, *, end_date: date | None = None) -> None:
+    """Idempotent synthetic Weekly STAR benchmark seed (July 2026 through latest
+    completed week) for HISJ and SSSJ so `/benchmarks`, Dashboard/Performance
+    KPI strips, and Ask AI STR queries light up on the live demo."""
+    import hashlib
+
+    from sqlalchemy.dialects import postgresql
+
+    from usali.synthetic_year import PROPERTY_SOURCE, synthetic_str_weeks
+
+    target_end = end_date if end_date is not None else (date.today() - timedelta(days=1))
+    start_date = date(2026, 6, 28)
+    if target_end < start_date + timedelta(days=6):
+        return
+
+    org_id = current_org_id(session) if is_org_instrumented(session) else FOUNDING_ORG_ID
+    existing_hashes = set(
+        session.execute(
+            select(StrReportRun.property_id, StrReportRun.file_hash)
+        ).all()
+    )
+    runs_added = 0
+    runs_skipped = 0
+    now = datetime.now(UTC)
+
+    for pid in sorted(PROPERTY_SOURCE):
+        if session.get(Property, pid) is None:
+            continue
+        for wk_start, wk_end, str_pid, chain_id, comp_size, facts in synthetic_str_weeks(
+            pid, start_date=start_date, end_date=target_end
+        ):
+            file_hash = hashlib.sha256(
+                f"synthetic-str-v1:{pid}:{wk_end.isoformat()}".encode()
+            ).hexdigest()
+            if (pid, file_hash) in existing_hashes:
+                runs_skipped += 1
+                continue
+            run = StrReportRun(
+                property_id=pid,
+                str_property_id=str_pid,
+                chain_id=chain_id,
+                report_kind="weekly_star",
+                week_start=wk_start,
+                week_end=wk_end,
+                currency="USD",
+                comp_set_size=comp_size,
+                file_hash=file_hash,
+                source_file=f"Weekly_STAR_{str_pid}_{wk_end.strftime('%Y%m%d')}.xlsx",
+                row_count=len(facts),
+            )
+            session.add(run)
+            session.flush()
+
+            rows = [
+                {
+                    "org_id": org_id,
+                    "property_id": pid,
+                    "run_id": run.run_id,
+                    "granularity": f.granularity,
+                    "period_start": f.period_start,
+                    "period_end": f.period_end,
+                    "day_of_week": f.day_of_week,
+                    "segment": f.segment,
+                    "metric": f.metric,
+                    "my_value": f.my_value,
+                    "my_yoy_pct": f.my_yoy_pct,
+                    "comp_set_value": f.comp_set_value,
+                    "comp_set_yoy_pct": f.comp_set_yoy_pct,
+                    "index_value": f.index_value,
+                    "index_yoy_pct": f.index_yoy_pct,
+                    "rank_position": f.rank_position,
+                    "rank_total": f.rank_total,
+                    "updated_at": now,
+                }
+                for f in facts
+            ]
+            if rows:
+                stmt = postgresql.insert(StrBenchmarkFact).values(rows)
+                stmt = stmt.on_conflict_do_update(
+                    constraint="uq_str_benchmark_fact_grain",
+                    set_={
+                        "run_id": stmt.excluded.run_id,
+                        "my_value": stmt.excluded.my_value,
+                        "my_yoy_pct": stmt.excluded.my_yoy_pct,
+                        "comp_set_value": stmt.excluded.comp_set_value,
+                        "comp_set_yoy_pct": stmt.excluded.comp_set_yoy_pct,
+                        "index_value": stmt.excluded.index_value,
+                        "index_yoy_pct": stmt.excluded.index_yoy_pct,
+                        "rank_position": stmt.excluded.rank_position,
+                        "rank_total": stmt.excluded.rank_total,
+                        "updated_at": stmt.excluded.updated_at,
+                    },
+                )
+                session.execute(stmt)
+            existing_hashes.add((pid, file_hash))
+            runs_added += 1
+        session.commit()
+    print(f"  STR demo benchmarks: {runs_added} week(s) seeded, {runs_skipped} already present")
 
 
 # The dev personas' ORG-WIDE grants (Pillar L decision 4): role authority
@@ -1911,8 +2084,9 @@ def main() -> None:
         _seed_people(session, workers)
 
         if args.synthetic_year:
-            print("Synthetic financial year (365 invented days per property)")
-            _seed_synthetic_year(session)
+            yesterday = date.today() - timedelta(days=1)
+            print(f"Synthetic financial history (through {yesterday.isoformat()} per property)")
+            _seed_synthetic_year(session, extend_to=yesterday)
         else:
             print("Documents (per-file idempotent)")
             _seed_documents(session)
@@ -1928,6 +2102,10 @@ def main() -> None:
         # AP bills, 2026 baseline budgets, and GOP-to-Net-Income / DSCR views.
         print("Accounting demo backfill (GL, AP bills, budgets, bridge/debt — idempotent)")
         _seed_accounting_demo(session)
+
+        if args.synthetic_year:
+            print("STR Weekly STAR demo benchmarks (July through latest week — idempotent)")
+            _seed_str_demo(session, end_date=date.today() - timedelta(days=1))
 
         state = _enrichment_state(session)
         seed_punch_ids: list[int] = []

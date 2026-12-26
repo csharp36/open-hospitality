@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 
+from usali.adaptors.str_weekly_star import StrFactRecord
 from usali.schemas import LedgerRecord, SegmentRecord, StagedRecord, StatisticRecord
 
 PROPERTY_SOURCE = {"HISJ": "OPERA", "SSSJ": "AUTOCLERK"}
@@ -42,6 +43,17 @@ _CENT = Decimal("0.01")
 
 def synthetic_dates() -> list[date]:
     return [YEAR_END - timedelta(days=i) for i in range(YEAR_DAYS)][::-1]
+
+
+def synthetic_dates_through(end_date: date | None = None) -> list[date]:
+    """Full synthetic date span from the anchor start (`2025-08-01`) through
+    `max(YEAR_END, end_date)` (defaults to yesterday). Keeps `synthetic_dates()`
+    anchored at 365 days while letting the live cloud demo stay current."""
+    target = end_date if end_date is not None else (date.today() - timedelta(days=1))
+    stop = max(YEAR_END, target)
+    start = YEAR_END - timedelta(days=YEAR_DAYS - 1)
+    total = (stop - start).days + 1
+    return [start + timedelta(days=i) for i in range(total)]
 
 
 @dataclass(frozen=True)
@@ -396,3 +408,246 @@ def synthetic_day(property_id: str, business_date: date) -> SyntheticDay:
     if PROPERTY_SOURCE[property_id] == "OPERA":
         return _opera_day(business_date, model)
     return _autoclerk_day(business_date, model)
+
+
+# ------------------------------------------------------------ synthetic STR
+
+_STR_META: dict[str, tuple[str, str, int]] = {
+    # property_id -> (str_property_id, chain_id, comp_set_size)
+    "HISJ": ("90101", "88101", 6),
+    "SSSJ": ("90102", "88102", 6),
+}
+_STR_DOW_KEYS: tuple[str, ...] = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
+_Q4_STR = Decimal("0.0001")
+
+
+def _q4_str(val: Decimal) -> Decimal:
+    return val.quantize(_Q4_STR)
+
+
+def _str_day_metrics(
+    property_id: str, business_date: date
+) -> tuple[Decimal, Decimal, Decimal, Decimal, Decimal, Decimal]:
+    """Return `(my_occ, comp_occ, my_adr, comp_adr, my_revpar, comp_revpar)`
+    on 0–100% occupancy scale, coherent with `_model(property_id, business_date)`."""
+    m = _model(property_id, business_date)
+    rng = _rng(property_id, business_date, "str-comp")
+    my_occ = (Decimal(m.occupied) * Decimal("100")) / Decimal(m.available)
+    my_adr = _amount(m.room_revenue_cents) / Decimal(m.occupied)
+    my_revpar = _amount(m.room_revenue_cents) / Decimal(m.available)
+
+    # HISJ (select-service business): beats comp set midweek (MPI ~107, ARI ~103)
+    # SSSJ (economy leisure): beats comp set on weekends, slightly softer midweek
+    is_weekend = business_date.weekday() in (4, 5)
+    if property_id == "HISJ":
+        occ_ratio = Decimal(str(rng.uniform(0.90, 0.96) if not is_weekend else rng.uniform(0.95, 1.03)))
+        adr_ratio = Decimal(str(rng.uniform(0.94, 0.99) if not is_weekend else rng.uniform(0.97, 1.04)))
+    else:
+        occ_ratio = Decimal(str(rng.uniform(0.91, 0.97) if is_weekend else rng.uniform(0.99, 1.06)))
+        adr_ratio = Decimal(str(rng.uniform(0.95, 1.01) if is_weekend else rng.uniform(1.00, 1.07)))
+
+    comp_occ = min(max(my_occ * occ_ratio, Decimal("25.0")), Decimal("96.0"))
+    comp_adr = max(my_adr * adr_ratio, Decimal("55.0"))
+    comp_revpar = (comp_occ / Decimal("100")) * comp_adr
+    return (
+        _q4_str(my_occ),
+        _q4_str(comp_occ),
+        _q4_str(my_adr),
+        _q4_str(comp_adr),
+        _q4_str(my_revpar),
+        _q4_str(comp_revpar),
+    )
+
+
+def _str_rank(index_val: Decimal, comp_set_size: int) -> int:
+    if index_val >= Decimal("112"):
+        return 1
+    if index_val >= Decimal("105"):
+        return 2
+    if index_val >= Decimal("99"):
+        return 3
+    if index_val >= Decimal("94"):
+        return 4
+    return min(5, comp_set_size)
+
+
+def synthetic_str_weeks(
+    property_id: str,
+    *,
+    start_date: date,
+    end_date: date,
+) -> list[tuple[date, date, str, str, int, list[StrFactRecord]]]:
+    """Generate deterministic Weekly STAR benchmark fact batches (Sunday–Saturday)
+    from `start_date` through the latest completed Saturday `<= end_date`."""
+    str_pid, chain_id, comp_size = _STR_META[property_id]
+    # Align first Sunday >= start_date (Python weekday: Mon=0..Sun=6)
+    days_to_sun = (6 - start_date.weekday()) % 7
+    wk_start = start_date + timedelta(days=days_to_sun)
+    out: list[tuple[date, date, str, str, int, list[StrFactRecord]]] = []
+
+    while wk_start + timedelta(days=6) <= end_date:
+        wk_end = wk_start + timedelta(days=6)
+        r28_start = wk_end - timedelta(days=27)
+        facts: list[StrFactRecord] = []
+
+        def _agg_window(w_start: date, w_end: date) -> dict[str, tuple[Decimal, Decimal, Decimal]]:
+            days_in = [w_start + timedelta(days=i) for i in range((w_end - w_start).days + 1)]
+            n = Decimal(len(days_in))
+            vals = [_str_day_metrics(property_id, d) for d in days_in]
+            my_occ = _q4_str(sum((v[0] for v in vals), Decimal("0")) / n)
+            comp_occ = _q4_str(sum((v[1] for v in vals), Decimal("0")) / n)
+            my_adr = _q4_str(sum((v[2] for v in vals), Decimal("0")) / n)
+            comp_adr = _q4_str(sum((v[3] for v in vals), Decimal("0")) / n)
+            my_rev = _q4_str(sum((v[4] for v in vals), Decimal("0")) / n)
+            comp_rev = _q4_str(sum((v[5] for v in vals), Decimal("0")) / n)
+            return {
+                "occupancy": (my_occ, comp_occ, _q4_str(my_occ * Decimal("100") / comp_occ)),
+                "adr": (my_adr, comp_adr, _q4_str(my_adr * Decimal("100") / comp_adr)),
+                "revpar": (my_rev, comp_rev, _q4_str(my_rev * Decimal("100") / comp_rev)),
+            }
+
+        wk_agg = _agg_window(wk_start, wk_end)
+        r28_agg = _agg_window(r28_start, wk_end)
+        rng_wk = _rng(property_id, wk_end, "str-yoy")
+
+        for gran, p_start, agg in (("weekly", wk_start, wk_agg), ("running_28d", r28_start, r28_agg)):
+            for metric, (my_v, comp_v, idx_v) in agg.items():
+                my_yoy = _q4_str(Decimal(str(rng_wk.uniform(1.5, 7.5))))
+                comp_yoy = _q4_str(Decimal(str(rng_wk.uniform(-1.0, 4.5))))
+                idx_yoy = _q4_str(my_yoy - comp_yoy)
+                facts.append(
+                    StrFactRecord(
+                        granularity=gran,
+                        period_start=p_start,
+                        period_end=wk_end,
+                        day_of_week="all",
+                        segment="total",
+                        metric=metric,
+                        my_value=my_v,
+                        my_yoy_pct=my_yoy,
+                        comp_set_value=comp_v,
+                        comp_set_yoy_pct=comp_yoy,
+                        index_value=idx_v,
+                        index_yoy_pct=idx_yoy,
+                        rank_position=_str_rank(idx_v, comp_size),
+                        rank_total=comp_size,
+                    )
+                )
+            # Transient & Group segmentation splits
+            for seg, occ_share, adr_mult in (("transient", Decimal("0.74"), Decimal("1.04")), ("group", Decimal("0.22"), Decimal("0.91"))):
+                my_occ = _q4_str(agg["occupancy"][0] * occ_share)
+                comp_occ = _q4_str(agg["occupancy"][1] * (occ_share + Decimal("0.01")))
+                my_adr = _q4_str(agg["adr"][0] * adr_mult)
+                comp_adr = _q4_str(agg["adr"][1] * adr_mult)
+                my_rev = _q4_str(my_occ * my_adr / Decimal("100"))
+                comp_rev = _q4_str(comp_occ * comp_adr / Decimal("100"))
+                for metric, (mv, cv) in (
+                    ("occupancy", (my_occ, comp_occ)),
+                    ("adr", (my_adr, comp_adr)),
+                    ("revpar", (my_rev, comp_rev)),
+                ):
+                    seg_idx_v: Decimal | None = (
+                        _q4_str(mv * Decimal("100") / cv) if cv > Decimal("0") else None
+                    )
+                    facts.append(
+                        StrFactRecord(
+                            granularity=gran,
+                            period_start=p_start,
+                            period_end=wk_end,
+                            day_of_week="all",
+                            segment=seg,
+                            metric=metric,
+                            my_value=mv,
+                            my_yoy_pct=None,
+                            comp_set_value=cv,
+                            comp_set_yoy_pct=None,
+                            index_value=seg_idx_v,
+                            index_yoy_pct=None,
+                            rank_position=None,
+                            rank_total=None,
+                        )
+                    )
+
+        # Sun..Sat DOW (weekly + 28d) and Daily facts for the week
+        for offset in range(7):
+            day_d = wk_start + timedelta(days=offset)
+            dow_key = _STR_DOW_KEYS[offset]
+            mo, co, ma, ca, mr, cr = _str_day_metrics(property_id, day_d)
+            day_map = {
+                "occupancy": (mo, co, _q4_str(mo * Decimal("100") / co)),
+                "adr": (ma, ca, _q4_str(ma * Decimal("100") / ca)),
+                "revpar": (mr, cr, _q4_str(mr * Decimal("100") / cr)),
+            }
+            # 4-week same-weekday average for dow_28d
+            same_dows = [_str_day_metrics(property_id, day_d - timedelta(days=7 * k)) for k in range(4)]
+            mo28 = _q4_str(sum((v[0] for v in same_dows), Decimal("0")) / Decimal("4"))
+            co28 = _q4_str(sum((v[1] for v in same_dows), Decimal("0")) / Decimal("4"))
+            ma28 = _q4_str(sum((v[2] for v in same_dows), Decimal("0")) / Decimal("4"))
+            ca28 = _q4_str(sum((v[3] for v in same_dows), Decimal("0")) / Decimal("4"))
+            mr28 = _q4_str(sum((v[4] for v in same_dows), Decimal("0")) / Decimal("4"))
+            cr28 = _q4_str(sum((v[5] for v in same_dows), Decimal("0")) / Decimal("4"))
+            dow28_map = {
+                "occupancy": (mo28, co28, _q4_str(mo28 * Decimal("100") / co28)),
+                "adr": (ma28, ca28, _q4_str(ma28 * Decimal("100") / ca28)),
+                "revpar": (mr28, cr28, _q4_str(mr28 * Decimal("100") / cr28)),
+            }
+            for metric, (mv, cv, iv) in day_map.items():
+                facts.append(
+                    StrFactRecord(
+                        granularity="dow_weekly",
+                        period_start=wk_start,
+                        period_end=wk_end,
+                        day_of_week=dow_key,
+                        segment="total",
+                        metric=metric,
+                        my_value=mv,
+                        my_yoy_pct=None,
+                        comp_set_value=cv,
+                        comp_set_yoy_pct=None,
+                        index_value=iv,
+                        index_yoy_pct=None,
+                        rank_position=_str_rank(iv, comp_size),
+                        rank_total=comp_size,
+                    )
+                )
+                facts.append(
+                    StrFactRecord(
+                        granularity="daily",
+                        period_start=day_d,
+                        period_end=day_d,
+                        day_of_week="all",
+                        segment="total",
+                        metric=metric,
+                        my_value=mv,
+                        my_yoy_pct=None,
+                        comp_set_value=cv,
+                        comp_set_yoy_pct=None,
+                        index_value=iv,
+                        index_yoy_pct=None,
+                        rank_position=None,
+                        rank_total=None,
+                    )
+                )
+            for metric, (mv, cv, iv) in dow28_map.items():
+                facts.append(
+                    StrFactRecord(
+                        granularity="dow_28d",
+                        period_start=r28_start,
+                        period_end=wk_end,
+                        day_of_week=dow_key,
+                        segment="total",
+                        metric=metric,
+                        my_value=mv,
+                        my_yoy_pct=None,
+                        comp_set_value=cv,
+                        comp_set_yoy_pct=None,
+                        index_value=iv,
+                        index_yoy_pct=None,
+                        rank_position=_str_rank(iv, comp_size),
+                        rank_total=comp_size,
+                    )
+                )
+
+        out.append((wk_start, wk_end, str_pid, chain_id, comp_size, facts))
+        wk_start += timedelta(days=7)
+    return out
