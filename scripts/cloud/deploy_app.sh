@@ -139,7 +139,13 @@ AUTH_URL="$(gcloud run services describe usali-auth --project "${PROJECT}" \
 # remind you — this comment is the reminder. `is_production` treats any
 # unrecognised value as production, so a typo fails closed; only ABSENCE
 # fails open.
+AUTH_MODE="${AUTH_MODE:-password}"
+DEMO_ADMIN_EMAIL="${DEMO_ADMIN_EMAIL:-}"
 COMMON_ENV="USALI_PII_HPKE_KEY_ID=cloud-demo-1"
+COMMON_ENV+=",USALI_AUTH_MODE=${AUTH_MODE}"
+if [[ -n "${DEMO_ADMIN_EMAIL}" ]]; then
+  COMMON_ENV+=",USALI_DEMO_ADMIN_EMAIL=${DEMO_ADMIN_EMAIL}"
+fi
 COMMON_ENV+=",CLOUDSQL_INSTANCE=${CLOUDSQL}"
 COMMON_ENV+=",USALI_PHOTO_STORE_GCS_BUCKET=${BUCKET}"
 COMMON_ENV+=",USALI_BIOMETRIC_MATCHING_ENABLED=true"

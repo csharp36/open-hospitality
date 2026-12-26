@@ -96,6 +96,21 @@ def main() -> None:
         help="production mode: skip demo persona passwords and demo organization",
     )
     parser.add_argument(
+        "--passwordless",
+        action="store_true",
+        help="configure oh-passwordless-browser Email OTP + Passkeys flow and SMTP on an existing realm",
+    )
+    parser.add_argument(
+        "--auth-host",
+        default=None,
+        help="public Keycloak hostname (used as WebAuthn passwordless RP ID)",
+    )
+    parser.add_argument(
+        "--demo-admin-email",
+        default=None,
+        help="optional real email to enroll as org_admin in pilot-hotel-group for passwordless demo login",
+    )
+    parser.add_argument(
         "--smtp-host",
         default=None,
         help="SMTP relay host (configured on the realm in --prod mode)",
@@ -225,10 +240,20 @@ def main() -> None:
     realm["displayName"] = "Open Hospitality"
     realm["displayNameHtml"] = "Open Hospitality"
     realm["organizationsEnabled"] = True
-    if args.prod:
+    if args.prod or args.passwordless:
         realm["loginWithEmailAllowed"] = True
         realm["duplicateEmailsAllowed"] = False
         realm["resetPasswordAllowed"] = False
+        if args.auth_host:
+            parsed_host = urllib.parse.urlparse(
+                args.auth_host if "://" in args.auth_host else f"https://{args.auth_host}"
+            )
+            rp_id = parsed_host.hostname or args.auth_host
+            realm["webAuthnPolicyPasswordlessRpEntityName"] = "Open Hospitality"
+            realm["webAuthnPolicyPasswordlessRpId"] = rp_id
+            realm["webAuthnPolicyPasswordlessSignatureAlgorithms"] = ["ES256", "RS256"]
+            realm["webAuthnPolicyPasswordlessUserVerificationRequirement"] = "required"
+            realm["webAuthnPolicyPasswordlessRequireResidentKey"] = "Yes"
         if args.smtp_host:
             smtp_password = _secret(args.project, "usali-smtp-password")
             smtp_user = (
@@ -249,8 +274,138 @@ def main() -> None:
             }
     _request("PUT", f"{base}/admin/realms/usali", token=token, body=realm)
     print("realm branding (login theme + display name): set")
-    if args.prod and args.smtp_host:
+    if (args.prod or args.passwordless) and args.smtp_host:
         print(f"realm smtpServer: configured ({args.smtp_host}:{args.smtp_port})")
+
+    if args.passwordless:
+        # Idempotently provision the passwordless browser flow on an already-
+        # imported realm (--import-realm only runs on first boot).
+        token = admin_token()
+        flows: list[dict[str, object]] = json.loads(
+            _request("GET", f"{base}/admin/realms/usali/authentication/flows", token=token)
+        )
+        flow_aliases = {str(f.get("alias")) for f in flows}
+        browser_alias = "oh-passwordless-browser"
+        forms_alias = "oh-passwordless-forms"
+        methods_alias = "oh-passwordless-methods"
+
+        if browser_alias not in flow_aliases:
+            _request(
+                "POST",
+                f"{base}/admin/realms/usali/authentication/flows",
+                token=token,
+                body={
+                    "alias": browser_alias,
+                    "description": "Open Hospitality passwordless browser flow (Passkeys + Email OTP)",
+                    "providerId": "basic-flow",
+                    "topLevel": True,
+                    "builtIn": False,
+                },
+            )
+            _request(
+                "POST",
+                f"{base}/admin/realms/usali/authentication/flows/{browser_alias}/executions/execution",
+                token=token,
+                body={"provider": "auth-cookie"},
+            )
+            _request(
+                "POST",
+                f"{base}/admin/realms/usali/authentication/flows/{browser_alias}/executions/flow",
+                token=token,
+                body={
+                    "alias": forms_alias,
+                    "type": "basic-flow",
+                    "provider": "registration-page-form",
+                    "description": "Email identification followed by Passkey or Email OTP",
+                },
+            )
+            _request(
+                "POST",
+                f"{base}/admin/realms/usali/authentication/flows/{forms_alias}/executions/execution",
+                token=token,
+                body={"provider": "auth-username-form"},
+            )
+            _request(
+                "POST",
+                f"{base}/admin/realms/usali/authentication/flows/{forms_alias}/executions/flow",
+                token=token,
+                body={
+                    "alias": methods_alias,
+                    "type": "basic-flow",
+                    "provider": "registration-page-form",
+                    "description": "Passwordless authentication methods (Passkey or Email OTP)",
+                },
+            )
+            _request(
+                "POST",
+                f"{base}/admin/realms/usali/authentication/flows/{methods_alias}/executions/execution",
+                token=token,
+                body={"provider": "webauthn-authenticator-passwordless"},
+            )
+            _request(
+                "POST",
+                f"{base}/admin/realms/usali/authentication/flows/{methods_alias}/executions/execution",
+                token=token,
+                body={"provider": "oh-email-otp-authenticator"},
+            )
+
+        # Ensure execution requirements match make_cloud_realm.py verbatim.
+        req_by_provider = {
+            "auth-cookie": "ALTERNATIVE",
+            "auth-username-form": "REQUIRED",
+            "webauthn-authenticator-passwordless": "ALTERNATIVE",
+            "oh-email-otp-authenticator": "ALTERNATIVE",
+        }
+        req_by_display = {
+            forms_alias: "ALTERNATIVE",
+            methods_alias: "REQUIRED",
+        }
+        execs: list[dict[str, object]] = json.loads(
+            _request(
+                "GET",
+                f"{base}/admin/realms/usali/authentication/flows/{browser_alias}/executions",
+                token=token,
+            )
+        )
+        for ex in execs:
+            desired = req_by_provider.get(str(ex.get("providerId") or ""))
+            if desired is None and ex.get("authenticationFlow"):
+                desired = req_by_display.get(str(ex.get("displayName") or ""))
+            if desired and ex.get("requirement") != desired:
+                updated = dict(ex)
+                updated["requirement"] = desired
+                _request(
+                    "PUT",
+                    f"{base}/admin/realms/usali/authentication/flows/{browser_alias}/executions",
+                    token=token,
+                    body=updated,
+                )
+
+        # Enable webauthn-register-passwordless required action if present.
+        req_actions: list[dict[str, object]] = json.loads(
+            _request(
+                "GET",
+                f"{base}/admin/realms/usali/authentication/required-actions",
+                token=token,
+            )
+        )
+        for ra in req_actions:
+            if ra.get("alias") == "webauthn-register-passwordless" and not ra.get("enabled"):
+                updated_ra = dict(ra)
+                updated_ra["enabled"] = True
+                _request(
+                    "PUT",
+                    f"{base}/admin/realms/usali/authentication/required-actions/webauthn-register-passwordless",
+                    token=token,
+                    body=updated_ra,
+                )
+
+        # Bind the realm's browserFlow to oh-passwordless-browser.
+        realm_after = json.loads(_request("GET", f"{base}/admin/realms/usali", token=token))
+        if realm_after.get("browserFlow") != browser_alias:
+            realm_after["browserFlow"] = browser_alias
+            _request("PUT", f"{base}/admin/realms/usali", token=token, body=realm_after)
+        print(f"realm browserFlow: {browser_alias} configured")
 
     # The founding organization (L3, decision 3 — plan open question 3,
     # resolved): KC 26 realm import DOES carry the organizations config —
@@ -342,6 +497,59 @@ def main() -> None:
                 token=token, body=found[0]["id"],
             )
             print(f"{username}: organization membership added")
+
+        if args.demo_admin_email:
+            admin_email = args.demo_admin_email.strip().lower()
+            found_admin = json.loads(_request(
+                "GET",
+                f"{base}/admin/realms/usali/users?email={urllib.parse.quote(admin_email)}&exact=true",
+                token=token,
+            ))
+            if not found_admin:
+                _request(
+                    "POST",
+                    f"{base}/admin/realms/usali/users",
+                    token=token,
+                    body={
+                        "username": admin_email,
+                        "email": admin_email,
+                        "enabled": True,
+                        "emailVerified": True,
+                        "firstName": "Demo",
+                        "lastName": "Admin",
+                    },
+                )
+                found_admin = json.loads(_request(
+                    "GET",
+                    f"{base}/admin/realms/usali/users?email={urllib.parse.quote(admin_email)}&exact=true",
+                    token=token,
+                ))
+            admin_uid = str(found_admin[0]["id"])
+            org_admin_role = json.loads(_request(
+                "GET", f"{base}/admin/realms/usali/roles/org_admin", token=token,
+            ))
+            _request(
+                "POST",
+                f"{base}/admin/realms/usali/users/{admin_uid}/role-mappings/realm",
+                token=token,
+                body=[org_admin_role],
+            )
+            member_ids = {
+                str(m.get("id"))
+                for m in json.loads(_request(
+                    "GET",
+                    f"{base}/admin/realms/usali/organizations/{org['id']}/members",
+                    token=token,
+                ))
+            }
+            if admin_uid not in member_ids:
+                _request(
+                    "POST",
+                    f"{base}/admin/realms/usali/organizations/{org['id']}/members",
+                    token=token,
+                    body=admin_uid,
+                )
+            print("demo admin user: enrolled in pilot-hotel-group with org_admin role")
     else:
         print("prod mode: skipping founding demo organization")
 

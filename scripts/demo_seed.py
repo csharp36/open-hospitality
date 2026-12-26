@@ -56,6 +56,7 @@ The demo world (once, guarded by a sentinel audit event):
 import argparse
 import calendar
 import json
+import os
 import sys
 from collections import defaultdict
 from dataclasses import dataclass
@@ -2020,6 +2021,14 @@ def _grant_persona_roles(session: Session) -> None:
         for prop in sorted(EHID_TO_PROPERTY.values()):
             _ensure_grant(session, gm[0], "property_gm", prop)
         print("  dev-gm scoped as property_gm over HISJ + SSSJ")
+    extra_admin_email = os.environ.get("USALI_DEMO_ADMIN_EMAIL", "").strip()
+    if extra_admin_email:
+        extra = kc.find_user_by_email(extra_admin_email)
+        if extra is None:
+            print("  WARNING: USALI_DEMO_ADMIN_EMAIL not found in Keycloak realm")
+        else:
+            _ensure_grant(session, extra[0], "org_admin", None)
+            print("  demo admin email granted org_admin org-wide")
     session.commit()
 
 

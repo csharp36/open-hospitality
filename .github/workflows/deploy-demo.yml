@@ -94,6 +94,8 @@ jobs:
           # usali-gemini-api-key secret in Secret Manager) to enable live Gemini.
           LLM_PROVIDER: ${{ vars.DEMO_LLM_PROVIDER }}
           LLM_MODEL: ${{ vars.DEMO_LLM_MODEL }}
+          AUTH_MODE: ${{ vars.DEMO_AUTH_MODE }}
+          DEMO_ADMIN_EMAIL: ${{ vars.DEMO_ADMIN_EMAIL }}
         run: |
           set -euo pipefail
           project="${{ vars.GCP_PROJECT }}"
