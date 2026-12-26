@@ -17,6 +17,7 @@ vi.mock('../api/client', async (importOriginal) => ({
   getFiscalPeriods: vi.fn(),
   getProperties: vi.fn(),
   createProperty: vi.fn(),
+  updateProperty: vi.fn(),
   getMe: vi.fn(),
   // The page mounts IntakeSection, which reads both of these on render. Its
   // own behavior is covered in IntakeSection.test.tsx; here they only need to
@@ -26,7 +27,7 @@ vi.mock('../api/client', async (importOriginal) => ({
 }))
 import {
   ApiError, createProperty, getFiscalPeriods, getIntakeAddress, getIntakeEvents, getMe,
-  getProperties, getPropertyConfig, setCrmRef,
+  getProperties, getPropertyConfig, setCrmRef, updateProperty,
 } from '../api/client'
 
 function renderPage() {
@@ -280,5 +281,132 @@ describe('PropertyConfigPage', () => {
 
     expect(await screen.findByRole('region', { name: 'night-audit email' })).toBeInTheDocument()
     expect(screen.queryByText(/no property selected yet/i)).toBeNull()
+  })
+
+  it('renders PMS source and report detection aliases from property config', async () => {
+    vi.mocked(getPropertyConfig).mockResolvedValue({
+      property_id: 'HISJ',
+      name: 'SureStay Plus by Best Western San Jose Central City',
+      pms_source: 'AUTOCLERK',
+      detection_aliases: ['SureStay Plus by Best Western San Jose Central City', '52088'],
+      inventory: [],
+      out_of_order: [],
+      fiscal_calendar: null,
+      crm_ref: null,
+    })
+
+    renderPage()
+
+    const section = await screen.findByRole('region', { name: /pms and report detection/i })
+    expect(within(section).getByLabelText(/pms source/i)).toHaveValue('AUTOCLERK')
+    const aliasList = within(section).getByRole('list', { name: /configured detection aliases/i })
+    expect(
+      within(aliasList).getByText('SureStay Plus by Best Western San Jose Central City'),
+    ).toBeInTheDocument()
+    expect(within(aliasList).getByText('52088')).toBeInTheDocument()
+    expect(within(section).queryByRole('status')).toBeNull()
+  })
+
+  it('lets org_admin switch PMS source, add a detection alias, and save with feedback', async () => {
+    vi.mocked(getPropertyConfig).mockResolvedValue({
+      property_id: 'HISJ',
+      name: 'SureStay Plus by Best Western San Jose Central City',
+      pms_source: 'AUTOCLERK',
+      detection_aliases: ['SureStay Plus by Best Western San Jose Central City'],
+      inventory: [],
+      out_of_order: [],
+      fiscal_calendar: null,
+      crm_ref: null,
+    })
+    vi.mocked(updateProperty).mockResolvedValue({
+      property_id: 'HISJ',
+      name: 'SureStay Plus by Best Western San Jose Central City',
+      pms_source: 'HOTELKEY',
+      detection_aliases: ['SureStay Plus by Best Western San Jose Central City', '52088'],
+    })
+
+    renderPage()
+
+    const section = await screen.findByRole('region', { name: /pms and report detection/i })
+    fireEvent.change(within(section).getByLabelText(/pms source/i), {
+      target: { value: 'HOTELKEY' },
+    })
+    fireEvent.change(within(section).getByLabelText(/report detection aliases/i), {
+      target: { value: '52088' },
+    })
+    fireEvent.click(within(section).getByRole('button', { name: /^add$/i }))
+    const aliasList = within(section).getByRole('list', { name: /configured detection aliases/i })
+    expect(within(aliasList).getByText('52088')).toBeInTheDocument()
+
+    fireEvent.click(within(section).getByRole('button', { name: /save pms & aliases/i }))
+
+    await waitFor(() => {
+      expect(updateProperty).toHaveBeenCalledWith('HISJ', {
+        pms_source: 'HOTELKEY',
+        detection_aliases: ['SureStay Plus by Best Western San Jose Central City', '52088'],
+      })
+    })
+    expect(await within(section).findByRole('status')).toHaveTextContent(
+      /saved pms & detection aliases/i,
+    )
+  })
+
+  it('displays 409 server error cleanly if updateProperty rejects', async () => {
+    vi.mocked(getPropertyConfig).mockResolvedValue({
+      property_id: 'HISJ',
+      name: 'Holiday Inn San Jose',
+      pms_source: 'AUTOCLERK',
+      detection_aliases: ['Holiday Inn San Jose'],
+      inventory: [],
+      out_of_order: [],
+      fiscal_calendar: null,
+      crm_ref: null,
+    })
+    vi.mocked(updateProperty).mockRejectedValue(
+      new ApiError(409, 'Cannot switch PMS source: promoted facts already exist under AUTOCLERK'),
+    )
+
+    renderPage()
+
+    const section = await screen.findByRole('region', { name: /pms and report detection/i })
+    fireEvent.change(within(section).getByLabelText(/pms source/i), {
+      target: { value: 'HOTELKEY' },
+    })
+    fireEvent.click(within(section).getByRole('button', { name: /save pms & aliases/i }))
+
+    const alert = await within(section).findByRole('alert')
+    expect(alert).toHaveTextContent(
+      /Cannot switch PMS source: promoted facts already exist under AUTOCLERK/i,
+    )
+    expect(within(section).queryByRole('status')).toBeNull()
+  })
+
+  it('shows read-only PMS source and detection aliases for non-org_admin users', async () => {
+    vi.mocked(getMe).mockResolvedValue({ subject: 's', username: 'gm', roles: ['property_gm'] })
+    vi.mocked(getPropertyConfig).mockResolvedValue({
+      property_id: 'HISJ',
+      name: 'SureStay Plus',
+      pms_source: 'HOTELKEY',
+      detection_aliases: ['SureStay Plus', '52088'],
+      inventory: [],
+      out_of_order: [],
+      fiscal_calendar: null,
+      crm_ref: null,
+    })
+
+    renderPage()
+
+    const section = await screen.findByRole('region', { name: /pms and report detection/i })
+    await waitFor(() => {
+      expect(getMe).toHaveBeenCalled()
+    })
+    expect(within(section).getByText('HOTELKEY')).toBeInTheDocument()
+    const aliasList = within(section).getByRole('list', { name: /configured detection aliases/i })
+    expect(within(aliasList).getByText('SureStay Plus')).toBeInTheDocument()
+    expect(within(aliasList).getByText('52088')).toBeInTheDocument()
+    expect(within(section).queryByRole('combobox')).toBeNull()
+    expect(within(section).queryByRole('textbox')).toBeNull()
+    expect(within(section).queryByRole('button', { name: /save pms & aliases/i })).toBeNull()
+    expect(within(section).queryByRole('button', { name: /remove alias/i })).toBeNull()
   })
 })

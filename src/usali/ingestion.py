@@ -41,7 +41,9 @@ from usali.adaptors import autoclerk_manager_report as mgr
 from usali.adaptors import autoclerk_rate_plan as rate_plan
 from usali.adaptors import autoclerk_transaction_summary as autoclerk
 from usali.adaptors import hotelkey as hk
+from usali.adaptors import hotelkey_adjustment_activity as hk_adj
 from usali.adaptors import hotelkey_all_payments as hk_payments
+from usali.adaptors import hotelkey_all_transactions as hk_all_trx
 from usali.adaptors import hotelkey_ar_aging as hk_ar
 from usali.adaptors import hotelkey_hotel_statistics as hk_stats
 from usali.adaptors import hotelkey_settlement as hk_settlement
@@ -317,6 +319,55 @@ def _run_hotelkey_ar_aging(
     return batch, business_date, _Counts(len(records), r.promoted, 0, r.skipped)
 
 
+def _run_hotelkey_all_transactions(
+    session: Session, words: list[Word], det: Detection, path: Path, file_hash: str, edition: int
+) -> tuple[IngestBatch, date, _Counts]:
+    records = hk_all_trx.parse_all_transactions(
+        words, property_id=det.property_id, business_date=hk.extract_business_date(words)
+    )
+    dates = hk_all_trx.extract_all_transactions_dates(
+        records, fallback=hk.extract_business_date_start(words)
+    )
+    batch = _open_batch(session, det, path, file_hash, len(records))
+    stage_records(session, records, source_file=path.name, file_hash=file_hash, batch=batch)
+    mapped = unmapped = skipped = 0
+    for d in dates:
+        r = transform(
+            session,
+            source=det.pms_source,
+            business_date=d,
+            edition=edition,
+            report_type="all_transactions",
+        )
+        mapped += r.mapped
+        unmapped += r.unmapped
+        skipped += r.skipped
+    latest = max(dates)
+    for d in dates:
+        if d < latest:
+            record_coverage(session, det.property_id, d, det.report_type)
+            gl_posting.post_and_record(
+                session,
+                property_id=det.property_id,
+                business_date=d,
+                source_type="pms_daily",
+                actor="ingestion",
+            )
+    return batch, latest, _Counts(len(records), mapped, unmapped, skipped)
+
+
+def _run_hotelkey_adjustment_activity(
+    session: Session, words: list[Word], det: Detection, path: Path, file_hash: str, edition: int
+) -> tuple[IngestBatch, date, _Counts]:
+    summary = hk_adj.parse_adjustment_activity(
+        words,
+        property_id=det.property_id,
+        business_date=hk.extract_business_date_start(words),
+    )
+    batch = _open_batch(session, det, path, file_hash, summary.row_count)
+    return batch, summary.business_date, _Counts(summary.row_count, 0, 0, 0)
+
+
 _PIPELINES: dict[tuple[str, str], _Handler] = {
     ("OPERA", "trial_balance"): _run_opera_trial_balance,
     ("AUTOCLERK", "transaction_summary"): _run_autoclerk_transaction_summary,
@@ -330,6 +381,8 @@ _PIPELINES: dict[tuple[str, str], _Handler] = {
     ("HOTELKEY", "settlement"): _run_hotelkey_settlement,
     ("HOTELKEY", "all_payments"): _run_hotelkey_all_payments,
     ("HOTELKEY", "ar_aging"): _run_hotelkey_ar_aging,
+    ("HOTELKEY", "all_transactions"): _run_hotelkey_all_transactions,
+    ("HOTELKEY", "adjustment_activity"): _run_hotelkey_adjustment_activity,
 }
 
 

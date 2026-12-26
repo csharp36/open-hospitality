@@ -129,6 +129,23 @@ def split_report(words: list[Word]) -> HkReport:
             current.header_cols = sorted(c for c in cells if c >= 2)
             current.header = [cells[c] for c in current.header_cols]
             continue
+        if (
+            current is not None
+            and bool(current.header)
+            and 1 not in cells
+            and cells.get(2) == "Totals"
+        ):
+            named = {
+                name: cells.get(c, "")
+                for name, c in zip(current.header, current.header_cols)
+            }
+            if current.total is not None:
+                raise ValueError(
+                    f"HotelKey section {current.label!r} has two total rows; "
+                    f"the second has {_shape(cells)}"
+                )
+            current.total = named
+            continue
         if list(cells) == [2]:
             current = HkSection(label=cells[2])
             sections.append(current)

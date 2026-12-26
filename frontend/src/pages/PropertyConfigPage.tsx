@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { Card, PageHeader, cellClass, controlClass, controlLargeClass, headCellClass, tableClass } from '../components/ui'
+import { Badge, Card, PageHeader, cellClass, controlClass, controlLargeClass, headCellClass, tableClass } from '../components/ui'
 import Modal from '../components/Modal'
 import {
   addOoo, createProperty, getFiscalPeriods, getMe, getPropertyConfig, removeOoo, setCrmRef,
-  setFiscalCalendar, setInventory,
+  setFiscalCalendar, setInventory, updateProperty,
 } from '../api/client'
 import {
   OOO_REASONS, type CreatePropertyRequest, type CreatePropertyResponse, type FiscalConfig,
-  type PropertyInfo,
+  type PropertyInfo, type UpdatePropertyRequest,
 } from '../api/types'
 import { useGlobalProperty } from '../lib/propertyContext'
 import { hasRole } from '../lib/roles'
@@ -31,6 +31,7 @@ export default function PropertyConfigPage() {
   const { property, selected, setProperty } = useGlobalProperty()
   const [addOpen, setAddOpen] = useState(false)
   const [createdBanner, setCreatedBanner] = useState<{ property_id: string; name: string } | null>(null)
+  const [pmsSavedFor, setPmsSavedFor] = useState<string | null>(null)
 
   const me = useQuery({ queryKey: ['me'], queryFn: getMe })
   const canAddProperty = hasRole(me.data, 'org_admin')
@@ -99,6 +100,22 @@ export default function PropertyConfigPage() {
 
       {property !== undefined && config.data && (
         <>
+          <PmsAndDetectionSection
+            key={`${property}:${config.data.pms_source ?? ''}:${(config.data.detection_aliases ?? []).join('|')}`}
+            propertyId={property}
+            pmsSource={config.data.pms_source ?? selected?.pms_source ?? 'OPERA'}
+            detectionAliases={config.data.detection_aliases ?? []}
+            canEdit={canAddProperty}
+            saved={pmsSavedFor === property}
+            onEdit={() => {
+              if (pmsSavedFor !== null) setPmsSavedFor(null)
+            }}
+            onSaved={() => {
+              setPmsSavedFor(property)
+              void qc.invalidateQueries({ queryKey: ['property-config', property] })
+              void qc.invalidateQueries({ queryKey: ['properties'] })
+            }}
+          />
           <InventorySection
             propertyId={property}
             propertyLabel={selected?.property_id}
@@ -346,6 +363,242 @@ function AddPropertyModal({
         </div>
       </form>
     </Modal>
+  )
+}
+
+// --- PMS & report detection --------------------------------------------------
+
+function mergeAliases(current: string[], rawInput: string): string[] {
+  const seen = new Set(current.map((a) => a.toLowerCase()))
+  const next = [...current]
+  for (const part of rawInput.split(',')) {
+    const trimmed = part.trim()
+    if (!trimmed) continue
+    const key = trimmed.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    next.push(trimmed)
+  }
+  return next
+}
+
+function PmsAndDetectionSection({
+  propertyId,
+  pmsSource,
+  detectionAliases,
+  canEdit,
+  saved,
+  onEdit,
+  onSaved,
+}: {
+  propertyId: string
+  pmsSource: string
+  detectionAliases: string[]
+  canEdit: boolean
+  saved: boolean
+  onEdit: () => void
+  onSaved: () => void
+}) {
+  const [draftPms, setDraftPms] = useState(pmsSource)
+  const [aliases, setAliases] = useState<string[]>(detectionAliases)
+  const [aliasInput, setAliasInput] = useState('')
+
+  const pmsOptions = PMS_SOURCES.includes(draftPms as (typeof PMS_SOURCES)[number])
+    ? PMS_SOURCES
+    : [...PMS_SOURCES, draftPms]
+
+  const effectiveAliases = mergeAliases(aliases, aliasInput)
+
+  const save = useMutation({
+    mutationFn: (body: UpdatePropertyRequest) => updateProperty(propertyId, body),
+    onMutate: () => onEdit(),
+    onSuccess: () => onSaved(),
+  })
+
+  function handleAddAlias() {
+    if (aliasInput.trim() === '') return
+    setAliases((prev) => mergeAliases(prev, aliasInput))
+    setAliasInput('')
+    onEdit()
+  }
+
+  function handleRemoveAlias(alias: string) {
+    setAliases((prev) => prev.filter((a) => a !== alias))
+    onEdit()
+  }
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    const nextAliases = mergeAliases(aliases, aliasInput)
+    if (nextAliases.length === 0) return
+    if (aliasInput.trim() !== '') {
+      setAliases(nextAliases)
+      setAliasInput('')
+    }
+    save.mutate({
+      pms_source: draftPms,
+      detection_aliases: nextAliases,
+    })
+  }
+
+  return (
+    <Card role="region" aria-label="PMS and report detection">
+      <h2 className="mb-3 text-sm font-semibold text-ink">PMS &amp; report detection</h2>
+
+      {!canEdit ? (
+        <div className="flex flex-col gap-3 text-sm">
+          <div>
+            <p className="text-xs font-medium text-ink-muted">PMS source</p>
+            <div className="mt-1">
+              <Badge tone="neutral">{pmsSource}</Badge>
+            </div>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-ink-muted">Report detection aliases</p>
+            <p className="mt-0.5 text-xs text-ink-muted">
+              Phrases or PMS codes (like a Best Western / HotelKey code{' '}
+              <code className="rounded bg-surface-sunken px-1 py-0.5 font-mono text-[11px] text-ink">
+                52088
+              </code>
+              ) matched in night-audit report headers.
+            </p>
+            {detectionAliases.length > 0 ? (
+              <ul
+                aria-label="Configured detection aliases"
+                className="mt-2 flex flex-wrap gap-1.5"
+              >
+                {detectionAliases.map((alias) => (
+                  <li key={alias}>
+                    <Badge tone="neutral">{alias}</Badge>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-1 text-xs text-ink-faint">No detection aliases configured.</p>
+            )}
+          </div>
+        </div>
+      ) : (
+        <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
+          <label className="flex flex-col gap-1 text-sm" htmlFor="property-pms-source">
+            <span className="text-xs font-medium text-ink-muted">PMS source</span>
+            <select
+              id="property-pms-source"
+              className={`${controlClass} w-56`}
+              value={draftPms}
+              onChange={(e) => {
+                setDraftPms(e.target.value)
+                onEdit()
+              }}
+            >
+              {pmsOptions.map((source) => (
+                <option key={source} value={source}>
+                  {source}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="flex flex-col gap-1.5">
+            <label
+              className="text-xs font-medium text-ink-muted"
+              htmlFor="property-detection-alias"
+            >
+              Report detection aliases
+            </label>
+            <p className="text-xs text-ink-muted">
+              Phrases or PMS codes (like a Best Western / HotelKey code{' '}
+              <code className="rounded bg-surface-sunken px-1 py-0.5 font-mono text-[11px] text-ink">
+                52088
+              </code>
+              ) matched in night-audit report headers.
+            </p>
+
+            {aliases.length > 0 ? (
+              <ul
+                aria-label="Configured detection aliases"
+                className="mt-1 flex flex-wrap gap-1.5"
+              >
+                {aliases.map((alias) => (
+                  <li
+                    key={alias}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-surface-sunken px-2.5 py-1 text-xs font-medium text-ink"
+                  >
+                    <span>{alias}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove alias ${alias}`}
+                      onClick={() => handleRemoveAlias(alias)}
+                      className="rounded-full px-1 text-ink-muted hover:bg-line/40 hover:text-ink"
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-1 text-xs text-ink-faint">
+                Add at least one alias so incoming night-audit reports match this property.
+              </p>
+            )}
+
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <input
+                id="property-detection-alias"
+                type="text"
+                maxLength={200}
+                placeholder="e.g. 52088 or property header name"
+                className={`${controlClass} w-72`}
+                value={aliasInput}
+                onChange={(e) => {
+                  setAliasInput(e.target.value)
+                  onEdit()
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && aliasInput.trim() !== '') {
+                    e.preventDefault()
+                    handleAddAlias()
+                  }
+                }}
+              />
+              <button
+                type="button"
+                disabled={aliasInput.trim() === ''}
+                onClick={handleAddAlias}
+                className="rounded-control border border-line px-3 py-1 text-sm font-medium text-ink hover:bg-surface-sunken disabled:opacity-50"
+              >
+                Add
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              disabled={save.isPending || effectiveAliases.length === 0}
+              className="rounded-control bg-accent px-3 py-2 text-sm font-medium text-accent-contrast disabled:opacity-50"
+            >
+              {save.isPending ? 'Saving…' : 'Save PMS & aliases'}
+            </button>
+
+            {saved && (
+              <span role="status" className="text-sm font-medium text-ok-green">
+                Saved PMS &amp; detection aliases.
+              </span>
+            )}
+          </div>
+
+          {save.isError && (
+            <p
+              role="alert"
+              className="rounded-control bg-danger-red-soft px-3 py-2 text-sm text-danger-red"
+            >
+              {errorMessage(save.error)}
+            </p>
+          )}
+        </form>
+      )}
+    </Card>
   )
 }
 

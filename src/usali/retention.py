@@ -54,6 +54,42 @@ RETENTION: dict[tuple[str, str], Policy] = {
     ("HOTELKEY", "ar_aging"): Policy(
         drop_user_cells=True, keep_first_column=True, keep_columns=_AGING_COLUMNS
     ),
+    ("HOTELKEY", "all_transactions"): Policy(
+        drop_user_cells=True,
+        keep_columns=(
+            "Date",
+            "Time",
+            "Transaction Code",
+            "Transaction Description",
+            "Transaction Type",
+            "Charge Type Category",
+            "Sub Charge Type name",
+            "Outlet Name",
+            "Amount",
+            "Quantity",
+            "Adults",
+        ),
+    ),
+    ("HOTELKEY", "adjustment_activity"): Policy(
+        drop_user_cells=True,
+        keep_columns=(
+            "Date",
+            "Time",
+            "Transaction Type",
+            "Charge Type",
+            "Adjustment Reason Code",
+            "Adjusted Amount",
+            "Adjusted Tax",
+            "Transferred Charge",
+            "Transferred Tax",
+            "Refund Code",
+            "Payment Type Refunded",
+            "Amount",
+            "Type",
+            "Name",
+            "REFUND AMOUNT",
+        ),
+    ),
 }
 
 _XLSX_HEADER_DROP_PREFIXES = ("User:",)
@@ -104,6 +140,19 @@ def _apply_columns(
     in_section = False
     for row_idx in sorted(rows):
         cells = sorted(rows[row_idx])
+        if (
+            in_section
+            and keep_cols is not None
+            and not any(column == _ORDINAL_COLUMN for column, _ in cells)
+            and any(column == _CAPTION_COLUMN and words[i].text == "Totals" for column, i in cells)
+        ):
+            dropped_indices.update(
+                i
+                for column, i in cells
+                if column not in keep_cols
+                and not (column == _CAPTION_COLUMN and words[i].text == "Totals")
+            )
+            continue
         if [column for column, _ in cells] == [_CAPTION_COLUMN]:
             in_section, keep_cols = True, None
             continue

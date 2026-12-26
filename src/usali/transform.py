@@ -29,7 +29,12 @@ class TransformResult:
 
 
 def transform(
-    session: Session, *, source: str, business_date: date, edition: int
+    session: Session,
+    *,
+    source: str,
+    business_date: date,
+    edition: int,
+    report_type: str | None = None,
 ) -> TransformResult:
     """Map staged rows for (source, business_date) to USALI facts using the edition's dictionary.
 
@@ -38,27 +43,26 @@ def transform(
     exception are skipped rather than re-inserted. Reconciliation verifies persisted
     totals (facts + exceptions, across all runs) still equal the full staged total.
 
-    A source in `usali.detect.SOURCE_NOTICES` is refused before any read: its
-    financial rows are staged for the coverage worklist only, and a fact row
-    would give gl_posting a plan to post. This is the enforcement point;
+    A source in `usali.detect.SOURCE_NOTICES` is refused before any read unless
+    called explicitly for `report_type="all_transactions"` (transaction-grain
+    financial export): its other financial rows stay staged for the coverage
+    worklist only, and a fact row would give gl_posting a plan to post. This is
+    the enforcement point;
     tests/test_hotelkey_end_to_end.py::test_the_transform_cli_cannot_promote_hotelkey_rows
     holds it from the CLI's entry.
     """
-    if source in SOURCE_NOTICES:
+    if source in SOURCE_NOTICES and report_type != "all_transactions":
         raise ValueError(
             f"{source} is a statistics-and-balances source (design D-OH22.6): "
             "its financial rows stay staged and are never transformed"
         )
-    stage_rows = (
-        session.execute(
-            select(PmsDailyFinancialStage).where(
-                PmsDailyFinancialStage.pms_source == source,
-                PmsDailyFinancialStage.business_date == business_date,
-            )
-        )
-        .scalars()
-        .all()
+    stage_stmt = select(PmsDailyFinancialStage).where(
+        PmsDailyFinancialStage.pms_source == source,
+        PmsDailyFinancialStage.business_date == business_date,
     )
+    if report_type is not None:
+        stage_stmt = stage_stmt.where(PmsDailyFinancialStage.report_type == report_type)
+    stage_rows = session.execute(stage_stmt).scalars().all()
 
     mappings = effective_mappings(session, source=source, edition=edition)
 
@@ -125,21 +129,29 @@ def transform(
     # Flush so the facts/exceptions just added are visible to the aggregate queries below.
     session.flush()
 
-    fact_total_raw = session.scalar(
-        select(func.coalesce(func.sum(UsaliFinancialFact.amount), Decimal("0"))).where(
-            UsaliFinancialFact.pms_source == source,
-            UsaliFinancialFact.business_date == business_date,
-        )
+    fact_stmt = select(func.coalesce(func.sum(UsaliFinancialFact.amount), Decimal("0"))).where(
+        UsaliFinancialFact.pms_source == source,
+        UsaliFinancialFact.business_date == business_date,
     )
+    exc_stmt = select(func.coalesce(func.sum(MappingException.raw_amount), Decimal("0"))).where(
+        MappingException.pms_source == source,
+        MappingException.business_date == business_date,
+    )
+    if report_type is not None:
+        fact_stmt = fact_stmt.join(
+            PmsDailyFinancialStage,
+            UsaliFinancialFact.stage_id == PmsDailyFinancialStage.stage_id,
+        ).where(PmsDailyFinancialStage.report_type == report_type)
+        exc_stmt = exc_stmt.join(
+            PmsDailyFinancialStage,
+            MappingException.stage_id == PmsDailyFinancialStage.stage_id,
+        ).where(PmsDailyFinancialStage.report_type == report_type)
+
+    fact_total_raw = session.scalar(fact_stmt)
     assert fact_total_raw is not None
     fact_total = Decimal(fact_total_raw)
 
-    exc_total_raw = session.scalar(
-        select(func.coalesce(func.sum(MappingException.raw_amount), Decimal("0"))).where(
-            MappingException.pms_source == source,
-            MappingException.business_date == business_date,
-        )
-    )
+    exc_total_raw = session.scalar(exc_stmt)
     assert exc_total_raw is not None
     exc_total = Decimal(exc_total_raw)
 

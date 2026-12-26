@@ -40,6 +40,8 @@ import type {
   CpaPack,
   CreatePropertyRequest,
   CreatePropertyResponse,
+  UpdatePropertyRequest,
+  UpdatePropertyResponse,
   DemandSurface,
   Employee,
   EmployeeUpdate,
@@ -264,6 +266,20 @@ export async function createProperty(body: CreatePropertyRequest): Promise<Creat
   if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
   if (!res.ok) await raiseApiError(res)
   return res.json() as Promise<CreatePropertyResponse>
+}
+
+export async function updateProperty(
+  propertyId: string,
+  body: UpdatePropertyRequest,
+): Promise<UpdatePropertyResponse> {
+  const res = await fetch(`/api/properties/${encodeURIComponent(propertyId)}`, {
+    method: 'PATCH',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<UpdatePropertyResponse>
 }
 
 export function getSos(params: SosParams): Promise<SosReport> {

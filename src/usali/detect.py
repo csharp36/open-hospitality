@@ -59,6 +59,13 @@ _REPORT_SIGNATURES: list[_Signature] = [
     _Signature("SETTLEMENT BY PAYMENT TYPE", "HOTELKEY", "settlement", anchors=_HOTELKEY_STAMP),
     _Signature("ALL PAYMENTS", "HOTELKEY", "all_payments", anchors=_HOTELKEY_STAMP),
     _Signature("AR INVOICE AGING", "HOTELKEY", "ar_aging", anchors=_HOTELKEY_STAMP),
+    _Signature("ALL TRANSACTIONS", "HOTELKEY", "all_transactions", anchors=_HOTELKEY_STAMP),
+    _Signature(
+        "ADJUSTMENTS AND REFUNDS ACTIVITY",
+        "HOTELKEY",
+        "adjustment_activity",
+        anchors=_HOTELKEY_STAMP,
+    ),
 ]
 # Only the header area is needed; scanning a bounded prefix keeps false positives out
 # of table bodies further down the page.

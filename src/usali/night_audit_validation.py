@@ -31,7 +31,7 @@ from usali.adaptors.registry import detect_xml_report
 from usali.adaptors.xml_safe import parse_xml_bytes
 from usali.detect import Detection, detect, load_registry
 from usali.models import Property
-from usali.night_audit import REQUIRED_REPORTS
+from usali.night_audit import ACCEPTED_EXTRA_REPORTS, REQUIRED_REPORTS
 
 # The outcomes the validator can answer with, closed IN THE TYPE: mypy --strict
 # refuses a fourth string at every `Validation(...)` site, so the set cannot
@@ -76,6 +76,11 @@ class Validation:
 def _required_reports(pms_source: str) -> set[str]:
     return {report_type for report_type, _label in
             REQUIRED_REPORTS.get(pms_source.upper(), ())}
+
+
+def _accepted_reports(pms_source: str) -> set[str]:
+    key = pms_source.upper()
+    return _required_reports(key) | set(ACCEPTED_EXTRA_REPORTS.get(key, frozenset()))
 
 
 def _read_and_detect(
@@ -123,8 +128,9 @@ def _validate_detected(
             "wrong_property",
             f"report is for property {det.property_id}, not {property_id}",
         )
-    required = _required_reports(pms_source)
-    if det.report_type not in required:
+    accepted = _accepted_reports(pms_source)
+    if det.report_type not in accepted:
+        required = _required_reports(pms_source)
         return Validation(
             "not_a_night_audit_report",
             f"{det.report_type} is not part of this property's night audit "
@@ -157,8 +163,9 @@ def _validate_xml(
             f"{detected_pms} {report_type} is not part of this property's night audit "
             f"(property uses {pms_source})",
         )
-    required = _required_reports(pms_source)
-    if report_type not in required:
+    accepted = _accepted_reports(pms_source)
+    if report_type not in accepted:
+        required = _required_reports(pms_source)
         return Validation(
             "not_a_night_audit_report",
             f"{report_type} is not part of this property's night audit "
@@ -224,6 +231,7 @@ def validate_sections(
     """
     registry = load_registry(session)
     required = _required_reports(pms_source)
+    accepted = _accepted_reports(pms_source)
     recognized: list[ValidatedSection] = []
     skipped_titles: list[str] = []
     for section in sections:
@@ -246,7 +254,7 @@ def validate_sections(
                 f"pack section {section.title!r} is for property "
                 f"{det.property_id}, not {property_id}",
             )
-        if det.report_type not in required:
+        if det.report_type not in accepted:
             return Validation(
                 "not_a_night_audit_report",
                 f"pack section {section.title!r}: {det.report_type} is not part of "

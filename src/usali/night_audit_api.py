@@ -44,6 +44,8 @@ from usali.adaptors import autoclerk_manager_report as mgr
 from usali.adaptors import autoclerk_rate_plan as rate_plan
 from usali.adaptors import autoclerk_transaction_summary as autoclerk
 from usali.adaptors import hotelkey as hk
+from usali.adaptors import hotelkey_adjustment_activity as hk_adj
+from usali.adaptors import hotelkey_all_transactions as hk_all_trx
 from usali.adaptors import opera_trial_balance as opera
 from usali.adaptors import choiceadvantage_hotel_journal as ca_journal
 from usali.adaptors import choiceadvantage_hotel_statistics as ca_stats
@@ -127,6 +129,8 @@ _DATE_FNS = {
     ("HOTELKEY", "settlement"): hk.extract_business_date,
     ("HOTELKEY", "all_payments"): hk.extract_business_date,
     ("HOTELKEY", "ar_aging"): hk.extract_business_date,
+    ("HOTELKEY", "all_transactions"): hk_all_trx.extract_all_transactions_business_date,
+    ("HOTELKEY", "adjustment_activity"): hk_adj.extract_adjustment_activity_business_date,
 }
 
 

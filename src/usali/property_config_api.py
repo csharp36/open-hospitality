@@ -32,7 +32,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -71,6 +71,10 @@ from usali.models import (
     PropertyDetectionAlias,
     PropertyStatConfig,
     RoomInventory,
+    UsaliFinancialFact,
+    UsaliLedgerBalanceFact,
+    UsaliSegmentFact,
+    UsaliStatisticFact,
 )
 from usali.workforce import (
     _require_onboardable_property,
@@ -128,6 +132,9 @@ class FiscalConfigModel(BaseModel):
 
 class ConfigResponse(BaseModel):
     property_id: str
+    name: str
+    pms_source: str
+    detection_aliases: list[str]
     inventory: list[InventoryRow]
     out_of_order: list[OooRow]
     fiscal_calendar: FiscalConfigModel | None
@@ -143,6 +150,15 @@ def get_config(
     with _session(request) as session:
         _require_readable_property(session, resolve_scope(principal, session), property_id)
         prop = session.get_one(Property, property_id)
+        aliases = (
+            session.execute(
+                select(PropertyDetectionAlias.match_phrase)
+                .where(PropertyDetectionAlias.property_id == property_id)
+                .order_by(PropertyDetectionAlias.alias_id)
+            )
+            .scalars()
+            .all()
+        )
         inv = session.execute(
             select(RoomInventory).where(RoomInventory.property_id == property_id)
             .order_by(RoomInventory.effective_date.desc())
@@ -154,6 +170,9 @@ def get_config(
         cfg = _fiscal_config(session, property_id)
         return ConfigResponse(
             property_id=property_id,
+            name=prop.name,
+            pms_source=prop.pms_source,
+            detection_aliases=list(aliases),
             inventory=[InventoryRow(inventory_id=r.inventory_id, effective_date=r.effective_date,
                                     total_rooms=r.total_rooms) for r in inv],
             out_of_order=[OooRow(ooo_id=b.ooo_id, start_date=b.start_date, end_date=b.end_date,
@@ -298,6 +317,83 @@ class CreatePropertyResponse(BaseModel):
     fiscal_year_start_month: int | None
 
 
+class UpdatePropertyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pms_source: str | None = None
+    detection_aliases: list[str] | None = None
+
+    @field_validator("pms_source", mode="before")
+    @classmethod
+    def _validate_pms_source(cls, value: Any) -> Any:
+        if value is None or not isinstance(value, str):
+            return value
+        normalized = value.strip().upper()
+        allowed = {s.upper() for s in detect.supported_pms_sources()}
+        if normalized not in allowed:
+            raise ValueError(f"pms_source must be one of {sorted(allowed)}")
+        return normalized
+
+    @field_validator("detection_aliases")
+    @classmethod
+    def _validate_detection_aliases(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        if len(value) == 0:
+            raise ValueError("detection_aliases must contain at least one alias")
+        if len(value) > 20:
+            raise ValueError("detection_aliases may contain at most 20 entries")
+        deduped: list[str] = []
+        seen: set[str] = set()
+        for raw in value:
+            trimmed = raw.strip()
+            if not trimmed or len(trimmed) > 200:
+                raise ValueError(
+                    "each detection alias must be between 1 and 200 characters"
+                )
+            key = trimmed.casefold()
+            if key not in seen:
+                seen.add(key)
+                deduped.append(trimmed)
+        if not deduped:
+            raise ValueError("detection_aliases must contain at least one alias")
+        return deduped
+
+
+class UpdatePropertyResponse(BaseModel):
+    property_id: str
+    name: str
+    pms_source: str
+    detection_aliases: list[str]
+
+
+def _existing_other_pms_source(
+    session: Session, property_id: str, new_pms: str
+) -> str | None:
+    for stmt in (
+        select(UsaliFinancialFact.pms_source).where(
+            UsaliFinancialFact.property_id == property_id,
+            UsaliFinancialFact.pms_source != new_pms,
+        ),
+        select(UsaliStatisticFact.pms_source).where(
+            UsaliStatisticFact.property_id == property_id,
+            UsaliStatisticFact.pms_source != new_pms,
+        ),
+        select(UsaliSegmentFact.pms_source).where(
+            UsaliSegmentFact.property_id == property_id,
+            UsaliSegmentFact.pms_source != new_pms,
+        ),
+        select(UsaliLedgerBalanceFact.pms_source).where(
+            UsaliLedgerBalanceFact.property_id == property_id,
+            UsaliLedgerBalanceFact.pms_source != new_pms,
+        ),
+    ):
+        found = session.execute(stmt.limit(1)).scalar_one_or_none()
+        if found is not None:
+            return found
+    return None
+
+
 class InventoryBody(BaseModel):
     effective_date: date
     total_rooms: int = Field(gt=0)
@@ -427,6 +523,81 @@ def create_property(
                     )
 
         return response
+
+
+@router.patch("/{property_id}")
+def update_property(
+    property_id: str,
+    body: UpdatePropertyRequest,
+    request: Request,
+    principal: Principal = Depends(require_property_creator),
+) -> UpdatePropertyResponse:
+    with _session(request) as session:
+        prop = session.get(Property, property_id)
+        if prop is None:
+            raise HTTPException(
+                status_code=404, detail=f"Property {property_id} not found"
+            )
+
+        if body.pms_source is not None and body.pms_source != prop.pms_source.upper():
+            new_pms = body.pms_source
+            conflict = _existing_other_pms_source(session, property_id, new_pms)
+            if conflict is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Cannot change pms_source for {property_id} to {new_pms}: "
+                        f"promoted facts already exist under {conflict}"
+                    ),
+                )
+            prop.pms_source = new_pms
+            if body.detection_aliases is None:
+                existing_aliases = (
+                    session.execute(
+                        select(PropertyDetectionAlias).where(
+                            PropertyDetectionAlias.property_id == property_id
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                for alias in existing_aliases:
+                    alias.pms_source = new_pms
+
+        if body.detection_aliases is not None:
+            session.execute(
+                delete(PropertyDetectionAlias).where(
+                    PropertyDetectionAlias.property_id == property_id
+                )
+            )
+            session.flush()
+            for phrase in body.detection_aliases:
+                session.add(
+                    PropertyDetectionAlias(
+                        property_id=property_id,
+                        pms_source=prop.pms_source,
+                        match_phrase=phrase,
+                    )
+                )
+
+        _audit(session, principal, "property_updated", property_id)
+        session.commit()
+
+        aliases = (
+            session.execute(
+                select(PropertyDetectionAlias.match_phrase)
+                .where(PropertyDetectionAlias.property_id == property_id)
+                .order_by(PropertyDetectionAlias.alias_id)
+            )
+            .scalars()
+            .all()
+        )
+        return UpdatePropertyResponse(
+            property_id=prop.property_id,
+            name=prop.name,
+            pms_source=prop.pms_source,
+            detection_aliases=list(aliases),
+        )
 
 
 @router.post("/{property_id}/inventory", status_code=201)

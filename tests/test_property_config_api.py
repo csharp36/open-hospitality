@@ -10,10 +10,14 @@ from usali.keycloak_admin import InMemoryKeycloakAdmin
 from usali.models import (
     AuditEvent,
     FiscalCalendar,
+    IngestBatch,
     Organization,
     OutOfOrderRoom,
+    PmsDailyFinancialStage,
     Property,
+    PropertyDetectionAlias,
     RoomInventory,
+    UsaliFinancialFact,
 )
 from usali.server import create_app
 
@@ -372,3 +376,239 @@ def test_put_crm_ref_refuses_non_writer_role(db_engine, db_session, tmp_path):
     r = c.put("/api/properties/HISJ/crm-ref", json={"crm_ref": "DELPHI-HISJ"},
               headers={"Authorization": f"Bearer {tok}"})
     assert r.status_code == 403
+
+
+def test_get_config_includes_name_pms_source_and_detection_aliases(db_engine, db_session, tmp_path):
+    db_session.merge(Organization(org_id=1, kc_org_alias=DEFAULT_ORG_ALIAS, name="Org"))
+    db_session.add(
+        Property(
+            property_id="BW52088",
+            org_id=1,
+            name="SureStay Plus San Jose",
+            pms_source="AUTOCLERK",
+        )
+    )
+    db_session.flush()
+    db_session.add_all([
+        PropertyDetectionAlias(
+            property_id="BW52088", pms_source="AUTOCLERK", match_phrase="SureStay Plus San Jose"
+        ),
+        PropertyDetectionAlias(
+            property_id="BW52088", pms_source="AUTOCLERK", match_phrase="52088"
+        ),
+    ])
+    db_session.commit()
+    verifier, mint = make_authkit()
+    c = _client(db_engine, tmp_path, verifier)
+    r = c.get("/api/properties/BW52088/config", headers=_admin_headers(mint, db_session))
+    assert r.status_code == 200
+    body = r.json()
+    assert body["name"] == "SureStay Plus San Jose"
+    assert body["pms_source"] == "AUTOCLERK"
+    assert body["detection_aliases"] == ["SureStay Plus San Jose", "52088"]
+
+
+def test_patch_property_switches_pms_updates_aliases_and_audits(db_engine, db_session, tmp_path):
+    db_session.merge(Organization(org_id=1, kc_org_alias=DEFAULT_ORG_ALIAS, name="Org"))
+    db_session.add(
+        Property(
+            property_id="BW52088",
+            org_id=1,
+            name="SureStay Plus San Jose",
+            pms_source="AUTOCLERK",
+        )
+    )
+    db_session.flush()
+    db_session.add(
+        PropertyDetectionAlias(
+            property_id="BW52088", pms_source="AUTOCLERK", match_phrase="SureStay Plus San Jose"
+        )
+    )
+    db_session.commit()
+
+    verifier, mint = make_authkit()
+    c = _client(db_engine, tmp_path, verifier)
+    h = _admin_headers(mint, db_session)
+
+    r = c.patch(
+        "/api/properties/BW52088",
+        json={
+            "pms_source": "hotelkey",
+            "detection_aliases": [
+                "  SureStay Plus San Jose  ",
+                "52088",
+                "surestay plus san jose",
+            ],
+        },
+        headers=h,
+    )
+    assert r.status_code == 200
+    assert r.json() == {
+        "property_id": "BW52088",
+        "name": "SureStay Plus San Jose",
+        "pms_source": "HOTELKEY",
+        "detection_aliases": ["SureStay Plus San Jose", "52088"],
+    }
+
+    cfg = c.get("/api/properties/BW52088/config", headers=h)
+    assert cfg.status_code == 200
+    assert cfg.json()["pms_source"] == "HOTELKEY"
+    assert cfg.json()["detection_aliases"] == ["SureStay Plus San Jose", "52088"]
+
+    db_session.expire_all()
+    aliases = db_session.execute(
+        _select(PropertyDetectionAlias)
+        .where(PropertyDetectionAlias.property_id == "BW52088")
+        .order_by(PropertyDetectionAlias.alias_id)
+    ).scalars().all()
+    assert [(a.pms_source, a.match_phrase) for a in aliases] == [
+        ("HOTELKEY", "SureStay Plus San Jose"),
+        ("HOTELKEY", "52088"),
+    ]
+    audits = db_session.execute(
+        _select(AuditEvent).where(AuditEvent.action == "property_updated")
+    ).scalars().all()
+    assert len(audits) == 1
+    assert audits[0].resource_type == "property" and audits[0].resource_id == "BW52088"
+
+
+def test_patch_property_pms_only_syncs_existing_aliases(db_engine, db_session, tmp_path):
+    _org_and_property(db_session, "BW01")
+    db_session.add(
+        PropertyDetectionAlias(
+            property_id="BW01", pms_source="OPERA", match_phrase="BW01"
+        )
+    )
+    db_session.commit()
+    verifier, mint = make_authkit()
+    c = _client(db_engine, tmp_path, verifier)
+    h = _admin_headers(mint, db_session)
+
+    r = c.patch("/api/properties/BW01", json={"pms_source": "HOTELKEY"}, headers=h)
+    assert r.status_code == 200
+    assert r.json()["pms_source"] == "HOTELKEY"
+    assert r.json()["detection_aliases"] == ["BW01"]
+
+    db_session.expire_all()
+    alias = db_session.execute(
+        _select(PropertyDetectionAlias).where(PropertyDetectionAlias.property_id == "BW01")
+    ).scalar_one()
+    assert alias.pms_source == "HOTELKEY"
+
+
+def test_patch_property_refuses_non_admin_403(db_engine, db_session, tmp_path):
+    _org_and_property(db_session)
+    verifier, mint = make_authkit()
+    c = _client(db_engine, tmp_path, verifier)
+    grant_role(db_session, "property_gm", sub="gm-hisj", property_id="HISJ")
+    tok = mint(
+        roles=["property_gm"],
+        sub="gm-hisj",
+        scopes=[{"property_id": "HISJ", "department_id": None}],
+    )
+    r = c.patch(
+        "/api/properties/HISJ",
+        json={"pms_source": "HOTELKEY"},
+        headers={"Authorization": f"Bearer {tok}"},
+    )
+    assert r.status_code == 403
+    db_session.expire_all()
+    assert db_session.execute(
+        _select(func.count()).select_from(AuditEvent)
+    ).scalar_one() == 0
+
+
+def test_patch_property_refuses_pms_switch_with_existing_facts_409(db_engine, db_session, tmp_path):
+    _org_and_property(db_session, "HISJ")
+    batch = IngestBatch(
+        pms_source="OPERA",
+        report_type="trial_balance",
+        source_file="tb.pdf",
+        file_hash="a" * 64,
+        status="transformed",
+        row_count=1,
+    )
+    db_session.add(batch)
+    db_session.flush()
+    stage = PmsDailyFinancialStage(
+        property_id="HISJ",
+        pms_source="OPERA",
+        report_type="trial_balance",
+        business_date=date(2026, 7, 7),
+        pms_trx_code="1000",
+        pms_trx_desc="Room",
+        raw_amount=100,
+        room_count=1,
+        source_file="tb.pdf",
+        ingest_batch_id=batch.batch_id,
+        row_hash="b" * 64,
+    )
+    db_session.add(stage)
+    db_session.flush()
+    db_session.add(
+        UsaliFinancialFact(
+            property_id="HISJ",
+            pms_source="OPERA",
+            business_date=date(2026, 7, 7),
+            usali_edition=12,
+            usali_schedule_id=1,
+            usali_major_category="Operated Departments",
+            usali_sub_category="Rooms",
+            usali_line_item="Room Revenue",
+            amount=100,
+            room_count=1,
+            gl_account_code="4000",
+            ingest_batch_id=batch.batch_id,
+            stage_id=stage.stage_id,
+        )
+    )
+    db_session.commit()
+
+    verifier, mint = make_authkit()
+    c = _client(db_engine, tmp_path, verifier)
+    h = _admin_headers(mint, db_session)
+
+    r = c.patch("/api/properties/HISJ", json={"pms_source": "HOTELKEY"}, headers=h)
+    assert r.status_code == 409
+    assert "OPERA" in r.json()["detail"]
+
+    # Updating aliases without changing pms_source is still permitted.
+    r_ok = c.patch(
+        "/api/properties/HISJ",
+        json={"detection_aliases": ["HISJ", "Holiday Inn San Jose"]},
+        headers=h,
+    )
+    assert r_ok.status_code == 200
+    assert r_ok.json()["detection_aliases"] == ["HISJ", "Holiday Inn San Jose"]
+
+
+def test_patch_property_validation_and_404(db_engine, db_session, tmp_path):
+    _org_and_property(db_session)
+    verifier, mint = make_authkit()
+    c = _client(db_engine, tmp_path, verifier)
+    h = _admin_headers(mint, db_session)
+
+    # Unknown property -> 404
+    assert c.patch(
+        "/api/properties/NOPE", json={"pms_source": "HOTELKEY"}, headers=h
+    ).status_code == 404
+
+    # Empty aliases -> 422
+    assert c.patch(
+        "/api/properties/HISJ", json={"detection_aliases": []}, headers=h
+    ).status_code == 422
+
+    # Whitespace-only alias -> 422
+    assert c.patch(
+        "/api/properties/HISJ", json={"detection_aliases": ["   "]}, headers=h
+    ).status_code == 422
+
+    # Unsupported PMS -> 422
+    assert c.patch(
+        "/api/properties/HISJ", json={"pms_source": "UNKNOWN_PMS"}, headers=h
+    ).status_code == 422
+
+    # Extra unknown field forbidden -> 422
+    assert c.patch(
+        "/api/properties/HISJ", json={"name": "Nope"}, headers=h
+    ).status_code == 422

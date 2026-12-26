@@ -66,6 +66,12 @@ REQUIRED_REPORTS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
 }
 
+# Optional extra report types accepted by night-audit validation (email intake,
+# inbox reprocess, night-audit upload) without altering the required checklist slots.
+ACCEPTED_EXTRA_REPORTS: dict[str, frozenset[str]] = {
+    "HOTELKEY": frozenset({"all_transactions", "adjustment_activity"}),
+}
+
 # pms_source -> single-upload label. A PMS listed here takes ONE drop (the
 # bundled night-audit pack, split server-side via process_pack) instead of
 # per-report uploads; every recognized section fills its own slot.

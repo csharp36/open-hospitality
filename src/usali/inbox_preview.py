@@ -17,6 +17,13 @@ import zipfile
 
 import openpyxl
 
+from usali.adaptors import hotelkey as hk
+from usali.adaptors.hotelkey_adjustment_activity import (
+    extract_adjustment_activity_business_date,
+)
+from usali.adaptors.hotelkey_all_transactions import (
+    extract_all_transactions_business_date,
+)
 from usali.adaptors.magic import DetectedFormat, sniff_format
 from usali.adaptors.opera_manager_report_xml import extract_resort_code
 from usali.adaptors.opera_trial_balance_xml import extract_business_date_xml
@@ -27,7 +34,9 @@ from usali.adaptors.str_weekly_star import (
     is_weekly_star_xlsx,
     parse_weekly_star_xlsx,
 )
+from usali.adaptors.xlsx import extract_words_from_xlsx_bytes
 from usali.adaptors.xml_safe import UnsafeXmlError, parse_xml_bytes, pretty_print_xml
+from usali.detect import detect_report_signature
 from usali.redaction import mask_pans
 
 _MAX_PREVIEW_CHARS = 200_000
@@ -282,6 +291,33 @@ def _preview_xlsx(item_id: int, data: bytes, magic_hex: str) -> dict[str, object
             summary["detected_date"] = parsed.metadata.week_end.isoformat()
         except StrParseError:
             summary["detected_date"] = None
+    else:
+        try:
+            words = extract_words_from_xlsx_bytes(data)
+            sig = detect_report_signature(words)
+        except Exception:
+            words = []
+            sig = None
+        if sig is not None:
+            detected_pms, detected_report_type = sig
+            summary["detected_pms"] = detected_pms
+            summary["detected_report_type"] = detected_report_type
+            if detected_pms == "HOTELKEY":
+                try:
+                    if detected_report_type == "all_transactions":
+                        summary["detected_date"] = (
+                            extract_all_transactions_business_date(words).isoformat()
+                        )
+                    elif detected_report_type == "adjustment_activity":
+                        summary["detected_date"] = (
+                            extract_adjustment_activity_business_date(words).isoformat()
+                        )
+                    else:
+                        summary["detected_date"] = hk.extract_business_date(
+                            words
+                        ).isoformat()
+                except Exception:
+                    summary["detected_date"] = None
 
     return _response(
         item_id=item_id,

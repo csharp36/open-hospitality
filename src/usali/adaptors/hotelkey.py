@@ -39,3 +39,11 @@ def extract_business_date(words: list[Word]) -> date:
     if m is None:
         raise ValueError("no HotelKey 'Date:' or 'Date Range:' in the report header")
     return parse_hotelkey_date(m.group(2) or m.group(1))
+
+
+def extract_business_date_start(words: list[Word]) -> date:
+    header = " ".join(w.text for w in words[:_HEADER_WORD_LIMIT])
+    m = _DATE_RE.search(header)
+    if m is None:
+        raise ValueError("no HotelKey 'Date:' or 'Date Range:' in the report header")
+    return parse_hotelkey_date(m.group(1))

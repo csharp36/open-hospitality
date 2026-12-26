@@ -208,6 +208,18 @@ export type CreatePropertyResponse = {
   fiscal_year_start_month: number | null
 }
 
+export type UpdatePropertyRequest = {
+  pms_source?: string
+  detection_aliases?: string[]
+}
+
+export type UpdatePropertyResponse = {
+  property_id: string
+  name: string
+  pms_source: string
+  detection_aliases: string[]
+}
+
 export interface Department {
   department_id: number
   property_id: string
@@ -993,6 +1005,9 @@ export interface FiscalConfig {
 
 export interface PropertyConfig {
   property_id: string
+  name?: string
+  pms_source?: string
+  detection_aliases?: string[]
   inventory: InventoryRow[]
   out_of_order: OooRow[]
   fiscal_calendar: FiscalConfig | null

@@ -48,6 +48,7 @@ from typing import Annotated, TypeVar
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from usali import qbo_push, reporting
@@ -64,7 +65,7 @@ from usali.integrations import (
     not_connected_detail,
 )
 from usali.inventory import InventoryInconsistent, InventoryNotConfigured
-from usali.models import Property, QboPushLedger
+from usali.models import Property, QboPushLedger, UsaliFinancialFact
 from usali.performance import (
     AdrBasisUnavailable,
     Comparison,
@@ -810,7 +811,24 @@ def sos(
     prop = session.get(Property, property_id)
     pms_source = None if prop is None else prop.pms_source.upper()
     notice = None if pms_source is None else SOURCE_NOTICES.get(pms_source)
+    has_fin_facts = False
     if pms_source is not None and notice is not None:
+        win_start = business_date if business_date is not None else date_from
+        win_end = business_date if business_date is not None else date_to
+        if win_start is not None and win_end is not None:
+            has_fin_facts = (
+                session.execute(
+                    select(UsaliFinancialFact.fact_id)
+                    .where(
+                        UsaliFinancialFact.property_id == property_id,
+                        UsaliFinancialFact.business_date >= win_start,
+                        UsaliFinancialFact.business_date <= win_end,
+                    )
+                    .limit(1)
+                ).scalar_one_or_none()
+                is not None
+            )
+    if pms_source is not None and notice is not None and not has_fin_facts:
         report = _run(
             lambda: reporting.statistics_only_statement(
                 session,

@@ -15,7 +15,13 @@ VENDOR_FORMAT_REGISTRY: dict[tuple[str, str], tuple[str, ...]] = {
     ("AUTOCLERK", "pdf"): ("transaction_summary", "manager_report", "rate_plan"),
     ("CHOICEADVANTAGE", "pdf"): ("hotel_journal", "hotel_statistics"),
     ("HOTELKEY", "pdf"): ("hotel_statistics",),
-    ("HOTELKEY", "xlsx"): ("settlement", "all_payments", "ar_aging"),
+    ("HOTELKEY", "xlsx"): (
+        "settlement",
+        "all_payments",
+        "ar_aging",
+        "all_transactions",
+        "adjustment_activity",
+    ),
     ("STR", "xlsx"): ("weekly_star",),
 }
 
