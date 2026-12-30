@@ -22,24 +22,34 @@ export type FeaturedCopy = {
  */
 export const FEATURED: FeaturedCopy[] = [
   {
-    id: 'OH-2',
-    heading: 'More PMS connectors',
-    blurb: 'SynXis, FOSSE, Agilysys Stay, Visual Matrix, and Hilton PEP audit packs.',
-  },
-  {
-    id: 'OH-15',
-    heading: 'Performance alerts',
-    blurb: "A daily and weekly flash when a number moves in a way you'd want to know about.",
-  },
-  {
-    id: 'OH-9',
-    heading: 'Ledger anomaly detection',
-    blurb: 'Deterministic checks for missing accruals, magnitude breaks, and sign errors.',
+    id: 'OH-35',
+    heading: 'Xero & non-QuickBooks accounting',
+    blurb: 'Xero ManualJournals OAuth2, QBO Canada/UK tax codes, and DATEV EXTF exports with regional USALI charts.',
   },
   {
     id: 'OH-22',
-    heading: 'Direct PMS integrations',
-    blurb: 'Connect your property management system directly, with no file to send.',
+    heading: 'Direct PMS API integrations',
+    blurb: 'Connect Mews, Cloudbeds, Oracle OPERA Cloud (OHIP), and HotelKey API directly with no file to send.',
+  },
+  {
+    id: 'OH-36',
+    heading: 'International banking & payment rails',
+    blurb: 'Plaid Canada/UK/EU, Basiq (AU), Akahu (NZ), multi-currency billing, and BACS/SEPA/EFT/BSB payouts.',
+  },
+  {
+    id: 'OH-37',
+    heading: 'Multilingual kiosk & regional packs',
+    blurb: 'Spanish (es-US) kiosk with 1-tap employee switcher, plus Quebec French (fr-CA, Bill 96) and UK/AU packs.',
+  },
+  {
+    id: 'OH-2',
+    heading: 'More PMS report connectors',
+    blurb: 'SynXis Property Hub, Marriott FOSSE, Agilysys Stay, Visual Matrix, and Hilton PEP audit packs.',
+  },
+  {
+    id: 'OH-15',
+    heading: 'Scheduled KPI flash digests',
+    blurb: 'Automated daily and weekly executive flash alerts delivered to Slack and email when KPIs move.',
   },
 ]
 

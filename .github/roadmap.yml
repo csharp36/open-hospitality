@@ -272,10 +272,11 @@ roadmap:
     title: Direct PMS integrations
     summary: >
       Pull data directly from a property management system rather than
-      ingesting an exported report. Named targets: HotelKey (API and event
-      stream), Oracle OPERA Cloud via OHIP, and Cloudbeds. Distinct from OH-2,
-      which extends the existing file-based path to more report shapes, and
-      from OH-31, the file-based HotelKey source that shipped first.
+      ingesting an exported report. Named targets: Mews (Connector API),
+      Cloudbeds (OAuth2), Oracle OPERA Cloud via OHIP, and HotelKey (API and
+      event stream). Distinct from OH-2, which extends the existing file-based
+      path to more report shapes, and from OH-31, the file-based HotelKey
+      source that shipped first.
     status: planned  # nothing on the direct path is built; the file slice that made this in-progress is OH-31 (2026-09-20)
     tags: [ingestion, pms, integrations]
 
@@ -390,5 +391,38 @@ roadmap:
       property with a local cutoff time. Delivers alerts both directly into the
       org-wide Admin Night-Audit Inbox (Needs attention) and via external email
       to organization admins so silent PMS delivery outages are never missed.
-    status: planned
+    status: shipped  # 2026-12-25; global & per-property missing-file monitoring delivered to Admin Inbox & external admin email
     tags: [ingestion, inbox, notifications, alerts]
+
+  - id: OH-35
+    title: Non-QuickBooks accounting & statutory CoA exports
+    summary: >
+      Provider-agnostic accounting adapter port unlocking Xero (ManualJournals
+      OAuth2), regional QuickBooks Online Canada/UK tax codes (GST/HST/PST/QST
+      and HMRC MTD VAT), and DATEV Buchungsstapel (EXTF Category 21) exports
+      backed by regional USALI chart-of-accounts templates and statutory
+      cross-walks.
+    status: in-progress  # Phase 0C design ready; follows Phase 0A multi-currency & Phase 0B privacy kiosk
+    tags: [gl, accounting, integrations, international]
+
+  - id: OH-36
+    title: International open banking & payment rails
+    summary: >
+      Expand bank feeds beyond US Plaid to Plaid Canada/UK/EU, Basiq (Australia
+      CDR Representative), Akahu (New Zealand), and European PSD2 aggregators;
+      add multi-currency Stripe subscription billing with local bank debits and
+      automatic tax; and generalize employee deposit rails to support UK BACS,
+      SEPA IBAN, Canadian EFT, and Australian BECS/BSB.
+    status: planned  # Phase 0D foundation + Wave 1 rollout
+    tags: [banking, payments, billing, international]
+
+  - id: OH-37
+    title: Multilingual kiosk & regional localization packs
+    summary: >
+      Ship Spanish (es-US / es-MX) kiosk screens with a 1-tap per-employee
+      language switcher for US hospitality teams, followed by complete Quebec
+      French (fr-CA, Bill 96 compliant) and regional Anglophone terminology
+      packs (en-GB, en-CA, en-AU, en-NZ) on top of the shipped i18next and
+      multi-currency foundation.
+    status: planned  # Wave 1 localization on top of shipped Phase 0A i18n plumbing
+    tags: [i18n, kiosk, international]

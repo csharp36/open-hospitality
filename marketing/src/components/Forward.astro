@@ -5,11 +5,12 @@ const entries = featuredEntries(readCatalogue(), FEATURED)
 ---
 <section class="border-t border-brand-line px-6 py-16">
   <h2 class="text-center font-display text-3xl">Shipping next</h2>
-  <p class="mx-auto mt-3 max-w-[56ch] text-center text-brand-ink-muted">
-    What we are building now, pulled from the project's own roadmap — nothing here can
-    still be listed as upcoming once it has shipped.
+  <p class="mx-auto mt-3 max-w-[60ch] text-center text-brand-ink-muted">
+    High-conviction capabilities actively on our build queue, pulled directly from the
+    project's roadmap — our build automatically fails if a shipped feature is still
+    listed here as upcoming.
   </p>
-  <div class="mx-auto mt-10 grid max-w-5xl gap-4 sm:grid-cols-2 lg:grid-cols-4">
+  <div class="mx-auto mt-10 grid max-w-5xl gap-4 sm:grid-cols-2 lg:grid-cols-3">
     {entries.map((e) => (
       <div class="rounded-lg border border-brand-line bg-brand-surface p-5">
         <h3 class="font-medium">{e.heading}</h3>

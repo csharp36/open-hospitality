@@ -8,32 +8,40 @@ const facts = [
     body: 'When you drop a report into the try-it page, it is parsed in memory and the result is returned to your browser. No account, no database row, nothing written to disk.',
   },
   {
-    heading: 'Properties are isolated at the database',
-    body: 'Separation between tenants is enforced by row-level security in Postgres, not by application code remembering to filter. One property cannot read another’s rows even if the application asks it to.',
+    heading: 'Guest PII is stripped at the ingestion boundary',
+    body: 'Night-audit uploads and emailed attachments are parsed and redacted at intake: payment card numbers are masked and guest-identity columns and in-house lists are discarded before storage.',
   },
   {
-    heading: 'Sensitive employee data is sealed before it reaches us',
-    body: 'Social security numbers, bank details and tax elections are encrypted in your browser. The server stores them sealed and never holds them in plaintext at rest.',
+    heading: 'Properties and organizations are isolated in Postgres',
+    body: 'Tenant separation is enforced by FORCE row-level security inside Postgres — including multi-org kiosk devices — not by application code remembering to filter.',
   },
   {
-    heading: 'The exit is real',
-    body: 'The engine is Apache-2.0 and self-hostable. If you stop trusting us, you can run the same software yourself.',
+    heading: 'Privacy-first time clock with zero third-party biometric vendors',
+    body: 'Photo-free PIN and badge clock-in is built in and defaulted outside the US (UK ICO, EU GDPR, and German BetrVG compliant). Where optional face matching is enabled, inference runs 100% on our own CPU (ONNX) with AES-256-GCM encrypted embeddings, per-employee opt-out, and automatic deletion on separation.',
+  },
+  {
+    heading: 'Sensitive employee PII is sealed in your browser',
+    body: 'Tax IDs, bank account details, and elections are HPKE-encrypted before leaving your browser. The server stores them sealed and never holds them in plaintext at rest.',
+  },
+  {
+    heading: 'Passwordless login & a real open-source exit',
+    body: 'Operators sign in with Email OTP codes or WebAuthn Passkeys (Face ID, Touch ID, security keys) — no passwords to leak. And because the core engine is Apache-2.0, you can always self-host and take your data with you.',
   },
 ]
 ---
 <Base
   title="Your data — Open Hospitality"
-  description="What happens to your numbers: the preview stores nothing, tenants are isolated by row-level security, and sensitive employee data is sealed client-side."
+  description="What happens to your numbers: boundary PII redaction, Postgres FORCE row-level security, photo-free and local-only time clock privacy, client-side sealed PII, and Apache-2.0 exit."
 >
   <section class="mx-auto max-w-3xl px-6 py-20">
     <h1 class="font-display text-4xl">What happens to your numbers</h1>
     <p class="mt-6 text-brand-ink-muted">
-      You are being asked to hand your property's financials to a company you have not
-      heard of. That is a reasonable thing to hesitate over, so here is exactly what the
-      software does.
+      You are being asked to hand your property's financials and payroll records to a
+      company you have not heard of. That is a reasonable thing to hesitate over, so here
+      is exactly what the software enforces in code and database policy.
     </p>
 
-    <div class="mt-12 space-y-8">
+    <div class="mt-12 space-y-6">
       {facts.map((f) => (
         <div class="rounded-lg border border-brand-line bg-brand-surface p-6">
           <h2 class="font-display text-2xl">{f.heading}</h2>
