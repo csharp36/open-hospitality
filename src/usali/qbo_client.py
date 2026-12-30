@@ -33,6 +33,8 @@ from typing import Any, Protocol
 
 import httpx
 
+from usali.accounting_provider import AccountingError, AccountingUnreachable
+
 _MAX_ATTEMPTS = 3  # total POST attempts when throttled (429)
 _TOKEN_PATH = "/oauth2/v1/tokens/bearer"
 
@@ -43,16 +45,14 @@ _sleep = time.sleep
 logger = logging.getLogger("usali.qbo")
 
 
-class QboError(Exception):
+class QboError(AccountingError):
     """A QBO call failed after the client's retry budget was exhausted."""
 
     def __init__(self, status: int, message: str) -> None:
-        super().__init__(f"QBO {status}: {message}")
-        self.status = status
-        self.message = message
+        super().__init__(status, message, prefix="QBO")
 
 
-class QboUnreachable(QboError):
+class QboUnreachable(QboError, AccountingUnreachable):
     """We never got an answer from Intuit — DNS, TCP, TLS, or a timeout.
 
     A subclass, so every existing `except QboError` still covers it (the

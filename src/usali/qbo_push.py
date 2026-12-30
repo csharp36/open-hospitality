@@ -40,13 +40,19 @@ from usali.gl_posting import (
     JePlan as JePlan,
     UnmappedGlError as UnmappedGlError,
 )
+from usali.accounting_provider import (
+    AccountingError,
+    AccountingProvider,
+    AccountingUnreachable,
+    QboAccountingAdapter,
+)
 from usali.models import (
     GlPostingLedger,
     JournalEntry,
     QboPushLedger,
     UsaliFinancialFact,
 )
-from usali.qbo_client import QboClient, QboError, QboUnreachable
+from usali.qbo_client import QboClient
 # month_bounds lives in usali.reporting (the CPA pack shares it); re-exported here
 # so existing `qbo_push.month_bounds` callers keep working.
 from usali.reporting import NoFactsError, month_bounds
@@ -185,7 +191,11 @@ def plan_for_push(session: Session, *, property_id: str, business_date: date) ->
 
 
 def push_day(
-    session: Session, client: QboClient, *, property_id: str, business_date: date
+    session: Session,
+    client: AccountingProvider | QboClient,
+    *,
+    property_id: str,
+    business_date: date,
 ) -> PushResult:
     """Push one property+date JE idempotently, recording the outcome.
 
@@ -235,30 +245,33 @@ def push_day(
         return PushResult(status="stale", qbo_je_id=row.qbo_je_id, message=row.message)
 
     # New day, or retrying a failed attempt.
+    adapter: AccountingProvider = (
+        QboAccountingAdapter(client) if isinstance(client, QboClient) else client
+    )
     now = datetime.now(UTC)
     if row is None:
         row = QboPushLedger(
             property_id=property_id,
             business_date=business_date,
             request_hash=plan.request_hash,
+            provider=adapter.provider_name,
             status="failed",
             pushed_at=now,
         )
         session.add(row)
     row.request_hash = plan.request_hash
+    row.provider = adapter.provider_name
     row.pushed_at = now
     try:
-        je_id = client.post_journal_entry(
-            journal_entry_body(plan), request_id=plan.request_hash[:_REQUESTID_MAX]
-        )
-    except QboUnreachable:
+        je_id = adapter.post_journal_entry(plan, idempotency_key=plan.request_hash)
+    except AccountingUnreachable:
         # Not a per-date outcome: the endpoint is down, so every remaining
         # date in this run would record an identical `failed` row for one
         # network blip. Let it escape to the caller, which aborts the push —
         # the behaviour that held while this was a bare httpx error, kept
         # explicit now that the client wraps transport failures (2026-08-31).
         raise
-    except QboError as exc:
+    except AccountingError as exc:
         row.status = "failed"
         row.qbo_je_id = None
         row.message = str(exc)[:500]
@@ -289,7 +302,11 @@ def fact_dates(session: Session, *, property_id: str, month: str) -> list[date]:
 
 
 def push_month(
-    session: Session, client: QboClient, *, property_id: str, month: str
+    session: Session,
+    client: AccountingProvider | QboClient,
+    *,
+    property_id: str,
+    month: str,
 ) -> list[tuple[date, PushResult]]:
     """Push every fact date in the month; per-date outcomes are independent.
 

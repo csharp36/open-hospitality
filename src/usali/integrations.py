@@ -31,6 +31,12 @@ from cryptography.exceptions import InvalidTag
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from usali.accounting_provider import (
+    AccountingError,
+    AccountingProvider,
+    DatevExtfAdapter,
+    QboAccountingAdapter,
+)
 from usali.adp_adapter import AdpAdapter
 from usali.config import get_settings
 from usali.crm_feed import CrmFeed
@@ -42,6 +48,7 @@ from usali.payroll_provider import PayrollProvider
 from usali.qbo_client import QboClient
 from usali.tenancy import SessionFactory
 from usali.tripleseat_adapter import TripleseatAdapter
+from usali.xero_adapter import XeroAdapter
 
 PAYROLL = "payroll"
 ACCOUNTING = "accounting"
@@ -81,6 +88,8 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
     ProviderSpec(PAYROLL, "gusto", ("api_token",), ("company_id",)),
     ProviderSpec(PAYROLL, "adp", ("client_secret",), ("client_id",)),
     ProviderSpec(ACCOUNTING, "qbo", ("refresh_token",), ("realm_id",), oauth=True),
+    ProviderSpec(ACCOUNTING, "xero", ("refresh_token",), ("realm_id",), oauth=True),
+    ProviderSpec(ACCOUNTING, "datev_extf", (), ("company_id",), oauth=False),
     ProviderSpec(DEMAND_FEED, "delphi", ("subscription_key",), ()),
     ProviderSpec(DEMAND_FEED, "tripleseat", ("api_key",), ()),
 )
@@ -100,6 +109,8 @@ _PRODUCT_NAMES: dict[str, str] = {
     "gusto": "Gusto",
     "adp": "ADP",
     "qbo": "QuickBooks Online",
+    "xero": "Xero",
+    "datev_extf": "DATEV (EXTF Export)",
     "delphi": "Delphi",
     "tripleseat": "Tripleseat",
 }
@@ -433,6 +444,20 @@ def verify_credentials(
             "in Intuit, not by pasting a token — start the authorization "
             "from /integrations"
         )
+    if provider == "xero":
+        raise CannotVerify(
+            "Xero is connected by authorizing Open Hospitality in Xero, "
+            "not by pasting a token — start the authorization from /integrations"
+        )
+    if provider == "datev_extf":
+        company_id = str(values.get("company_id", "")).strip()
+        if not company_id:
+            raise AccountingError(
+                422,
+                "DATEV EXTF requires a non-empty Beraternummer/Mandantennummer",
+                prefix="DATEV",
+            )
+        return
     # See TOTAL BY CONSTRUCTION above. Not a defensive `else`: this is the
     # branch that makes forgetting a provider fail loudly instead of storing
     # its credentials unverified.
@@ -505,8 +530,9 @@ class DbTokenStore:
     `rotating()` port change above, or a Postgres advisory lock — never a
     `FOR UPDATE` smuggled into `load()`."""
 
-    def __init__(self, factory: SessionFactory) -> None:
+    def __init__(self, factory: SessionFactory, *, provider: str | None = None) -> None:
         self._factory = factory
+        self._provider = provider
 
     def load(self) -> str:
         # `_named_if_unreadable` spans the field read too, not just the query:
@@ -515,7 +541,11 @@ class DbTokenStore:
         # reconnect a QuickBooks connection that is intact.
         with self._factory() as session, _named_if_unreadable(ACCOUNTING):
             row = credential_for(session, ACCOUNTING)
-            if row is None or row.refresh_token is None:
+            if (
+                row is None
+                or row.refresh_token is None
+                or (self._provider is not None and row.provider != self._provider)
+            ):
                 raise IntegrationNotConfigured(ACCOUNTING)
             return row.refresh_token
 
@@ -539,10 +569,12 @@ class DbTokenStore:
         #     superuser connection, which is what the test suite runs as).
         with self._factory() as session:
             row = credential_for(session, ACCOUNTING)
-            if row is None:
-                # The row vanished mid-push (a disconnect between resolve and
-                # rotation). Refusing loudly beats a 0-row UPDATE that drops
-                # the rotated token and reports success.
+            if row is None or (
+                self._provider is not None and row.provider != self._provider
+            ):
+                # The row vanished or switched providers mid-push (a disconnect
+                # or provider change between resolve and rotation). Refusing
+                # loudly beats a 0-row UPDATE or a DB CHECK IntegrityError.
                 raise IntegrationNotConfigured(ACCOUNTING)
             row.refresh_token = refresh_token
             session.commit()
@@ -646,9 +678,61 @@ def resolve_qbo(factory: SessionFactory) -> QboClient | None:
         settings.qbo_client_id,
         settings.qbo_client_secret,
         realm_id,
-        DbTokenStore(factory),
+        DbTokenStore(factory, provider="qbo"),
         token_url=settings.qbo_token_url,
     )
+
+
+@dataclass(frozen=True)
+class ResolvedAccounting:
+    """An accounting provider adapter AND the provider key it was built from."""
+
+    provider: str
+    client: AccountingProvider
+
+
+def resolve_accounting(factory: SessionFactory) -> ResolvedAccounting | None:
+    """The tenant's accounting provider adapter + name, or None when unconnected."""
+    settings = get_settings()
+    with factory() as session, _named_if_unreadable(ACCOUNTING):
+        row = credential_for(session, ACCOUNTING)
+        if row is None:
+            return None
+        provider = row.provider
+        realm_id = row.realm_id or ""
+        company_id = row.company_id or ""
+    if provider == "qbo":
+        return ResolvedAccounting(
+            provider="qbo",
+            client=QboAccountingAdapter(
+                QboClient(
+                    settings.qbo_base_url,
+                    settings.qbo_client_id,
+                    settings.qbo_client_secret,
+                    realm_id,
+                    DbTokenStore(factory, provider="qbo"),
+                    token_url=settings.qbo_token_url,
+                )
+            ),
+        )
+    if provider == "xero":
+        return ResolvedAccounting(
+            provider="xero",
+            client=XeroAdapter(
+                settings.xero_base_url,
+                settings.xero_client_id,
+                settings.xero_client_secret,
+                realm_id,
+                DbTokenStore(factory, provider="xero"),
+                token_url=settings.xero_token_url,
+            ),
+        )
+    if provider == "datev_extf":
+        return ResolvedAccounting(
+            provider="datev_extf",
+            client=DatevExtfAdapter(company_id),
+        )
+    raise RuntimeError(f"unknown accounting provider {provider!r}")
 
 
 def resolve_crm_feed(factory: SessionFactory) -> CrmFeed | None:

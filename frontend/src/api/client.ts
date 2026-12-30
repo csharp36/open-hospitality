@@ -1343,8 +1343,12 @@ export async function disconnectIntegration(integration: string): Promise<void> 
   if (!res.ok) await raiseApiError(res)
 }
 
-export function getAuthorizeUrl(): Promise<AuthorizeUrl> {
-  return getJson('/api/integrations/accounting/authorize')
+export function getAuthorizeUrl(provider?: string): Promise<AuthorizeUrl> {
+  const path =
+    provider === undefined || provider === 'qbo'
+      ? '/api/integrations/accounting/authorize'
+      : `/api/integrations/accounting/authorize?provider=${encodeURIComponent(provider)}`
+  return getJson(path)
 }
 
 // --- Mapping editor (OH-20 / ADR-013) -----------------------------------------

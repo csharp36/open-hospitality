@@ -33,7 +33,19 @@ from sqlalchemy.orm import Session
 
 from usali.models import GlAccount
 
-_TEMPLATE = Path(__file__).resolve().parents[2] / "mapping" / "gl_accounts_usali.yaml"
+_MAPPING_DIR = Path(__file__).resolve().parents[2] / "mapping"
+_TEMPLATE = _MAPPING_DIR / "gl_accounts_usali.yaml"
+_COUNTRY_TEMPLATES: dict[str, Path] = {
+    "GB": _MAPPING_DIR / "gl_accounts_usali_uk_vat.yaml",
+    "CA": _MAPPING_DIR / "gl_accounts_usali_ca_gst.yaml",
+    "AU": _MAPPING_DIR / "gl_accounts_usali_au_gst.yaml",
+    "NZ": _MAPPING_DIR / "gl_accounts_usali_au_gst.yaml",
+}
+
+
+def template_for_country(country_code: str) -> Path:
+    """Return the regional USALI CoA YAML template for an ISO 3166-1 alpha-2 country."""
+    return _COUNTRY_TEMPLATES.get(country_code.strip().upper(), _TEMPLATE)
 
 # The columns fill_usali may write, and the only ones it may write.
 # test_usali_fields_tuple_matches_the_models_usali_columns pins this to
@@ -57,6 +69,8 @@ class TemplateAccount:
     usali_sub_category: str | None = None
     usali_line_item: str | None = None
     system_role: str | None = None
+    statutory_account_code: str | None = None
+    tax_code: str | None = None
 
 
 def load_template(path: Path = _TEMPLATE) -> list[TemplateAccount]:
@@ -90,6 +104,8 @@ def seed_chart(session: Session, *, org_id: int, path: Path = _TEMPLATE) -> int:
                 usali_sub_category=acct.usali_sub_category,
                 usali_line_item=acct.usali_line_item,
                 system_role=acct.system_role,
+                statutory_account_code=acct.statutory_account_code,
+                tax_code=acct.tax_code,
                 is_active=True,
             )
         )

@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 from typing import Callable, TypeVar, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -72,6 +72,8 @@ class AccountModel(BaseModel):
     system_role: str | None
     usali_schedule_id: int | None
     is_active: bool
+    statutory_account_code: str | None = None
+    tax_code: str | None = None
 
 
 class AccountPut(BaseModel):
@@ -80,6 +82,8 @@ class AccountPut(BaseModel):
     name: str
     account_type: str
     is_active: bool = True
+    statutory_account_code: str | None = Field(default=None, max_length=32)
+    tax_code: str | None = Field(default=None, max_length=32)
 
 
 class PeriodModel(BaseModel):
@@ -229,6 +233,8 @@ def get_accounts(request: Request) -> list[AccountModel]:
                 system_role=row.system_role,
                 usali_schedule_id=row.usali_schedule_id,
                 is_active=row.is_active,
+                statutory_account_code=row.statutory_account_code,
+                tax_code=row.tax_code,
             )
             for row in rows
         ]
@@ -267,6 +273,16 @@ def put_account(
                     "role is an operator action (no API assigns roles yet)"
                 ),
             )
+        statutory_code = (
+            body.statutory_account_code.strip() or None
+            if body.statutory_account_code is not None
+            else None
+        )
+        tax_code = (
+            body.tax_code.strip() or None
+            if body.tax_code is not None
+            else None
+        )
         if row is None:
             # Read-then-add races a concurrent PUT of the same code (a PK
             # violation, 500) — accepted for this low-concurrency admin
@@ -279,12 +295,16 @@ def put_account(
                     name=body.name,
                     account_type=body.account_type,
                     is_active=body.is_active,
+                    statutory_account_code=statutory_code,
+                    tax_code=tax_code,
                 )
             )
         else:
             row.name = body.name
             row.account_type = body.account_type
             row.is_active = body.is_active
+            row.statutory_account_code = statutory_code
+            row.tax_code = tax_code
         session.commit()
     return Response(status_code=204)
 

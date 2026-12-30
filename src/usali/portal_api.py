@@ -52,6 +52,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from usali import qbo_push, reporting
+from usali.accounting_provider import (
+    AccountingProvider,
+    AccountingUnreachable,
+    DatevExtfAdapter,
+)
 from usali.auth import Principal, request_session_factory, require_operator
 from usali.detect import SOURCE_NOTICES
 from usali.fiscal import (
@@ -62,6 +67,7 @@ from usali.fiscal import (
 from usali.integrations import (
     ACCOUNTING,
     CredentialUnreadable,
+    ResolvedAccounting,
     not_connected_detail,
 )
 from usali.inventory import InventoryInconsistent, InventoryNotConfigured
@@ -105,44 +111,30 @@ def _get_session(request: Request) -> Iterator[Session]:
 SessionDep = Annotated[Session, Depends(_get_session)]
 
 
-def _get_qbo_client(request: Request) -> QboClient:
-    """THIS TENANT's QBO client, built from its own credential row (OH-17).
+def _get_qbo_client(request: Request) -> AccountingProvider | QboClient:
+    """THIS TENANT's accounting provider adapter, built from its own credential row.
 
-    No longer one shared instance for the app's lifetime. That memoizer
-    (`server._shared`) existed to protect the refresh-token rotation lineage,
-    which used to live in client memory; `integrations.DbTokenStore` moved the
-    lineage onto the row (D-OH17.7), so a per-request client is now correct —
-    and a shared one would be actively wrong the moment a second tenant
-    pushed, since it would be the FIRST tenant's connection.
+    Resolves through `app.state.get_accounting_provider` (which supports QBO,
+    Xero, DATEV EXTF, and preserves injected `qbo_client_factory` in tests).
 
     Not connected is refused loudly and by name (ADR-010), never by falling
     back to the process-wide `USALI_QBO_*` env: a process-wide credential is
     not this tenant's connection.
 
-    Deliberately NOT wrapped in a `Depends`. It was one (`QboClientDep`) while
-    it could not fail; now that it can, a dependency would resolve BEFORE the
-    push endpoint's own property-scope check and turn an out-of-scope caller's
-    403 into a 503 about the tenant's integrations. Callers invoke it from the
-    handler body, after their refusals. Pinned by
-    tests/test_workforce_api.py::test_qbo_push_property_scope_enforced.
+    Deliberately NOT wrapped in a `Depends` so property-scope 403s fire first.
+    Pinned by tests/test_workforce_api.py::test_qbo_push_property_scope_enforced.
     """
     try:
-        client: QboClient | None = request.app.state.get_qbo_client(
+        resolved: ResolvedAccounting | None = request.app.state.get_accounting_provider(
             request_session_factory(request)
         )
     except CredentialUnreadable as exc:
-        # ADR-005: the row is there and the Intuit authorization is intact —
-        # only the ciphertext is unreadable, because `field_encryption_key`
-        # was rotated. Beside the `None` branch and NOT folded into it: this
-        # tenant must not be told to connect an accounting integration it
-        # already has. `str(exc)` names the integration and the likely cause
-        # and carries no credential material (see `CredentialUnreadable`).
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    if client is None:
+    if resolved is None:
         raise HTTPException(
             status_code=503, detail=not_connected_detail(ACCOUNTING)
         )
-    return client
+    return resolved.client
 
 
 def _run(query: Callable[[], T]) -> T:
@@ -430,6 +422,7 @@ class PushLedgerRowModel(BaseModel):
     business_date: date
     request_hash: str
     qbo_je_id: str | None
+    provider: str = "qbo"
     status: str  # "pushed" | "failed" | "stale"
     message: str | None
     pushed_at: datetime
@@ -692,6 +685,7 @@ def _ledger_row_model(row: QboPushLedger) -> PushLedgerRowModel:
         business_date=row.business_date,
         request_hash=row.request_hash,
         qbo_je_id=row.qbo_je_id,
+        provider=row.provider,
         status=row.status,
         message=row.message,
         pushed_at=row.pushed_at,
@@ -708,34 +702,22 @@ def _unmapped_gl_detail(exc: qbo_push.UnmappedGlError) -> dict[str, list[dict[st
     }
 
 
-def _run_qbo(action: Callable[[], T]) -> T:
-    """Run one QBO preview/push action, mapping its failures to HTTP.
-
-    No facts for the day -> 404; facts lacking GL codes -> structured 422 (the
-    curation worklist); other ValueErrors (CoA gaps, bad input) -> 422 with the
-    message; transport failures reaching QBO (`httpx.HTTPError` — QBO down,
-    DNS, refused connection) -> 502 with a clear detail instead of an unhandled
-    500 traceback. HTTP-level rejections QBO itself sends are NOT transport
-    errors: `push_day` turns those (`QboError`) into a `failed` PushResult —
-    and `QboUnreachable`, the token grant's transport failure, is deliberately
-    NOT one of those: `push_day` re-raises it so it lands here, because an
-    unreachable endpoint is not a per-date outcome.
-    """
+def _run_qbo(action: Callable[[], T], *, provider_name: str = "qbo") -> T:
+    """Run one accounting preview/push action, mapping its failures to HTTP."""
     try:
         return action()
     except reporting.NoFactsError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except qbo_push.UnmappedGlError as exc:
         raise HTTPException(status_code=422, detail=_unmapped_gl_detail(exc)) from exc
-    except (httpx.HTTPError, QboUnreachable) as exc:
-        # Both types, same condition. `QboUnreachable` is what the TOKEN grant
-        # raises since 2026-08-31 — the client wraps transport failures there
-        # so the unauthenticated OAuth callback cannot 500 on them — while the
-        # API calls still surface bare httpx errors. Listing only the first
-        # would send a refused connection to the token endpoint out as a 500,
-        # which is the exact thing this handler exists to prevent.
+    except (httpx.HTTPError, AccountingUnreachable) as exc:
+        label = (
+            "QBO"
+            if isinstance(exc, QboUnreachable) or provider_name == "qbo"
+            else provider_name
+        )
         raise HTTPException(
-            status_code=502, detail=f"cannot reach QBO: {exc}"
+            status_code=502, detail=f"cannot reach {label}: {exc}"
         ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -1452,10 +1434,19 @@ def qbo_push_endpoint(
     if not scope.allows_property(body.property_id):
         raise HTTPException(status_code=403, detail="property out of scope")
     client = _get_qbo_client(request)
+    if isinstance(client, DatevExtfAdapter):
+        raise HTTPException(
+            status_code=409,
+            detail="DATEV EXTF uses batch file export rather than live API push",
+        )
+    provider_name = (
+        client.provider_name if isinstance(client, AccountingProvider) else "qbo"
+    )
     result = _run_qbo(
         lambda: qbo_push.push_day(
             session, client, property_id=body.property_id, business_date=body.business_date
-        )
+        ),
+        provider_name=provider_name,
     )
     return PushResultModel(
         status=result.status, qbo_je_id=result.qbo_je_id, message=result.message

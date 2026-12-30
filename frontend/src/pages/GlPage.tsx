@@ -9,12 +9,20 @@ import { keepPreviousData, skipToken, useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 
 import { ApiError, getMe } from '../api/client'
-import { getGlPeriods, getJournalEntries, getTrialBalance } from '../api/gl'
+import { getGlAccounts, getGlPeriods, getJournalEntries, getTrialBalance } from '../api/gl'
 import BalanceSheetCard from '../components/BalanceSheetCard'
 import JournalDrillPanel from '../components/JournalDrillPanel'
 import PeriodDetailCard from '../components/PeriodDetailCard'
 import TrialBalanceCard from '../components/TrialBalanceCard'
-import { Badge, Card, controlClass, PageHeader } from '../components/ui'
+import {
+  Badge,
+  Card,
+  cellClass,
+  controlClass,
+  headCellClass,
+  PageHeader,
+  tableClass,
+} from '../components/ui'
 import { errorMessage } from '../lib/errors'
 import { useGlobalProperty } from '../lib/propertyContext'
 import { hasRole } from '../lib/roles'
@@ -103,6 +111,14 @@ export default function GlPage() {
       property === undefined || period === undefined
         ? skipToken
         : () => getTrialBalance(property, period),
+  })
+
+  const [coaOpen, setCoaOpen] = useState(false)
+
+  const accountsQuery = useQuery({
+    queryKey: ['gl-accounts'],
+    // Collapsed by default: only fetch the full chart when expanded.
+    queryFn: coaOpen ? getGlAccounts : skipToken,
   })
 
   const entriesQuery = useQuery({
@@ -239,6 +255,84 @@ export default function GlPage() {
               )}
             </>
           )}
+
+          <Card role="region" aria-label="Chart of Accounts">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-ink">Chart of Accounts</h2>
+                <p className="text-xs text-ink-muted">
+                  USALI chart with optional statutory crosswalk and tax codes.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-expanded={coaOpen}
+                onClick={() => setCoaOpen((open) => !open)}
+                className={controlClass}
+              >
+                {coaOpen ? 'Hide Chart of Accounts' : 'Show Chart of Accounts'}
+              </button>
+            </div>
+            {coaOpen && (
+              <div className="mt-3">
+                {accountsQuery.isPending && (
+                  <p className="text-sm text-ink-muted">Loading chart of accounts…</p>
+                )}
+                {accountsQuery.isError && (
+                  <p className="text-sm text-danger-red">
+                    Failed to load chart of accounts: {errorMessage(accountsQuery.error)}
+                  </p>
+                )}
+                {accountsQuery.data !== undefined &&
+                  (accountsQuery.data.length === 0 ? (
+                    <p className="text-sm text-ink-muted">No GL accounts configured yet.</p>
+                  ) : (
+                    <table className={tableClass}>
+                      <thead>
+                        <tr className="border-b border-line">
+                          <th className={headCellClass}>Code</th>
+                          <th className={headCellClass}>Name</th>
+                          <th className={headCellClass}>Type</th>
+                          <th className={headCellClass}>Statutory / Tax</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {accountsQuery.data.map((acct) => (
+                          <tr
+                            key={acct.account_code}
+                            className="border-b border-line last:border-0"
+                          >
+                            <td className={`${cellClass} tabular-nums`}>{acct.account_code}</td>
+                            <td className={cellClass}>
+                              <span>{acct.name}</span>
+                              {!acct.is_active && (
+                                <span className="ml-2">
+                                  <Badge tone="neutral">Inactive</Badge>
+                                </span>
+                              )}
+                            </td>
+                            <td className={`${cellClass} text-ink-muted`}>{acct.account_type}</td>
+                            <td className={cellClass}>
+                              <div className="flex flex-wrap gap-1.5">
+                                {acct.statutory_account_code != null &&
+                                  acct.statutory_account_code !== '' && (
+                                    <Badge tone="neutral">
+                                      Statutory: {acct.statutory_account_code}
+                                    </Badge>
+                                  )}
+                                {acct.tax_code != null && acct.tax_code !== '' && (
+                                  <Badge tone="info">Tax: {acct.tax_code}</Badge>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ))}
+              </div>
+            )}
+          </Card>
         </>
       )}
     </div>

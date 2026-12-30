@@ -44,6 +44,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from usali.accounting_provider import AccountingError
 from usali.auth import ORG_ADMIN, Principal, request_session_factory, require_grants
 from usali.config import Settings, get_settings
 from usali.crm_feed import CrmFeedError
@@ -79,7 +80,7 @@ require_integration_admin = require_grants(ORG_ADMIN)
 # provider failure is a 422 while a genuine bug still surfaces as a 500.
 # `CannotVerify` is deliberately NOT in this tuple: it is not the provider
 # refusing, and its message is already the operator-facing one.
-_VERIFY_ERRORS = (CrmFeedError, ProviderError, QboError)
+_VERIFY_ERRORS = (AccountingError, CrmFeedError, ProviderError, QboError)
 
 
 def _session(request: Request) -> Session:
@@ -429,6 +430,8 @@ def disconnect(
 # --------------------------------------------------------------------------
 
 _QBO = "qbo"
+_XERO = "xero"
+_OAUTH_PROVIDERS = frozenset({_QBO, _XERO})
 
 # How long a signed `state` stays valid. Ten minutes is a consent screen plus
 # an Intuit login plus a fumbled password — long enough that no honest
@@ -479,58 +482,81 @@ def _error_redirect(detail: str) -> RedirectResponse:
     )
 
 
-def qbo_redirect_uri(settings: Settings) -> str:
+def accounting_redirect_uri(settings: Settings) -> str:
     """The one redirect URI, for both the consent request and the code
     exchange.
 
-    ONE function because Intuit compares the two byte-for-byte and answers a
-    mismatch with `invalid_grant` at exchange time — long after the consent
-    URL looked perfectly fine — so two f-strings that "obviously" agree are a
-    bug waiting for someone to add a trailing slash to one of them.
+    ONE function because Intuit and Xero compare the two byte-for-byte and
+    answer a mismatch with `invalid_grant` at exchange time — long after the
+    consent URL looked perfectly fine — so two f-strings that "obviously" agree
+    are a bug waiting for someone to add a trailing slash to one of them.
 
     Built from `public_base_url` and NEVER from the request. A request's Host
     (or X-Forwarded-Host) is attacker-controlled behind a proxy, and a
-    redirect_uri derived from it would ask Intuit to deliver the tenant's
+    redirect_uri derived from it would ask the provider to deliver the tenant's
     authorization code to the attacker's domain. `public_base_url` exists for
     exactly this class of problem (it already backs the signup links).
-
-    This is deliberately NOT a setting of its own: a second knob is a second
-    thing to get out of sync with the value registered in the Intuit app
-    dashboard, and the path half is ours, not the deployment's.
     """
     return f"{settings.public_base_url}/api/integrations/accounting/callback"
 
 
-def sign_state(*, org_id: int, subject: str, now: float | None = None) -> str:
-    """`org_id:subject:expiry:hmac` (D-OH17.11).
+# Backwards-compatible alias kept for existing QBO callers and tests.
+qbo_redirect_uri = accounting_redirect_uri
+
+
+def sign_state(
+    *,
+    org_id: int,
+    subject: str,
+    provider: str = _QBO,
+    now: float | None = None,
+) -> str:
+    """`org_id:subject:expiry:hmac` for QBO (D-OH17.11), or
+    `org_id:subject:expiry:provider:hmac` for non-QBO OAuth providers (Phase 0C).
 
     The callback has no bearer token and no active-org header, so this string
-    is the ONLY carrier of "which tenant is this grant for". Everything the
-    callback is allowed to do is derived from what verifies out of here.
-
-    Deliberately NOT single-use against a nonce store. Replaying a WHOLE
-    callback is already dead: the other half of it is Intuit's `code`, which
-    is single-use AT INTUIT, so a replayed state necessarily carries a spent
-    code and the token exchange refuses it.
-
-    That is the full extent of what it buys, and the limit is ACCEPTED
-    (2026-08-30), not overlooked: a captured, unexpired state paired with the
-    attacker's OWN fresh code binds THEIR realm and refresh token onto the
-    victim org's row. Do not "fix" this by adding the nonce store — it refuses
-    only the second use, and an attacker who calls back before the admin
-    consumes the nonce himself, so it narrows the window without closing it.
-    The fix, if this is ever revisited, is a browser-bound cookie set at
-    `authorize` and required here. D-OH17.11's residual-risk block in the
-    OH-17 design doc carries the full reasoning.
-
-    The MAC covers `org_id`, `subject` AND `expiry` together — not the org
-    alone. An unsigned expiry is no expiry, and an unsigned subject lets a
-    grant be attributed to anyone.
+    is the ONLY carrier of "which tenant and provider is this grant for".
+    Everything the callback is allowed to do is derived from what verifies out
+    of here.
     """
     expiry = int((now if now is not None else time.time()) + _STATE_TTL_SECONDS)
-    payload = f"{org_id}:{subject}:{expiry}"
+    if provider == _QBO:
+        payload = f"{org_id}:{subject}:{expiry}"
+    else:
+        payload = f"{org_id}:{subject}:{expiry}:{provider}"
     mac = hmac.new(oauth_state_key(), payload.encode(), hashlib.sha256).hexdigest()
     return f"{payload}:{mac}"
+
+
+def _parse_verified_payload(payload: str) -> tuple[int, str, str] | None:
+    """Parse an already-MAC-verified state payload into `(org_id, subject, provider)`."""
+    org_raw, sep1, rest = payload.partition(":")
+    if not sep1:
+        return None
+    head, sep2, tail = rest.rpartition(":")
+    if not sep2:
+        return None
+    try:
+        expiry = int(tail)
+        subject = head
+        provider = _QBO
+    except ValueError:
+        provider = tail
+        if provider not in _OAUTH_PROVIDERS:
+            return None
+        subject, sep3, expiry_raw = head.rpartition(":")
+        if not sep3:
+            return None
+        try:
+            expiry = int(expiry_raw)
+        except ValueError:
+            return None
+    try:
+        if expiry < time.time():
+            return None
+        return int(org_raw), subject, provider
+    except ValueError:
+        return None
 
 
 def verify_state(state: str) -> tuple[int, str] | None:
@@ -559,17 +585,24 @@ def verify_state(state: str) -> tuple[int, str] | None:
     # function's single refusal.
     if not hmac.compare_digest(mac.encode(), expected.encode()):
         return None
-    # Past this point the bytes are ours: the split below cannot be steered,
-    # because any re-split of a signed payload re-serialises to that same
-    # signed string.
-    org_raw, _, rest = payload.partition(":")
-    subject, _, expiry_raw = rest.rpartition(":")
-    try:
-        if int(expiry_raw) < time.time():
-            return None
-        return int(org_raw), subject
-    except ValueError:
+    parsed = _parse_verified_payload(payload)
+    if parsed is None:
         return None
+    org_id, subject, _provider = parsed
+    return org_id, subject
+
+
+def verify_state_with_provider(state: str) -> tuple[int, str, str] | None:
+    """(org_id, subject, provider), or None for anything wrong."""
+    payload, separator, mac = state.rpartition(":")
+    if not separator:
+        return None
+    expected = hmac.new(
+        oauth_state_key(), payload.encode(), hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(mac.encode(), expected.encode()):
+        return None
+    return _parse_verified_payload(payload)
 
 
 class AuthorizeUrlModel(BaseModel):
@@ -579,9 +612,10 @@ class AuthorizeUrlModel(BaseModel):
 @router.get("/accounting/authorize")
 def authorize(
     request: Request,
+    provider: str = Query(default=_QBO),
     principal: Principal = Depends(require_integration_admin),
 ) -> AuthorizeUrlModel:
-    """The Intuit consent URL for the ACTIVE org.
+    """The accounting OAuth consent URL (QBO or Xero) for the ACTIVE org.
 
     Returns the URL rather than 302-ing: the SPA navigates the top-level
     window itself, so the fetch seam in `api/client.ts` and its one-shot
@@ -592,6 +626,11 @@ def authorize(
     org_admin gate here is what stops anyone from obtaining a valid `state`
     for an org they do not administer without having to forge one.
     """
+    if provider not in _OAUTH_PROVIDERS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unsupported OAuth accounting provider: {provider!r}",
+        )
     settings = get_settings()
     with _session(request) as session:
         # The org comes from the request's validated active org — the same
@@ -600,12 +639,24 @@ def authorize(
         org_id = current_org_id(session)
         _audit(session, principal.subject, "integration_authorize_started", ACCOUNTING)
         session.commit()
+    if provider == _XERO:
+        params = urlencode({
+            "client_id": settings.xero_client_id,
+            "response_type": "code",
+            "scope": (
+                "openid profile email accounting.journals.read "
+                "accounting.transactions offline_access"
+            ),
+            "redirect_uri": accounting_redirect_uri(settings),
+            "state": sign_state(org_id=org_id, subject=principal.subject, provider=_XERO),
+        })
+        return AuthorizeUrlModel(url=f"{settings.xero_authorize_url}?{params}")
     params = urlencode({
         "client_id": settings.qbo_client_id,
         "response_type": "code",
         "scope": "com.intuit.quickbooks.accounting",
-        "redirect_uri": qbo_redirect_uri(settings),
-        "state": sign_state(org_id=org_id, subject=principal.subject),
+        "redirect_uri": accounting_redirect_uri(settings),
+        "state": sign_state(org_id=org_id, subject=principal.subject, provider=_QBO),
     })
     return AuthorizeUrlModel(url=f"{settings.qbo_authorize_url}?{params}")
 
@@ -617,93 +668,51 @@ def callback(
     realm_id: str | None = Query(default=None, alias="realmId"),
     state: str | None = Query(default=None),
 ) -> Response:
-    """Complete the grant and store the tenant's realm + refresh token.
+    """Complete the OAuth grant (QBO or Xero) and store the tenant's credential.
 
     Mounted OUTSIDE the operator gates (`server.create_app` includes
     `callback_router` with no dependencies): this arrives as a top-level
     browser navigation with no bearer token and no active-org header, so
     `require_operator` and `require_active_org` would both refuse it. All of
-    its authorization therefore comes from the signed `state` — which is why
-    the signature and the TTL are load-bearing here rather than defence in
-    depth, and why the org-bound session below is built from the org INSIDE
-    the state and from nothing else. Do NOT "helpfully" read an org from a
-    query parameter, a header or a cookie here: any of those is a
-    cross-tenant credential injection with no forgery required at all.
-
-    Every parameter is OPTIONAL in the signature and refused in the body on
-    purpose. Declared required, a missing `state` would be FastAPI's 422
-    naming the field — a refusal no other failure mode produces, and so an
-    oracle distinguishing "you sent nothing" from "your state did not
-    verify".
-
-    Nothing is written until Intuit has honoured the code, so a refused grant
-    leaves no row — the same verify-before-persist rule D-OH17.8 puts on the
-    paste path, arrived at here for free because the exchange IS the
-    verification.
+    its authorization therefore comes from the signed `state`.
     """
-    verified = verify_state(state or "")
+    verified = verify_state_with_provider(state or "")
     if verified is None:
         return _error_redirect(_BAD_STATE_DETAIL)
-    org_id, subject = verified
-    if not code or not realm_id:
-        # Only reachable by a caller holding a VALID state, so naming what is
-        # missing discloses nothing. Real Intuit sends `error=access_denied`
-        # here when the operator declines consent.
-        return _error_redirect("QuickBooks returned no authorization code")
-    try:
-        refresh_token: str = request.app.state.exchange_qbo_code(code)
-    except QboError as exc:
-        # This detail reaches an UNAUTHENTICATED caller, so what goes into a
-        # QboError is a security property of `qbo_client`, not a formatting
-        # choice there. It holds Intuit's own structured fault text (which an
-        # operator needs to tell "you declined" from "that code is already
-        # spent") and, for anything unparseable, a fixed stand-in — never the
-        # upstream body. `_unparseable` is where that is enforced and why.
-        # Until 2026-08-31 this comment asserted the property while
-        # `_error_message` fell back to `resp.text[:200]`, so a proxy or WAF
-        # error page was echoed here verbatim.
-        #
-        # `exc.message`, not `str(exc)`: `QboError.__init__` already bakes
-        # `f"QBO {status}: {message}"` into `str(exc)`, and `_error_message`
-        # (via `exchange_authorization_code`) bakes a THIRD prefix into
-        # `message` itself. Interpolating `exc` here would show the operator
-        # "QuickBooks refused the grant: QBO 400: authorization-code grant
-        # failed: access_denied" — three redundant prefixes stacked on one
-        # fact. `exc.status` is dropped from this message, not lost: it is
-        # still an attribute on the caught exception for whoever instruments
-        # this branch.
-        return _error_redirect(f"QuickBooks refused the grant: {exc.message}")
+    org_id, subject, provider = verified
+    if provider == _QBO:
+        if not code or not realm_id:
+            # Only reachable by a caller holding a VALID state, so naming what is
+            # missing discloses nothing. Real Intuit sends `error=access_denied`
+            # here when the operator declines consent.
+            return _error_redirect("QuickBooks returned no authorization code")
+        try:
+            refresh_token: str = request.app.state.exchange_qbo_code(code)
+        except QboError as exc:
+            return _error_redirect(f"QuickBooks refused the grant: {exc.message}")
+        supplied = {"realm_id": realm_id, "refresh_token": refresh_token}
+    elif provider == _XERO:
+        if not code:
+            return _error_redirect("Xero returned no authorization code")
+        try:
+            tenant_id, refresh_token = request.app.state.exchange_xero_code(code)
+        except AccountingError as exc:
+            return _error_redirect(f"Xero refused the grant: {exc.message}")
+        supplied = {"realm_id": tenant_id, "refresh_token": refresh_token}
+    else:  # pragma: no cover - _parse_verified_payload enforces _OAUTH_PROVIDERS
+        return _error_redirect(_BAD_STATE_DETAIL)
 
-    # The spec, never a literal field list: `_store_credential` nulls every
-    # column this provider does not use, which is what stops a previous
-    # provider's secret surviving a re-connect. `spec_for` is Optional in the
-    # type system only — ('accounting', 'qbo') is in PROVIDERS and mirrored by
-    # the DB CHECK — so this branch exists to refuse loudly rather than store
-    # a half-nulled row if PROVIDERS ever loses the pair.
-    spec = spec_for(ACCOUNTING, _QBO)
-    if spec is None:  # pragma: no cover - PROVIDERS would have to drop qbo
+    spec = spec_for(ACCOUNTING, provider)
+    if spec is None:  # pragma: no cover - PROVIDERS covers _OAUTH_PROVIDERS
         raise HTTPException(
-            status_code=500, detail="accounting/qbo is not a known provider pair"
+            status_code=500, detail=f"accounting/{provider} is not a known provider pair"
         )
 
-    # The org-bound factory is built from the VERIFIED org and the app's
-    # UNBOUND base factory — the callback has no `request.state.session_factory`
-    # (that is `require_active_org`'s doing, and it did not run). Both L2 walls
-    # then confine the write, and `_store_credential` takes its `org_id` from
-    # this session's context, so the upsert's UPDATE arm can only ever reach
-    # this org's row.
     factory = OrgBoundSessionFactory(request.app.state.db_session_factory, org_id)
     with factory() as session:
         _store_credential(
-            session, ACCOUNTING, _QBO,
-            {"realm_id": realm_id, "refresh_token": refresh_token},
-            spec.fields, subject,
+            session, ACCOUNTING, provider, supplied, spec.fields, subject,
         )
-        # The actor is the subject sealed into the state — the operator who
-        # started the grant — because there is no principal on this request.
         _audit(session, subject, "integration_connected", ACCOUNTING)
         session.commit()
-    # No secret and no code on this redirect: it travels through the browser's
-    # history and every proxy in between (the module docstring's rule, applied
-    # to the one route that holds a freshly minted token).
     return RedirectResponse(url=_CONNECTED_REDIRECT, status_code=307)

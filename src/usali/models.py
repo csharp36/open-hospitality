@@ -358,6 +358,7 @@ class QboPushLedger(OrgScoped, Base):
     business_date: Mapped[date] = mapped_column(Date)
     request_hash: Mapped[str] = mapped_column(String(64))
     qbo_je_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    provider: Mapped[str] = mapped_column(String(20), default="qbo", server_default="qbo")
     status: Mapped[str] = mapped_column(String(16))  # "pushed" | "failed" | "stale"
     message: Mapped[str | None] = mapped_column(String(500), nullable=True)
     pushed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -399,6 +400,8 @@ class GlAccount(OrgScoped, Base):
     usali_sub_category: Mapped[str | None] = mapped_column(String(100), nullable=True)
     usali_line_item: Mapped[str | None] = mapped_column(String(100), nullable=True)
     system_role: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    statutory_account_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    tax_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -761,6 +764,17 @@ class OrgIntegrationCredential(OrgScoped, Base):
             " OR (integration = 'accounting' AND provider = 'qbo'"
             "  AND refresh_token IS NOT NULL AND realm_id IS NOT NULL"
             "  AND api_token IS NULL AND company_id IS NULL"
+            "  AND client_id IS NULL AND client_secret IS NULL"
+            "  AND subscription_key IS NULL AND api_key IS NULL)"
+            " OR (integration = 'accounting' AND provider = 'xero'"
+            "  AND refresh_token IS NOT NULL AND realm_id IS NOT NULL"
+            "  AND api_token IS NULL AND company_id IS NULL"
+            "  AND client_id IS NULL AND client_secret IS NULL"
+            "  AND subscription_key IS NULL AND api_key IS NULL)"
+            " OR (integration = 'accounting' AND provider = 'datev_extf'"
+            "  AND company_id IS NOT NULL"
+            "  AND refresh_token IS NULL AND realm_id IS NULL"
+            "  AND api_token IS NULL"
             "  AND client_id IS NULL AND client_secret IS NULL"
             "  AND subscription_key IS NULL AND api_key IS NULL)"
             " OR (integration = 'demand_feed' AND provider = 'delphi'"

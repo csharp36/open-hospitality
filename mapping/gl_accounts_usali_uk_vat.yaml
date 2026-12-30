@@ -1,0 +1,150 @@
+# USALI (11th ed.) UK VAT chart-of-accounts template (Phase 0C).
+#
+# Preserves all five engine system_roles (`ar_clearing`, `guest_ledger_clearing`,
+# `accounts_payable`, `accrued_payroll`, `labor_wages_expense`) and remains a
+# strict superset of `mapping/qbo_accounts.yaml` codes (`1000`, `1100`, `1200`,
+# `1210`, `2100`, `4000`, `4100`, `4200`, `6000`).
+- account_code: "1000"
+  name: "Cash Clearing"
+  account_type: asset
+  usali_major_category: "Settlements"
+  tax_code: "NONE"
+- account_code: "1100"
+  name: "Credit Card Clearing"
+  account_type: asset
+  usali_major_category: "Settlements"
+  tax_code: "NONE"
+- account_code: "1180"
+  name: "Input VAT Recoverable"
+  account_type: asset
+  tax_code: "INPUT2"
+- account_code: "1200"
+  name: "Debtors — City Ledger"
+  account_type: asset
+  usali_major_category: "Settlements"
+  system_role: ar_clearing
+  tax_code: "NONE"
+- account_code: "1210"
+  name: "Guest Ledger Clearing"
+  account_type: asset
+  system_role: guest_ledger_clearing
+  tax_code: "NONE"
+- account_code: "2000"
+  name: "Trade Creditors"
+  account_type: liability
+  system_role: accounts_payable
+  tax_code: "NONE"
+- account_code: "2100"
+  name: "Output VAT Payable"
+  account_type: liability
+  usali_major_category: "Taxes (Pass-Through)"
+  tax_code: "OUTPUT2"
+- account_code: "2120"
+  name: "Local Visitor Levy"
+  account_type: liability
+  usali_major_category: "Taxes (Pass-Through)"
+  tax_code: "NONE"
+- account_code: "2200"
+  name: "Accrued Payroll"
+  account_type: liability
+  system_role: accrued_payroll
+  tax_code: "NONE"
+- account_code: "2210"
+  name: "National Insurance & PAYE Payable"
+  account_type: liability
+  tax_code: "NONE"
+- account_code: "4000"
+  name: "Room Revenue"
+  account_type: income
+  usali_schedule_id: 1
+  usali_major_category: "Operated Departments"
+  tax_code: "OUTPUT2"
+- account_code: "4100"
+  name: "Other Operated Departments Revenue"
+  account_type: income
+  usali_schedule_id: 3
+  usali_major_category: "Operated Departments"
+  tax_code: "OUTPUT2"
+- account_code: "4200"
+  name: "Miscellaneous Income"
+  account_type: income
+  usali_schedule_id: 4
+  usali_major_category: "Miscellaneous Income"
+  tax_code: "OUTPUT2"
+- account_code: "5000"
+  name: "Rooms Labour — Wages"
+  account_type: expense
+  usali_schedule_id: 14
+  system_role: labor_wages_expense
+  tax_code: "NONE"
+- account_code: "5100"
+  name: "Rooms Operating Expenses"
+  account_type: expense
+  usali_schedule_id: 1
+  usali_major_category: "Operated Departments"
+  tax_code: "INPUT2"
+- account_code: "5200"
+  name: "Administrative & General"
+  account_type: expense
+  usali_schedule_id: 5
+  usali_major_category: "Undistributed Operating Expenses"
+  tax_code: "INPUT2"
+- account_code: "5300"
+  name: "Sales & Marketing"
+  account_type: expense
+  usali_schedule_id: 7
+  usali_major_category: "Undistributed Operating Expenses"
+  tax_code: "INPUT2"
+- account_code: "5400"
+  name: "Property Operations & Maintenance"
+  account_type: expense
+  usali_schedule_id: 8
+  usali_major_category: "Undistributed Operating Expenses"
+  tax_code: "INPUT2"
+- account_code: "5500"
+  name: "Utilities — Energy, Water & Waste"
+  account_type: expense
+  usali_schedule_id: 9
+  usali_major_category: "Undistributed Operating Expenses"
+  tax_code: "INPUT2"
+- account_code: "6000"
+  name: "Write-Offs & Bad Debt"
+  account_type: expense
+  usali_major_category: "Non-Operating"
+  tax_code: "NONE"
+- account_code: "6100"
+  name: "Management Fees"
+  account_type: expense
+  usali_schedule_id: 10
+  usali_major_category: "Non-Operating"
+  tax_code: "INPUT2"
+- account_code: "6200"
+  name: "Business Rates & Insurance"
+  account_type: expense
+  usali_schedule_id: 11
+  usali_major_category: "Non-Operating"
+  tax_code: "EXEMPTEXPENSES"
+- account_code: "6300"
+  name: "Rent & Fixed Charges"
+  account_type: expense
+  usali_schedule_id: 11
+  usali_major_category: "Non-Operating"
+  tax_code: "EXEMPTEXPENSES"
+- account_code: "6400"
+  name: "FF&E Reserve"
+  account_type: expense
+  usali_schedule_id: 11
+  usali_major_category: "Non-Operating"
+  tax_code: "NONE"
+- account_code: "6500"
+  name: "Interest Expense"
+  account_type: expense
+  usali_schedule_id: 11
+  usali_major_category: "Non-Operating"
+  tax_code: "NONE"
+- account_code: "6600"
+  name: "Depreciation & Amortisation"
+  account_type: expense
+  usali_schedule_id: 11
+  usali_major_category: "Non-Operating"
+  tax_code: "NONE"

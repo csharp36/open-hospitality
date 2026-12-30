@@ -18,6 +18,7 @@ vi.mock('../api/client', async (importOriginal) => ({
 
 // Full mock is fine here: api/gl exports functions only, no classes.
 vi.mock('../api/gl', () => ({
+  getGlAccounts: vi.fn(),
   getGlPeriods: vi.fn(),
   getTrialBalance: vi.fn(),
   getJournalEntries: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock('../api/gl', () => ({
 import { ApiError, getMe, getProperties } from '../api/client'
 import {
   closeGlPeriod,
+  getGlAccounts,
   getGlPeriods,
   getJournalEntries,
   getTrialBalance,
@@ -70,6 +72,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(getProperties).mockResolvedValue([HISJ_PROPERTY, SSSJ_PROPERTY])
   vi.mocked(getMe).mockResolvedValue({ subject: 'u1', username: 'tester', roles: [] })
+  vi.mocked(getGlAccounts).mockResolvedValue([])
   vi.mocked(getGlPeriods).mockResolvedValue([
     makeGlPeriod({
       period_key: '2026-P06',
@@ -899,5 +902,56 @@ describe('GlPage journal drill', () => {
       ),
     )
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+})
+
+describe('GlPage chart of accounts', () => {
+  it('stays collapsed by default and displays statutory and tax code pills when expanded', async () => {
+    vi.mocked(getGlAccounts).mockResolvedValue([
+      {
+        account_code: '2100',
+        name: 'Output VAT Payable',
+        account_type: 'liability',
+        usali_schedule_id: null,
+        system_role: null,
+        is_active: true,
+        statutory_account_code: 'SKR03-1776',
+        tax_code: 'UK-STD-20',
+      },
+      {
+        account_code: '4100',
+        name: 'Rooms Revenue',
+        account_type: 'income',
+        usali_schedule_id: 1,
+        system_role: null,
+        is_active: true,
+        statutory_account_code: null,
+        tax_code: null,
+      },
+    ])
+
+    renderPage()
+    const coaRegion = await screen.findByRole('region', { name: 'Chart of Accounts' })
+    const toggle = within(coaRegion).getByRole('button', { name: 'Show Chart of Accounts' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(getGlAccounts).not.toHaveBeenCalled()
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await waitFor(() => expect(getGlAccounts).toHaveBeenCalledTimes(1))
+
+    expect(await within(coaRegion).findByText('Output VAT Payable')).toBeInTheDocument()
+    expect(within(coaRegion).getByText('2100')).toBeInTheDocument()
+    expect(within(coaRegion).getByText('liability')).toBeInTheDocument()
+    expect(within(coaRegion).getByText('Statutory: SKR03-1776')).toBeInTheDocument()
+    expect(within(coaRegion).getByText('Tax: UK-STD-20')).toBeInTheDocument()
+
+    // Account without statutory/tax codes still renders without extra pills.
+    expect(within(coaRegion).getByText('Rooms Revenue')).toBeInTheDocument()
+    expect(within(coaRegion).getAllByText(/^Statutory:/)).toHaveLength(1)
+    expect(within(coaRegion).getAllByText(/^Tax:/)).toHaveLength(1)
+
+    fireEvent.click(within(coaRegion).getByRole('button', { name: 'Hide Chart of Accounts' }))
+    expect(within(coaRegion).queryByText('Output VAT Payable')).not.toBeInTheDocument()
   })
 })

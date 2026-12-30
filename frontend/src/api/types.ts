@@ -367,6 +367,7 @@ export interface PushLedgerRow {
   status: PushLedgerStatus
   message: string | null
   pushed_at: string // ISO datetime with offset — safe for `new Date()`
+  provider?: string
 }
 
 /** `stale` and `failed` arrive as HTTP 200 — consumers must branch on
@@ -1511,6 +1512,21 @@ export type GlAccountType =
   | 'equity'
   | 'income'
   | 'expense'
+
+/** One org-scoped chart-of-accounts row from GET /api/gl/accounts. */
+export interface GlAccount {
+  account_code: string
+  name: string
+  account_type: GlAccountType
+  usali_schedule_id: number | null
+  usali_major_category?: string | null
+  usali_sub_category?: string | null
+  usali_line_item?: string | null
+  system_role: string | null
+  is_active: boolean
+  statutory_account_code?: string | null
+  tax_code?: string | null
+}
 
 export interface TrialBalanceLine {
   account_code: string

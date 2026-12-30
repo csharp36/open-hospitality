@@ -350,4 +350,98 @@ describe('IntegrationsPage', () => {
       .filter((id) => id !== '')
     expect(new Set(ids).size).toBe(ids.length)
   })
+
+  it('supports Xero OAuth and DATEV EXTF form alongside QBO on the accounting card', async () => {
+    vi.mocked(getIntegrations).mockResolvedValue({
+      items: [qbo({
+        providers: [
+          {
+            provider: 'qbo',
+            label: 'QuickBooks Online',
+            oauth: true,
+            fields: [
+              { name: 'refresh_token', secret: true, label: 'Refresh token' },
+              { name: 'realm_id', secret: false, label: 'Realm ID (QuickBooks company)' },
+            ],
+          },
+          {
+            provider: 'xero',
+            label: 'Xero',
+            oauth: true,
+            fields: [
+              { name: 'refresh_token', secret: true, label: 'Refresh token' },
+              { name: 'realm_id', secret: false, label: 'Xero Tenant ID' },
+            ],
+          },
+          {
+            provider: 'datev_extf',
+            label: 'DATEV (EXTF Export)',
+            oauth: false,
+            fields: [
+              { name: 'company_id', secret: false, label: 'Beraternummer / Mandantennummer' },
+            ],
+          },
+        ],
+      })],
+    })
+    vi.mocked(getAuthorizeUrl).mockResolvedValue({ url: 'https://login.xero.test/authorize' })
+    vi.mocked(connectIntegration).mockResolvedValue(undefined)
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+
+    renderPage()
+
+    expect(await screen.findByRole('button', { name: 'Connect QuickBooks Online' })).toBeInTheDocument()
+    const xeroBtn = screen.getByRole('button', { name: 'Connect Xero' })
+    fireEvent.click(xeroBtn)
+
+    await waitFor(() => {
+      expect(getAuthorizeUrl).toHaveBeenCalledWith('xero')
+      expect(assign).toHaveBeenCalledWith('https://login.xero.test/authorize')
+    })
+
+    const datevInput = screen.getByLabelText('Beraternummer / Mandantennummer')
+    expect(datevInput).toHaveAttribute('id', 'accounting-datev_extf-company_id')
+    fireEvent.change(datevInput, { target: { value: '12345/67890' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Connect DATEV (EXTF Export)' }))
+
+    await waitFor(() => {
+      expect(connectIntegration).toHaveBeenCalledWith('accounting', {
+        provider: 'datev_extf',
+        company_id: '12345/67890',
+      })
+    })
+    vi.unstubAllGlobals()
+  })
+
+  it('announces Xero as connected when accounting lands with provider xero', async () => {
+    vi.mocked(getIntegrations).mockResolvedValue({
+      items: [qbo({
+        connected: true,
+        provider: 'xero',
+        identifiers: { realm_id: 'xero-tenant-1' },
+        connected_at: '2026-12-30T10:00:00',
+        providers: [
+          {
+            provider: 'qbo',
+            label: 'QuickBooks Online',
+            oauth: true,
+            fields: [],
+          },
+          {
+            provider: 'xero',
+            label: 'Xero',
+            oauth: true,
+            fields: [],
+          },
+        ],
+      })],
+    })
+    const { router } = renderPage('/integrations?connected=accounting')
+    expect(await screen.findByText('Xero is connected.')).toBeInTheDocument()
+    expect(screen.queryByText(/QuickBooks Online is connected/)).not.toBeInTheDocument()
+    await waitFor(() => {
+      expect(router.state.location.search).not.toHaveProperty('connected')
+    })
+  })
 })

@@ -268,6 +268,16 @@ const badgeTones: Record<string, BadgeTone> = {
   failed: 'danger',
 }
 
+const PROVIDER_LABELS: Record<string, string> = {
+  qbo: 'QBO',
+  xero: 'Xero',
+  datev_extf: 'DATEV EXTF',
+}
+
+function providerLabel(provider: string): string {
+  return PROVIDER_LABELS[provider] ?? provider
+}
+
 function StatusBadge({ status }: { status: string }) {
   return <Badge tone={badgeTones[status] ?? 'neutral'}>{status}</Badge>
 }
@@ -310,7 +320,12 @@ function StatusTable({
               <tr key={date} className="border-b border-line last:border-0">
                 <td className={`${cellClass} whitespace-nowrap tabular-nums`}>{date}</td>
                 <td className={cellClass}>
-                  <StatusBadge status={row?.status ?? 'not pushed'} />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <StatusBadge status={row?.status ?? 'not pushed'} />
+                    {row?.provider !== undefined && row.provider !== 'qbo' && (
+                      <Badge tone="info">{providerLabel(row.provider)}</Badge>
+                    )}
+                  </div>
                 </td>
                 <td className={`${cellClass} tabular-nums`}>{row?.qbo_je_id ?? ''}</td>
                 <td className={`${cellClass} text-ink-muted`}>{row?.message ?? ''}</td>

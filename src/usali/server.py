@@ -12,6 +12,7 @@ from starlette.responses import Response
 from starlette.types import Scope
 
 from usali import integrations
+from usali.accounting_provider import QboAccountingAdapter
 from usali.adaptors import autoclerk_transaction_summary, opera_trial_balance
 from usali.adaptors.magic import is_xml
 from usali.adaptors.pdf import extract_words_from_bytes
@@ -32,8 +33,8 @@ from usali.detect import detect_report_signature
 from usali.inbox_api import router as inbox_router
 from usali.inbox_store import InboxStore, inbox_store_from_settings
 from usali.ingestion import ProcessingError, process_bytes, process_document_bytes
+from usali.integrations_api import accounting_redirect_uri, qbo_redirect_uri
 from usali.integrations_api import callback_router as integrations_callback_router
-from usali.integrations_api import qbo_redirect_uri
 from usali.integrations_api import router as integrations_router
 from usali.keycloak_admin import KeycloakAdmin, KeycloakAdminClient
 from usali.face_enrollment import router as face_enrollment_router
@@ -81,6 +82,7 @@ from usali.support_api import router as support_router
 from usali.tenancy import FOUNDING_ORG_ID, OrgBoundSessionFactory, SessionFactory
 from usali.timecard_api import router as timecard_router
 from usali.workforce import router as workforce_router
+from usali.xero_adapter import exchange_xero_code as exchange_xero_authorization_code
 
 
 _DEFAULT_DIST = Path(__file__).parent.parent.parent / "frontend" / "dist"
@@ -174,6 +176,21 @@ def _exchange_qbo_code_from_settings(code: str) -> str:
         client_secret=settings.qbo_client_secret,
         redirect_uri=qbo_redirect_uri(settings),
         token_url=settings.qbo_token_url,
+    )
+
+
+def _exchange_xero_code_from_settings(code: str) -> tuple[str, str]:
+    """The default Xero code-exchange seam (Phase 0C): trade Xero's
+    single-use authorization code for `(tenant_id, refresh_token)`."""
+    settings = get_settings()
+    return exchange_xero_authorization_code(
+        code,
+        base_url=settings.xero_base_url,
+        client_id=settings.xero_client_id,
+        client_secret=settings.xero_client_secret,
+        redirect_uri=accounting_redirect_uri(settings),
+        token_url=settings.xero_token_url,
+        connections_url=settings.xero_connections_url,
     )
 
 
@@ -317,6 +334,9 @@ def create_app(
     session_factory: SessionFactory | None = None,
     dist_dir: Path | None = None,
     qbo_client_factory: Callable[[SessionFactory], QboClient | None] | None = None,
+    accounting_provider_factory: (
+        Callable[[SessionFactory], integrations.ResolvedAccounting | None] | None
+    ) = None,
     token_verifier: TokenVerifier | None = None,
     keycloak_admin: KeycloakAdmin | None = None,
     photo_store: PhotoStore | None = None,
@@ -335,6 +355,7 @@ def create_app(
         Callable[[str, str, dict[str, Any], str | None], None] | None
     ) = None,
     exchange_qbo_code: Callable[[str], str] | None = None,
+    exchange_xero_code: Callable[[str], tuple[str, str]] | None = None,
     bank_provider: BankFeedProvider | None = None,
     billing_provider: BillingProvider | None = None,
     llm_provider: LLMProvider | None = None,
@@ -454,6 +475,21 @@ def create_app(
     #
     # Tests inject a factory returning a fake: `lambda _factory: fake`.
     app.state.get_qbo_client = qbo_client_factory or integrations.resolve_qbo
+    if accounting_provider_factory is not None:
+        app.state.get_accounting_provider = accounting_provider_factory
+    elif qbo_client_factory is not None:
+
+        def _wrap_qbo_factory(
+            factory: SessionFactory,
+        ) -> integrations.ResolvedAccounting | None:
+            qbo_client = qbo_client_factory(factory)
+            if qbo_client is None:
+                return None
+            return integrations.ResolvedAccounting("qbo", QboAccountingAdapter(qbo_client))
+
+        app.state.get_accounting_provider = _wrap_qbo_factory
+    else:
+        app.state.get_accounting_provider = integrations.resolve_accounting
     app.state.get_payroll_provider = (
         payroll_provider_factory or integrations.resolve_payroll
     )
@@ -486,6 +522,7 @@ def create_app(
     # default is pinned by a test of its own — the same hole
     # `verify_integration` above closes for D-OH17.8.
     app.state.exchange_qbo_code = exchange_qbo_code or _exchange_qbo_code_from_settings
+    app.state.exchange_xero_code = exchange_xero_code or _exchange_xero_code_from_settings
     # Face engine seam (F3). Tests inject a fake; the default loads the ONNX
     # models lazily on the first face route and is SHARED for the app's
     # lifetime (two onnxruntime sessions per process, not per request).

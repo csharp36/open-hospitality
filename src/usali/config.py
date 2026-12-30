@@ -33,6 +33,8 @@ _DEV_DEFAULT_SECRETS: dict[str, tuple[str, str]] = {
 _CREDENTIAL_URL_FIELDS = (
     "qbo_base_url",
     "qbo_authorize_url",
+    "xero_base_url",
+    "xero_authorize_url",
     # The MIRROR of qbo_authorize_url, and it was missing until 2026-08-31.
     # The browser carries the signed `state` OUT to the authorize URL and the
     # authorization CODE back to this one (it is what `qbo_redirect_uri` is
@@ -98,6 +100,17 @@ class Settings(BaseSettings):
     # HTTPS because HTTP Basic client credentials and refresh tokens ride on
     # every request to this endpoint.
     qbo_token_url: str = ""
+
+    # Xero Accounting API (Phase 0C). Defaults target the local mock; go-live
+    # sets USALI_XERO_* to https://api.xero.com,
+    # https://login.xero.com/identity/connect/authorize,
+    # https://identity.xero.com/connect/token, and https://api.xero.com/connections.
+    xero_base_url: str = "http://127.0.0.1:9201"
+    xero_authorize_url: str = "http://127.0.0.1:9201/identity/connect/authorize"
+    xero_token_url: str = ""
+    xero_connections_url: str = ""
+    xero_client_id: str = "mock"
+    xero_client_secret: str = "mock"
 
     # Payroll provider (Pillar C2). Which adapter the app uses; defaults target
     # the local mocks (`usali gusto-mock` / `usali adp-mock`). Go-live points
@@ -339,13 +352,17 @@ class Settings(BaseSettings):
                     raise ValueError(
                         f"{field_name} must use HTTPS for a non-loopback host in production"
                     )
-            token_url = self.qbo_token_url.strip()
-            if token_url:
-                parts = urlsplit(token_url)
-                if parts.scheme.lower() != "https" and parts.hostname not in _LOOPBACK_HOSTS:
-                    raise ValueError(
-                        "qbo_token_url must use HTTPS for a non-loopback host in production"
-                    )
+            for opt_url_field in ("qbo_token_url", "xero_token_url", "xero_connections_url"):
+                opt_url = str(getattr(self, opt_url_field)).strip()
+                if opt_url:
+                    parts = urlsplit(opt_url)
+                    if (
+                        parts.scheme.lower() != "https"
+                        and parts.hostname not in _LOOPBACK_HOSTS
+                    ):
+                        raise ValueError(
+                            f"{opt_url_field} must use HTTPS for a non-loopback host in production"
+                        )
         # Production may not compute face templates without a versioned
         # notice-at-collection in force (Civ. Code §1798.100; plan decision
         # 7). Fail at construction so the gap surfaces at deploy, not at the

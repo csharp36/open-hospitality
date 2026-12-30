@@ -29,8 +29,8 @@ def _load_migration(mod_name: str, path: str):
 def _check_parity_pair() -> tuple[str, str]:
     """(model CHECK sqltext, migration CHECK literal), as strings."""
     migration = _load_migration(
-        "b3a0integcred",
-        "migrations/versions/b3a0integcred_org_integration_credential.py",
+        "c2c0acct",
+        "migrations/versions/c2c0acct_accounting_provider_and_coa_crosswalk.py",
     )
     constraint = next(
         c for c in OrgIntegrationCredential.__table__.constraints
@@ -137,7 +137,9 @@ def test_the_check_refuses_a_provider_from_another_integration(db_session, found
 
 def test_every_spec_names_at_least_one_secret():
     for spec in integ.PROVIDERS:
-        assert spec.secret_fields, spec.provider
+        assert spec.fields, spec.provider
+        if spec.provider != "datev_extf":
+            assert spec.secret_fields, spec.provider
 
 
 def test_specs_cover_exactly_the_three_integrations():
@@ -792,10 +794,10 @@ def test_the_orm_wall_alone_confines_credential_reads(db_engine, two_tenant_worl
 
 
 def test_only_qbo_is_an_oauth_provider():
-    """An EXACT set: a second OAuth provider must be added here deliberately,
+    """An EXACT set: every OAuth provider must be added here deliberately,
     rather than falling through and being offered as an ordinary credential
-    form. The flag's only consumer today is this test."""
-    assert [s.provider for s in integ.PROVIDERS if s.oauth] == ["qbo"]
+    form."""
+    assert [s.provider for s in integ.PROVIDERS if s.oauth] == ["qbo", "xero"]
 
 
 def test_every_provider_has_an_operator_facing_name():

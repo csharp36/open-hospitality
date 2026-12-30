@@ -9,6 +9,7 @@
 
 import { authHeaders, raiseApiError, redirectToLogin } from './client'
 import type {
+  GlAccount,
   GlCloseResponse,
   GlPeriod,
   GlPostOutcome,
@@ -20,6 +21,13 @@ import type {
 // The GETs are spelled out rather than routed through client.ts's private
 // `getJson` for checklist.ts's reason: exporting a helper to save a few lines
 // would leave the reads and the writes in different shapes.
+
+export async function getGlAccounts(): Promise<GlAccount[]> {
+  const res = await fetch('/api/gl/accounts', { headers: await authHeaders() })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<GlAccount[]>
+}
 
 export async function getGlPeriods(property: string, fiscalYear?: number): Promise<GlPeriod[]> {
   // fiscal_year is omitted entirely when not passed — the backend defaults it,

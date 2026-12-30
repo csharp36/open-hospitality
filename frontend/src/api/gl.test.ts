@@ -3,6 +3,7 @@ import { getAccessToken, login } from '../auth/oidc'
 import { makeGlPeriod, makeJournalEntry, makeTrialBalance } from '../test/fixtures'
 import {
   closeGlPeriod,
+  getGlAccounts,
   getGlPeriods,
   getJournalEntries,
   getTrialBalance,
@@ -27,6 +28,26 @@ beforeEach(() => {
 })
 
 describe('gl API', () => {
+  it('getGlAccounts GETs /api/gl/accounts and returns the chart rows', async () => {
+    const accounts = [
+      {
+        account_code: '2100',
+        name: 'Output VAT Payable',
+        account_type: 'liability',
+        usali_schedule_id: null,
+        system_role: null,
+        is_active: true,
+        statutory_account_code: 'SKR03-1776',
+        tax_code: 'UK-STD-20',
+      },
+    ]
+    const f = mockFetch(200, accounts)
+    const out = await getGlAccounts()
+    expect(out).toEqual(accounts)
+    expect(f.mock.calls[0]![0]).toBe('/api/gl/accounts')
+    expect(new Headers(f.mock.calls[0]![1]!.headers).get('Authorization')).toBe('Bearer tok')
+  })
+
   it('getGlPeriods GETs /api/gl/periods for the property', async () => {
     const f = mockFetch(200, [makeGlPeriod()])
     const out = await getGlPeriods('HISJ')

@@ -58,7 +58,7 @@ function ProviderForm({
   })
   return (
     <form
-      className="mt-2 space-y-2"
+      className="space-y-2"
       onSubmit={(e) => { e.preventDefault(); connect.mutate() }}
     >
       {spec.fields.map((field) => {
@@ -90,11 +90,11 @@ function OauthConnect({ spec }: { spec: IntegrationProvider }) {
   // leaves the origin — its docstring in src/usali/integrations_api.py is
   // where that reasoning lives.
   const start = useMutation({
-    mutationFn: getAuthorizeUrl,
+    mutationFn: () => getAuthorizeUrl(spec.provider),
     onSuccess: (res) => { window.location.assign(res.url) },
   })
   return (
-    <div className="mt-2 space-y-2">
+    <div className="space-y-2">
       <button type="button" className={controlClass} onClick={() => start.mutate()}>
         {`Connect ${spec.label}`}
       </button>
@@ -189,6 +189,8 @@ function IntegrationCard({
 }) {
   const title = TITLES[item.integration] ?? item.integration
   const connected = item.providers.find((p) => p.provider === item.provider)
+  const oauthProviders = item.providers.filter((p) => p.oauth)
+  const formProviders = item.providers.filter((p) => !p.oauth)
   return (
     <Card>
       <h2 className="text-sm font-semibold">{title}</h2>
@@ -213,17 +215,31 @@ function IntegrationCard({
       ) : (
         <>
           <p className="mt-2 text-sm text-ink-muted">Not connected</p>
-          {item.providers.filter((p) => !p.oauth).map((spec) => (
-            <ProviderForm
-              key={spec.provider}
-              integration={item.integration}
-              spec={spec}
-              onDone={onDone}
-            />
-          ))}
-          {item.providers.filter((p) => p.oauth).map((spec) => (
-            <OauthConnect key={spec.provider} spec={spec} />
-          ))}
+          {oauthProviders.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-start gap-2">
+              {oauthProviders.map((spec) => (
+                <OauthConnect key={spec.provider} spec={spec} />
+              ))}
+            </div>
+          )}
+          {formProviders.length > 0 && (
+            <div
+              className={
+                oauthProviders.length > 0
+                  ? 'mt-3 space-y-3 border-t border-line pt-3'
+                  : 'mt-2 space-y-3'
+              }
+            >
+              {formProviders.map((spec) => (
+                <ProviderForm
+                  key={spec.provider}
+                  integration={item.integration}
+                  spec={spec}
+                  onDone={onDone}
+                />
+              ))}
+            </div>
+          )}
         </>
       )}
     </Card>
@@ -282,7 +298,7 @@ export default function IntegrationsPage() {
             item={item}
             onDone={onDone}
             note={landed.current.connected === item.integration
-              ? `${item.providers[0]?.label ?? item.integration} is connected.`
+              ? `${item.providers.find((p) => p.provider === item.provider)?.label ?? item.providers[0]?.label ?? item.integration} is connected.`
               : undefined}
             // The callback that sets `error` is accounting's only —
             // `_error_redirect` in src/usali/integrations_api.py is reached

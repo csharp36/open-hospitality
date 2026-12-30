@@ -99,6 +99,38 @@ describe('QboPage status table', () => {
     expect(within(table).getByText('failed').className).toMatch(/red/)
     expect(within(table).getByText('QBO rejected the JE')).toBeInTheDocument()
   })
+
+  it('renders a provider badge for non-QBO ledger rows while preserving default QBO rows', async () => {
+    vi.mocked(getQboStatus).mockResolvedValue([
+      makePushLedgerRow({
+        push_id: 1,
+        business_date: '2026-07-06',
+        qbo_je_id: '900',
+        status: 'pushed',
+        provider: 'qbo',
+      }),
+      makePushLedgerRow({
+        push_id: 2,
+        business_date: '2026-07-07',
+        qbo_je_id: 'xero-mj-42',
+        status: 'pushed',
+        provider: 'xero',
+      }),
+    ])
+    renderPage()
+
+    const table = await screen.findByRole('table', { name: 'QBO push status' })
+    const qboRow = within(table).getByText('2026-07-06').closest('tr')!
+    const xeroRow = within(table).getByText('2026-07-07').closest('tr')!
+
+    expect(within(qboRow).getByText('pushed')).toBeInTheDocument()
+    expect(within(qboRow).queryByText('Xero')).not.toBeInTheDocument()
+    expect(within(qboRow).queryByText('QBO')).not.toBeInTheDocument()
+
+    expect(within(xeroRow).getByText('pushed')).toBeInTheDocument()
+    expect(within(xeroRow).getByText('Xero')).toBeInTheDocument()
+    expect(within(xeroRow).getByText('xero-mj-42')).toBeInTheDocument()
+  })
 })
 
 describe('QboPage preview', () => {
