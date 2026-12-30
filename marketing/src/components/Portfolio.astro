@@ -3,6 +3,7 @@ const properties = [
   ['Harborview Inn · USD', '78.4% · $164 ADR'],
   ['Cedar Street Hotel · CAD', '71.2% · CA$198 ADR'],
   ['The Marlow · GBP', '83.9% · £152 ADR'],
+  ['Hotel Lindenhof · EUR', '81.0% · €176 ADR'],
 ]
 ---
 <section class="border-t border-brand-line px-6 py-16">
@@ -13,9 +14,9 @@ const properties = [
       </h2>
       <p class="mt-4 text-brand-ink-muted">
         Roll up rooms-weighted occupancy, ADR, RevPAR, GOPPAR, and consolidated USALI
-        statements across properties — with explicit mixed-currency and fiscal-calendar
-        guards. Isolation is enforced by Postgres row-level security itself, not by
-        application code that has to remember.
+        statements across properties — with explicit mixed-currency, fiscal-calendar, and
+        locale formatting guards. Isolation is enforced by Postgres row-level security
+        itself, not by application code that has to remember.
       </p>
     </div>
     <div class="rounded-lg border border-brand-line bg-brand-surface p-5">

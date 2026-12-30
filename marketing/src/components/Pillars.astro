@@ -1,42 +1,71 @@
 ---
 const pillars = [
   {
-    name: 'USALI-12 Accounting & GL',
-    body: 'Double-entry general ledger, Summary Operating Statements with transaction-level drill-through, budgets & variance, AP/AR, GOP-to-net-income & DSCR debt bridge, and 1-click PDF, Excel, and Word lender packets.',
+    name: 'USALI-12 GL, Xero, QBO & DATEV',
+    body: 'Double-entry general ledger, Summary Operating Statements with drill-through, budgets & variance, AP/AR, DSCR debt bridge, lender packets (PDF/Excel/Word), QuickBooks Online & Xero OAuth sync, and official DATEV EXTF 700 Category 21 (Buchungsstapel) CSV exports for German Steuerberater.',
   },
   {
-    name: '3-Way Reconciliation',
-    body: 'Keep your PMS night audit, operating bank accounts (Plaid), and QuickBooks Online in sync. Catch settlement lags, missing deposits, and unbalanced days before close.',
+    name: 'Direct Cloud PMS & Emailed Intake',
+    body: 'Connect Mews (Connector API) and Cloudbeds (OAuth 2.0) directly for encrypted, on-demand night-audit sync straight into USALI facts and GL — or email PDF/XML packs from OPERA, AutoClerk, choiceADVANTAGE, and HotelKey with boundary PII redaction and missing-file alerts.',
   },
   {
-    name: 'Grounded AI Copilot & Radar',
+    name: '3-Way Reconciliation & AP Bank Batches',
+    body: 'Reconcile PMS night audits, multi-country Plaid bank feeds (US/CA/UK/EU), and your ledger before close. Export stateless, zero-license vendor payment files for UK BACS CSV, Australia Direct Entry (.aba), Canada CPA 005 EFT, and EU SEPA pain.001 XML — with zero vendor bank storage.',
+  },
+  {
+    name: 'Multilingual, Privacy-First Time Clock',
+    body: 'iPad kiosk with 1-tap EN | ES | FR language switching (US Spanish & Quebec French), en-GB/en-AU terminology, per-employee locale, weekly/biweekly/semi-monthly/monthly pay schedules, and photo-free PIN/badge defaults compliant with GDPR, UK ICO, BIPA, Quebec Law 25, and the Australian Privacy Act.',
+  },
+  {
+    name: 'Grounded AI Copilot & Anomaly Radar',
     body: 'Ask plain-English questions (⌘K) and read a Morning Briefing with deterministic anomaly detection. Every figure is computed in Python and verified by a server-side grounding checker — never invented.',
   },
   {
-    name: 'STR Comp-Set Benchmarking',
-    body: 'Ingest Weekly STAR reports alongside your PMS actuals to track MPI, ARI, and RGI indexes and reconcile STAR-reported revenue directly against your operating statement.',
+    name: 'STR Benchmarking & Multi-Currency',
+    body: 'Ingest Weekly STAR reports alongside PMS actuals for MPI, ARI, and RGI indexes and revenue reconciliation. Built for international portfolios across USD, CAD, GBP, EUR, AUD, NZD, CHF, INR, and AED with 8 regional employee deposit rails.',
+  },
+]
+
+const integrations = [
+  {
+    group: 'PMS Connectors',
+    items: 'Mews (API) · Cloudbeds (API) · OPERA (PDF/XML) · HotelKey · AutoClerk · choiceADVANTAGE',
   },
   {
-    name: 'Anti-Fraud, Privacy-First Time Clock',
-    body: 'iPad kiosk with server-enforced punch order, Schedule 14/15 labor cost, scheduling, and configurable privacy modes: photo-free PIN/badge (GDPR & UK ICO compliant), optional photo audit, or local on-prem face matching with zero third-party biometric vendors.',
+    group: 'Accounting & Statutory',
+    items: 'USALI-12 GL · QuickBooks Online · Xero · DATEV EXTF Cat 21 (Buchungsstapel)',
   },
   {
-    name: 'Zero-Touch Intake & Multi-Currency',
-    body: 'Dedicated inbound email per property with an Admin Night-Audit Inbox, safe preview, missing-file alerts, and PII redaction at the boundary. Ingests OPERA (PDF & XML), HotelKey, AutoClerk, and choiceADVANTAGE across USD, CAD, GBP, EUR, AUD, NZD, CHF, INR, and AED.',
+    group: 'Banking & Zero-License AP',
+    items: 'Plaid (US/CA/UK/EU) · UK BACS CSV · AU Direct Entry (.aba) · CA CPA 005 EFT · EU SEPA pain.001',
+  },
+  {
+    group: 'Kiosk & Regional Compliance',
+    items: 'EN | ES | FR Kiosk & Auth · en-GB / en-AU · GDPR · UK ICO · BIPA · Quebec Law 25 · AU Privacy Act',
   },
 ]
 ---
 <section id="platform" class="border-t border-brand-line px-6 py-16">
   <h2 class="text-center font-display text-3xl">What it runs today</h2>
-  <p class="mx-auto mt-3 max-w-[60ch] text-center text-brand-ink-muted">
-    Every capability below is shipped and running in production — backed by a double-entry
-    ledger, passwordless Email OTP &amp; Passkey login, and row-level tenant isolation.
+  <p class="mx-auto mt-3 max-w-[64ch] text-center text-brand-ink-muted">
+    Every capability below is shipped and live in production — backed by a double-entry
+    ledger, passwordless Email OTP &amp; Passkey login (EN/ES/FR), and row-level tenant
+    isolation.
   </p>
   <div class="mx-auto mt-10 grid max-w-5xl gap-4 sm:grid-cols-2 lg:grid-cols-3">
     {pillars.map((p) => (
       <div class="rounded-lg border border-brand-line bg-brand-surface p-5">
         <h3 class="font-medium">{p.name}</h3>
         <p class="mt-2 text-sm text-brand-ink-muted">{p.body}</p>
+      </div>
+    ))}
+  </div>
+
+  <div class="mx-auto mt-8 grid max-w-5xl gap-4 rounded-lg border border-brand-line bg-brand-surface p-5 sm:grid-cols-2">
+    {integrations.map((row) => (
+      <div>
+        <p class="text-[11px] font-semibold uppercase tracking-widest text-brand-accent">{row.group}</p>
+        <p class="mt-1 text-sm text-brand-ink-muted">{row.items}</p>
       </div>
     ))}
   </div>
