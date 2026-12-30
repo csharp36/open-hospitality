@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
@@ -8,6 +8,7 @@ import {
   createApVendor,
   createArAccount,
   createArInvoice,
+  exportApBatch,
   getApAging,
   getApBills,
   getApVendors,
@@ -19,7 +20,15 @@ import {
   syncArFromPms,
   voidApBill,
 } from '../api/client'
-import type { AgingBuckets, ApBill, ArInvoice } from '../api/types'
+import type {
+  AgingBuckets,
+  ApBatchExportRequest,
+  ApBatchFormat,
+  ApBatchOriginatorInput,
+  ApBatchPaymentTargetInput,
+  ApBill,
+  ArInvoice,
+} from '../api/types'
 import {
   amountHeadClass,
   Badge,
@@ -47,6 +56,116 @@ function statusTone(status: string): BadgeTone {
 function todayIso(): string {
   return new Date().toISOString().slice(0, 10)
 }
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
+  try {
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+interface BankRailMeta {
+  label: string
+  currency: string
+  usesRoutingField: boolean
+  originatorBankLabel: string
+  originatorBankPlaceholder: string
+  originatorAccountLabel: string
+  originatorAccountPlaceholder: string
+  payeeBankLabel: string
+  payeeBankPlaceholder: string
+  payeeAccountLabel: string
+  payeeAccountPlaceholder: string
+  showBic: boolean
+  showUserId: boolean
+  userIdLabel?: string
+  userIdPlaceholder?: string
+  showFiCode: boolean
+  fiCodeLabel?: string
+  fiCodePlaceholder?: string
+}
+
+const BANK_RAIL_META: Record<ApBatchFormat, BankRailMeta> = {
+  uk_bacs: {
+    label: 'UK BACS CSV (uk_bacs)',
+    currency: 'GBP',
+    usesRoutingField: true,
+    originatorBankLabel: 'Sort Code',
+    originatorBankPlaceholder: '20-00-00',
+    originatorAccountLabel: 'Account Number',
+    originatorAccountPlaceholder: '12345678',
+    payeeBankLabel: 'Sort Code',
+    payeeBankPlaceholder: '20-00-00',
+    payeeAccountLabel: 'Account Number',
+    payeeAccountPlaceholder: '12345678',
+    showBic: false,
+    showUserId: false,
+    showFiCode: false,
+  },
+  au_aba: {
+    label: 'Australia Direct Entry ABA (au_aba)',
+    currency: 'AUD',
+    usesRoutingField: true,
+    originatorBankLabel: 'BSB',
+    originatorBankPlaceholder: '062-000',
+    originatorAccountLabel: 'Account Number',
+    originatorAccountPlaceholder: '123456789',
+    payeeBankLabel: 'BSB',
+    payeeBankPlaceholder: '062-000',
+    payeeAccountLabel: 'Account Number',
+    payeeAccountPlaceholder: '123456789',
+    showBic: false,
+    showUserId: true,
+    userIdLabel: 'APCA User ID',
+    userIdPlaceholder: '000001',
+    showFiCode: true,
+    fiCodeLabel: 'FI Code (3 chars)',
+    fiCodePlaceholder: 'ANZ',
+  },
+  ca_cpa005: {
+    label: 'Canada CPA 005 EFT (ca_cpa005)',
+    currency: 'CAD',
+    usesRoutingField: true,
+    originatorBankLabel: 'Institution-Transit (III-TTTTT)',
+    originatorBankPlaceholder: '003-12345',
+    originatorAccountLabel: 'Account Number',
+    originatorAccountPlaceholder: '1234567890',
+    payeeBankLabel: 'Institution-Transit',
+    payeeBankPlaceholder: '003-12345',
+    payeeAccountLabel: 'Account Number',
+    payeeAccountPlaceholder: '1234567890',
+    showBic: false,
+    showUserId: true,
+    userIdLabel: 'Originator ID (10 digits)',
+    userIdPlaceholder: '0000123456',
+    showFiCode: false,
+  },
+  sepa_pain001: {
+    label: 'EU SEPA pain.001 XML (sepa_pain001)',
+    currency: 'EUR',
+    usesRoutingField: false,
+    originatorBankLabel: 'IBAN',
+    originatorBankPlaceholder: '',
+    originatorAccountLabel: 'IBAN',
+    originatorAccountPlaceholder: 'DE89370400440532013000',
+    payeeBankLabel: 'IBAN',
+    payeeBankPlaceholder: '',
+    payeeAccountLabel: 'IBAN',
+    payeeAccountPlaceholder: 'DE89370400440532013000',
+    showBic: true,
+    showUserId: false,
+    showFiCode: false,
+  },
+}
+
+const BANK_RAIL_ORDER: ApBatchFormat[] = ['uk_bacs', 'au_aba', 'ca_cpa005', 'sepa_pain001']
 
 export default function ArApPage() {
   const { property } = useGlobalProperty()
@@ -475,6 +594,8 @@ function PayablesPanel({ propertyId, canWrite }: { propertyId: string; canWrite:
   const [payTarget, setPayTarget] = useState<ApBill | null>(null)
   const [payAmount, setPayAmount] = useState('')
   const [payRef, setPayRef] = useState('')
+  const [batchModalOpen, setBatchModalOpen] = useState(false)
+  const [batchSuccessMessage, setBatchSuccessMessage] = useState<string | null>(null)
 
   const vendorsQuery = useQuery({
     queryKey: ['ap-vendors', propertyId],
@@ -552,6 +673,9 @@ function PayablesPanel({ propertyId, canWrite }: { propertyId: string; canWrite:
 
   const vendors = vendorsQuery.data?.vendors ?? []
   const bills = billsQuery.data?.bills ?? []
+  const eligibleBatchBills = bills.filter(
+    (b) => (b.status === 'approved' || b.status === 'partial') && Number(b.balance_due) > 0,
+  )
 
   return (
     <div className="flex flex-col gap-5">
@@ -704,13 +828,36 @@ function PayablesPanel({ propertyId, canWrite }: { propertyId: string; canWrite:
       )}
 
       <Card role="region" aria-label="AP bills">
-        <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className={sectionHeadClass}>Vendor bills ({bills.length})</h2>
-          {(approveMut.isError || voidMut.isError) && (
-            <span className="text-xs text-danger-red">
-              {errorMessage(approveMut.error ?? voidMut.error)}
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {batchSuccessMessage !== null && (
+              <span className="text-xs font-medium text-ok-green">{batchSuccessMessage}</span>
+            )}
+            {(approveMut.isError || voidMut.isError) && (
+              <span className="text-xs text-danger-red">
+                {errorMessage(approveMut.error ?? voidMut.error)}
+              </span>
+            )}
+            {canWrite && (
+              <button
+                type="button"
+                disabled={eligibleBatchBills.length === 0}
+                title={
+                  eligibleBatchBills.length === 0
+                    ? 'Approve at least one vendor bill with a positive balance due to export a bank batch'
+                    : 'Generate an international bank payment batch file'
+                }
+                onClick={() => {
+                  setBatchSuccessMessage(null)
+                  setBatchModalOpen(true)
+                }}
+                className="rounded-control border border-line px-2.5 py-1 text-xs font-medium text-ink hover:bg-surface-sunken disabled:opacity-40"
+              >
+                Export Bank Batch
+              </button>
+            )}
+          </div>
         </div>
         {bills.length === 0 ? (
           <p className="text-sm text-ink-muted">No vendor bills for {propertyId} yet.</p>
@@ -842,6 +989,422 @@ function PayablesPanel({ propertyId, canWrite }: { propertyId: string; canWrite:
           </form>
         )}
       </Card>
+
+      {batchModalOpen && (
+        <BankBatchExportModal
+          propertyId={propertyId}
+          eligibleBills={eligibleBatchBills}
+          onClose={() => setBatchModalOpen(false)}
+          onExported={(filename) => {
+            setBatchModalOpen(false)
+            setBatchSuccessMessage(`Downloaded ${filename}`)
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+interface PayeeInputRow {
+  selected: boolean
+  bankId: string
+  accountNumber: string
+  bic: string
+  reference: string
+}
+
+function BankBatchExportModal({
+  propertyId,
+  eligibleBills,
+  onClose,
+  onExported,
+}: {
+  propertyId: string
+  eligibleBills: ApBill[]
+  onClose: () => void
+  onExported: (filename: string) => void
+}) {
+  const [format, setFormat] = useState<ApBatchFormat>('uk_bacs')
+  const [executionDate, setExecutionDate] = useState(todayIso)
+  const [originatorName, setOriginatorName] = useState('')
+  const [originatorBankId, setOriginatorBankId] = useState('')
+  const [originatorAccountNumber, setOriginatorAccountNumber] = useState('')
+  const [originatorBic, setOriginatorBic] = useState('')
+  const [originatorUserId, setOriginatorUserId] = useState('')
+  const [originatorFiCode, setOriginatorFiCode] = useState('')
+
+  const [rows, setRows] = useState<Record<number, PayeeInputRow>>(() => {
+    const init: Record<number, PayeeInputRow> = {}
+    for (const bill of eligibleBills) {
+      init[bill.bill_id] = {
+        selected: true,
+        bankId: '',
+        accountNumber: '',
+        bic: '',
+        reference: bill.invoice_number,
+      }
+    }
+    return init
+  })
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
+
+  const rail = BANK_RAIL_META[format]
+
+  const updateRow = (billId: number, patch: Partial<PayeeInputRow>) => {
+    setRows((prev) => {
+      const current = prev[billId] ?? {
+        selected: true,
+        bankId: '',
+        accountNumber: '',
+        bic: '',
+        reference: '',
+      }
+      return { ...prev, [billId]: { ...current, ...patch } }
+    })
+  }
+
+  const selectedBills = eligibleBills.filter((b) => rows[b.bill_id]?.selected ?? false)
+
+  const canSubmit =
+    executionDate.trim() !== '' &&
+    originatorName.trim() !== '' &&
+    originatorAccountNumber.trim() !== '' &&
+    (!rail.usesRoutingField || originatorBankId.trim() !== '') &&
+    selectedBills.length > 0 &&
+    selectedBills.every((b) => {
+      const r = rows[b.bill_id]
+      if (!r) return false
+      if (r.accountNumber.trim() === '') return false
+      if (rail.usesRoutingField && r.bankId.trim() === '') return false
+      return true
+    })
+
+  const exportMut = useMutation({
+    mutationFn: () => {
+      const originator: ApBatchOriginatorInput = {
+        name: originatorName.trim(),
+        bank_id: rail.usesRoutingField ? originatorBankId.trim() : '',
+        account_number: originatorAccountNumber.trim(),
+      }
+      if (rail.showBic) {
+        originator.bic = originatorBic.trim() || null
+      }
+      if (rail.showUserId) {
+        originator.user_id = originatorUserId.trim() || null
+      }
+      if (rail.showFiCode) {
+        originator.fi_code = originatorFiCode.trim() || null
+      }
+
+      const payments: ApBatchPaymentTargetInput[] = selectedBills.map((b) => {
+        const r = rows[b.bill_id]!
+        const item: ApBatchPaymentTargetInput = {
+          bill_id: b.bill_id,
+          bank_id: rail.usesRoutingField ? r.bankId.trim() : '',
+          account_number: r.accountNumber.trim(),
+          reference: r.reference.trim() || b.invoice_number,
+        }
+        if (rail.showBic) {
+          item.bic = r.bic.trim() || null
+        }
+        return item
+      })
+
+      const payload: ApBatchExportRequest = {
+        property_id: propertyId,
+        format,
+        execution_date: executionDate,
+        originator,
+        payments,
+      }
+      return exportApBatch(payload)
+    },
+    onSuccess: ({ blob, filename }) => {
+      triggerBlobDownload(blob, filename)
+      onExported(filename)
+    },
+  })
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Export Bank Batch"
+    >
+      <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-card border border-line bg-surface-raised p-5 shadow-overlay">
+        <div className="mb-3 flex items-start justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-ink">Export Bank Payment Batch</h2>
+            <p className="mt-0.5 text-xs text-ink-muted">
+              Generate a bank-uploadable AP disbursement file ({rail.currency}) for {propertyId}.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-control border border-line px-2 py-1 text-xs text-ink-muted hover:bg-surface-sunken hover:text-ink"
+          >
+            Close
+          </button>
+        </div>
+
+        <p className="mb-4 rounded-control border border-line bg-surface p-2.5 text-xs text-ink-muted">
+          Transient bank details: routing numbers, account numbers, and IBANs entered below are used
+          only to generate this file download and are never stored on the server.
+        </p>
+
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (canSubmit) exportMut.mutate()
+          }}
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="flex flex-col gap-1 text-xs text-ink-muted">
+              <span>Bank Batch Format</span>
+              <select
+                aria-label="Bank batch format"
+                value={format}
+                onChange={(e) => setFormat(e.target.value as ApBatchFormat)}
+                className="rounded-control border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+              >
+                {BANK_RAIL_ORDER.map((key) => (
+                  <option key={key} value={key}>
+                    {BANK_RAIL_META[key].label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs text-ink-muted">
+              <span>Execution Date</span>
+              <input
+                type="date"
+                aria-label="Execution date"
+                value={executionDate}
+                onChange={(e) => setExecutionDate(e.target.value)}
+                className="rounded-control border border-line bg-surface px-2.5 py-1.5 text-sm text-ink"
+              />
+            </label>
+          </div>
+
+          <fieldset className="space-y-3 rounded-control border border-line bg-surface p-3.5">
+            <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-ink-muted">
+              Originator Bank Details
+            </legend>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <label className="flex flex-col gap-1 text-xs text-ink-muted">
+                <span>Originator Name</span>
+                <input
+                  type="text"
+                  aria-label="Originator name"
+                  value={originatorName}
+                  onChange={(e) => setOriginatorName(e.target.value)}
+                  placeholder="e.g. Grand Hotel Operating Co"
+                  className="rounded-control border border-line bg-surface-raised px-2.5 py-1.5 text-sm text-ink"
+                />
+              </label>
+
+              {rail.usesRoutingField && (
+                <label className="flex flex-col gap-1 text-xs text-ink-muted">
+                  <span>{rail.originatorBankLabel}</span>
+                  <input
+                    type="text"
+                    aria-label={`Originator ${rail.originatorBankLabel}`}
+                    value={originatorBankId}
+                    onChange={(e) => setOriginatorBankId(e.target.value)}
+                    placeholder={rail.originatorBankPlaceholder}
+                    className="rounded-control border border-line bg-surface-raised px-2.5 py-1.5 font-mono text-sm text-ink"
+                  />
+                </label>
+              )}
+
+              <label className="flex flex-col gap-1 text-xs text-ink-muted">
+                <span>{rail.originatorAccountLabel}</span>
+                <input
+                  type="text"
+                  aria-label={`Originator ${rail.originatorAccountLabel}`}
+                  value={originatorAccountNumber}
+                  onChange={(e) => setOriginatorAccountNumber(e.target.value)}
+                  placeholder={rail.originatorAccountPlaceholder}
+                  className="rounded-control border border-line bg-surface-raised px-2.5 py-1.5 font-mono text-sm text-ink"
+                />
+              </label>
+
+              {rail.showBic && (
+                <label className="flex flex-col gap-1 text-xs text-ink-muted">
+                  <span>BIC (optional)</span>
+                  <input
+                    type="text"
+                    aria-label="Originator BIC"
+                    value={originatorBic}
+                    onChange={(e) => setOriginatorBic(e.target.value)}
+                    placeholder="COBADEFFXXX"
+                    className="rounded-control border border-line bg-surface-raised px-2.5 py-1.5 font-mono text-sm text-ink"
+                  />
+                </label>
+              )}
+
+              {rail.showUserId && (
+                <label className="flex flex-col gap-1 text-xs text-ink-muted">
+                  <span>{rail.userIdLabel}</span>
+                  <input
+                    type="text"
+                    aria-label={`Originator ${rail.userIdLabel}`}
+                    value={originatorUserId}
+                    onChange={(e) => setOriginatorUserId(e.target.value)}
+                    placeholder={rail.userIdPlaceholder}
+                    className="rounded-control border border-line bg-surface-raised px-2.5 py-1.5 font-mono text-sm text-ink"
+                  />
+                </label>
+              )}
+
+              {rail.showFiCode && (
+                <label className="flex flex-col gap-1 text-xs text-ink-muted">
+                  <span>{rail.fiCodeLabel}</span>
+                  <input
+                    type="text"
+                    aria-label={`Originator ${rail.fiCodeLabel}`}
+                    value={originatorFiCode}
+                    onChange={(e) => setOriginatorFiCode(e.target.value)}
+                    placeholder={rail.fiCodePlaceholder}
+                    maxLength={3}
+                    className="rounded-control border border-line bg-surface-raised px-2.5 py-1.5 font-mono text-sm uppercase text-ink"
+                  />
+                </label>
+              )}
+            </div>
+          </fieldset>
+
+          <fieldset className="space-y-2.5">
+            <legend className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
+              Eligible Approved / Partial Bills ({selectedBills.length} of {eligibleBills.length}{' '}
+              selected)
+            </legend>
+            <div className="space-y-2">
+              {eligibleBills.map((b) => {
+                const r = rows[b.bill_id] ?? {
+                  selected: false,
+                  bankId: '',
+                  accountNumber: '',
+                  bic: '',
+                  reference: b.invoice_number,
+                }
+                return (
+                  <div
+                    key={b.bill_id}
+                    className="rounded-control border border-line bg-surface p-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 text-sm font-medium text-ink">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select bill ${b.invoice_number}`}
+                          checked={r.selected}
+                          onChange={(e) => updateRow(b.bill_id, { selected: e.target.checked })}
+                        />
+                        <span className="font-mono">{b.invoice_number}</span>
+                        <span>— {b.vendor_name}</span>
+                        <Badge tone={statusTone(b.status)}>{b.status}</Badge>
+                      </label>
+                      <span className="font-mono text-sm font-semibold text-ink">
+                        {fmtMoney(b.balance_due)}
+                      </span>
+                    </div>
+
+                    {r.selected && (
+                      <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        {rail.usesRoutingField && (
+                          <label className="flex flex-col gap-1 text-xs text-ink-muted">
+                            <span>Payee {rail.payeeBankLabel}</span>
+                            <input
+                              type="text"
+                              aria-label={`${b.invoice_number} ${rail.payeeBankLabel}`}
+                              value={r.bankId}
+                              onChange={(e) => updateRow(b.bill_id, { bankId: e.target.value })}
+                              placeholder={rail.payeeBankPlaceholder}
+                              className="rounded-control border border-line bg-surface-raised px-2 py-1 font-mono text-xs text-ink"
+                            />
+                          </label>
+                        )}
+                        <label className="flex flex-col gap-1 text-xs text-ink-muted">
+                          <span>Payee {rail.payeeAccountLabel}</span>
+                          <input
+                            type="text"
+                            aria-label={`${b.invoice_number} ${rail.payeeAccountLabel}`}
+                            value={r.accountNumber}
+                            onChange={(e) =>
+                              updateRow(b.bill_id, { accountNumber: e.target.value })
+                            }
+                            placeholder={rail.payeeAccountPlaceholder}
+                            className="rounded-control border border-line bg-surface-raised px-2 py-1 font-mono text-xs text-ink"
+                          />
+                        </label>
+                        {rail.showBic && (
+                          <label className="flex flex-col gap-1 text-xs text-ink-muted">
+                            <span>Payee BIC (optional)</span>
+                            <input
+                              type="text"
+                              aria-label={`${b.invoice_number} BIC`}
+                              value={r.bic}
+                              onChange={(e) => updateRow(b.bill_id, { bic: e.target.value })}
+                              placeholder="COBADEFFXXX"
+                              className="rounded-control border border-line bg-surface-raised px-2 py-1 font-mono text-xs text-ink"
+                            />
+                          </label>
+                        )}
+                        <label className="flex flex-col gap-1 text-xs text-ink-muted">
+                          <span>Reference</span>
+                          <input
+                            type="text"
+                            aria-label={`${b.invoice_number} Reference`}
+                            value={r.reference}
+                            onChange={(e) => updateRow(b.bill_id, { reference: e.target.value })}
+                            placeholder={b.invoice_number}
+                            className="rounded-control border border-line bg-surface-raised px-2 py-1 text-xs text-ink"
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </fieldset>
+
+          {exportMut.isError && (
+            <p role="alert" className="text-xs text-danger-red">
+              {errorMessage(exportMut.error)}
+            </p>
+          )}
+
+          <div className="flex items-center justify-end gap-2 border-t border-line pt-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-control border border-line px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-sunken"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={!canSubmit || exportMut.isPending}
+              className="rounded-control bg-accent px-3.5 py-1.5 text-xs font-medium text-accent-contrast disabled:opacity-40"
+            >
+              {exportMut.isPending ? 'Generating batch…' : 'Download Bank Batch'}
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   )
 }

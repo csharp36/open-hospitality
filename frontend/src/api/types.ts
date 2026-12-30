@@ -2092,6 +2092,33 @@ export interface ApAgingResponse {
   vendors: Array<AgingBuckets & { vendor_id: number; vendor_name: string }>
 }
 
+export type ApBatchFormat = 'uk_bacs' | 'au_aba' | 'ca_cpa005' | 'sepa_pain001'
+
+export interface ApBatchOriginatorInput {
+  name: string
+  bank_id: string
+  account_number: string
+  bic?: string | null
+  user_id?: string | null
+  fi_code?: string | null
+}
+
+export interface ApBatchPaymentTargetInput {
+  bill_id: number
+  bank_id: string
+  account_number: string
+  bic?: string | null
+  reference?: string | null
+}
+
+export interface ApBatchExportRequest {
+  property_id: string
+  format: ApBatchFormat
+  execution_date: string
+  originator: ApBatchOriginatorInput
+  payments: ApBatchPaymentTargetInput[]
+}
+
 // --- Configurable Reporting Packet Export (OH-14) ----------------------------
 
 export type PacketSection =

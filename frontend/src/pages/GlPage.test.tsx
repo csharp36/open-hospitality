@@ -25,11 +25,13 @@ vi.mock('../api/gl', () => ({
   closeGlPeriod: vi.fn(),
   reopenGlPeriod: vi.fn(),
   postGlRange: vi.fn(),
+  exportDatevExtf: vi.fn(),
 }))
 
 import { ApiError, getMe, getProperties } from '../api/client'
 import {
   closeGlPeriod,
+  exportDatevExtf,
   getGlAccounts,
   getGlPeriods,
   getJournalEntries,
@@ -953,5 +955,68 @@ describe('GlPage chart of accounts', () => {
 
     fireEvent.click(within(coaRegion).getByRole('button', { name: 'Hide Chart of Accounts' }))
     expect(within(coaRegion).queryByText('Output VAT Payable')).not.toBeInTheDocument()
+  })
+})
+
+describe('GlPage DATEV EXTF export', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  it('hides DATEV EXTF CSV when no period is selected and downloads the file when a period is active', async () => {
+    const fakeBlob = new Blob(['"EXTF";700;21'], { type: 'text/csv; charset=utf-8' })
+    let resolveExport!: (res: { blob: Blob; filename: string }) => void
+    vi.mocked(exportDatevExtf).mockImplementation(
+      () => new Promise((resolve) => (resolveExport = resolve)),
+    )
+
+    const createUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-datev')
+    const revokeUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    try {
+      renderPage()
+      await screen.findByRole('group', { name: 'Fiscal periods' })
+      expect(screen.queryByRole('button', { name: /DATEV EXTF CSV/i })).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: /2026-P07/ }))
+      const exportBtn = await screen.findByRole('button', { name: 'DATEV EXTF CSV' })
+      fireEvent.click(exportBtn)
+
+      await waitFor(() =>
+        expect(exportDatevExtf).toHaveBeenCalledWith('HISJ', { period: '2026-P07' }),
+      )
+      expect(exportBtn).toBeDisabled()
+
+      resolveExport({ blob: fakeBlob, filename: 'EXTF_HISJ_2026-P07.csv' })
+
+      await waitFor(() => expect(createUrlSpy).toHaveBeenCalledWith(fakeBlob))
+      expect(clickSpy).toHaveBeenCalledTimes(1)
+      expect(revokeUrlSpy).toHaveBeenCalledWith('blob:mock-datev')
+      await waitFor(() => expect(exportBtn).toBeEnabled())
+    } finally {
+      createUrlSpy.mockRestore()
+      revokeUrlSpy.mockRestore()
+      clickSpy.mockRestore()
+    }
+  })
+
+  it('shows an inline error banner when DATEV EXTF export fails and clears it on period change', async () => {
+    vi.mocked(exportDatevExtf).mockRejectedValue(
+      new ApiError(404, 'no posted journal entries for HISJ in 2026-P07'),
+    )
+
+    renderPage('/gl?period=2026-P07')
+    const exportBtn = await screen.findByRole('button', { name: 'DATEV EXTF CSV' })
+    fireEvent.click(exportBtn)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(
+      'Failed to export DATEV EXTF CSV: no posted journal entries for HISJ in 2026-P07',
+    )
+
+    // Switching periods clears the previous period's export error.
+    fireEvent.click(screen.getByRole('button', { name: /2026-P06/ }))
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
   })
 })

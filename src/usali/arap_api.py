@@ -10,11 +10,12 @@ Authorization:
 from datetime import date
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from usali import arap, fiscal, gl_posting
+from usali import ap_batch_export, arap, fiscal, gl_posting
 from usali.auth import (
     ACCOUNTANT,
     ORG_ADMIN,
@@ -24,7 +25,7 @@ from usali.auth import (
     require_grants,
     require_operator,
 )
-from usali.models import ApBill, ArInvoice
+from usali.models import ApBill, ApVendor, ArInvoice, AuditEvent
 from usali.workforce import _require_readable_property, resolve_scope
 
 router = APIRouter(prefix="/api/arap")
@@ -116,6 +117,37 @@ class RecordApPaymentBody(BaseModel):
     cash_account_code: str = Field(default="1000", min_length=1, max_length=20)
     bank_txn_id: int | None = None
     reference: str | None = Field(default=None, max_length=120)
+
+
+class BatchOriginatorBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=150)
+    bank_id: str = Field(default="", max_length=64)
+    account_number: str = Field(min_length=1, max_length=64)
+    bic: str | None = Field(default=None, max_length=20)
+    user_id: str | None = Field(default=None, max_length=32)
+    fi_code: str | None = Field(default=None, max_length=10)
+
+
+class BatchPaymentTargetBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    bill_id: int
+    bank_id: str = Field(default="", max_length=64)
+    account_number: str = Field(min_length=1, max_length=64)
+    bic: str | None = Field(default=None, max_length=20)
+    reference: str | None = Field(default=None, max_length=140)
+
+
+class ApBatchExportBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    property_id: str = Field(min_length=1, max_length=50)
+    format: ap_batch_export.ApBatchFormat
+    execution_date: date
+    originator: BatchOriginatorBody
+    payments: list[BatchPaymentTargetBody] = Field(min_length=1, max_length=200)
 
 
 # --- AR endpoints ------------------------------------------------------------
@@ -534,4 +566,118 @@ def get_ap_aging(
         _require_readable_property(session, resolve_scope(principal, session), property_id)
         return arap.ap_aging_report(
             session, property_id=property_id, as_of=as_of or date.today()
+        )
+
+
+@router.post("/ap/batch-export")
+def post_ap_batch_export(
+    body: ApBatchExportBody,
+    request: Request,
+    principal: Principal = Depends(require_arap_writer),
+) -> Response:
+    """Generate a stateless international AP bank batch file from approved/partial bills.
+
+    Transient originator and payee bank details are validated and rendered in-memory;
+    zero account numbers, sort codes, BSBs, or IBANs are persisted or logged.
+    """
+    with _session(request) as session:
+        _require_readable_property(session, resolve_scope(principal, session), body.property_id)
+
+        bill_ids = [p.bill_id for p in body.payments]
+        if len(set(bill_ids)) != len(bill_ids):
+            raise HTTPException(
+                status_code=422,
+                detail="duplicate bill_id values are not allowed in a batch export",
+            )
+
+        rows = session.execute(
+            select(ApBill, ApVendor.name)
+            .join(ApVendor, ApBill.vendor_id == ApVendor.vendor_id)
+            .where(
+                ApBill.property_id == body.property_id,
+                ApBill.bill_id.in_(bill_ids),
+            )
+        ).all()
+        by_id: dict[int, tuple[ApBill, str]] = {bill.bill_id: (bill, vname) for bill, vname in rows}
+
+        paid_map = arap._payment_totals_by_bill(session, bill_ids)
+        zero = Decimal("0")
+        items: list[ap_batch_export.BatchPaymentItem] = []
+
+        for target in body.payments:
+            found = by_id.get(target.bill_id)
+            if found is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"AP bill {target.bill_id} not found for property {body.property_id}",
+                )
+            bill, vendor_name = found
+            if bill.status not in ("approved", "partial"):
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"AP bill {bill.bill_id} must be approved or partial to export "
+                        f"(current status: {bill.status})"
+                    ),
+                )
+            paid = paid_map.get(bill.bill_id, zero)
+            balance_due = arap._q2(Decimal(str(bill.total_amount)) - paid)
+            if balance_due <= zero:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"AP bill {bill.bill_id} has no remaining balance due",
+                )
+            ref = (
+                target.reference.strip()
+                if target.reference and target.reference.strip()
+                else bill.invoice_number
+            )
+            items.append(
+                ap_batch_export.BatchPaymentItem(
+                    bill_id=bill.bill_id,
+                    invoice_number=bill.invoice_number,
+                    vendor_name=vendor_name,
+                    amount=balance_due,
+                    reference=ref,
+                    bank_id=target.bank_id,
+                    account_number=target.account_number,
+                    bic=target.bic,
+                )
+            )
+
+        originator = ap_batch_export.BatchOriginator(
+            name=body.originator.name,
+            bank_id=body.originator.bank_id,
+            account_number=body.originator.account_number,
+            currency=ap_batch_export.RAIL_CURRENCY[body.format],
+            bic=body.originator.bic,
+            user_id=body.originator.user_id,
+            fi_code=body.originator.fi_code,
+        )
+
+        try:
+            payload, safe_filename, media_type = ap_batch_export.render_ap_batch(
+                body.format,
+                originator,
+                items,
+                body.execution_date,
+                property_id=body.property_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        session.add(
+            AuditEvent(
+                actor_subject=principal.subject,
+                action="ap_batch_exported",
+                resource_type="property",
+                resource_id=body.property_id,
+            )
+        )
+        session.commit()
+
+        return Response(
+            content=payload,
+            media_type=media_type,
+            headers={"Content-Disposition": f'attachment; filename="{safe_filename}"'},
         )

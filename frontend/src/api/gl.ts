@@ -101,3 +101,49 @@ export async function postGlRange(body: GlPostRangeBody): Promise<GlPostOutcome[
   if (!res.ok) await raiseApiError(res)
   return res.json() as Promise<GlPostOutcome[]>
 }
+
+function parseExportFilename(disposition: string | null, fallback: string): string {
+  if (!disposition) return fallback
+  const utf8Match = /filename\*=UTF-8''([^;\s]+)/i.exec(disposition)
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1])
+    } catch {
+      return utf8Match[1]
+    }
+  }
+  const quotedMatch = /filename="([^"]+)"/i.exec(disposition)
+  if (quotedMatch?.[1]) return quotedMatch[1]
+  const plainMatch = /filename=([^;\s]+)/i.exec(disposition)
+  if (plainMatch?.[1]) return plainMatch[1].replace(/^["']|["']$/g, '')
+  return fallback
+}
+
+export async function exportDatevExtf(
+  propertyId: string,
+  params: {
+    period?: string
+    dateFrom?: string
+    dateTo?: string
+    consultantNumber?: string
+    clientNumber?: string
+  },
+): Promise<{ blob: Blob; filename: string }> {
+  const qs = new URLSearchParams({ property: propertyId })
+  if (params.period) qs.set('period', params.period)
+  if (params.dateFrom) qs.set('date_from', params.dateFrom)
+  if (params.dateTo) qs.set('date_to', params.dateTo)
+  if (params.consultantNumber) qs.set('consultant_number', params.consultantNumber)
+  if (params.clientNumber) qs.set('client_number', params.clientNumber)
+
+  const res = await fetch(`/api/gl/export/datev-extf?${qs}`, {
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  const blob = await res.blob()
+  const scopeTag = params.period ?? `${params.dateFrom ?? 'export'}_${params.dateTo ?? ''}`
+  const fallback = `EXTF_${propertyId}_${scopeTag}.csv`
+  const filename = parseExportFilename(res.headers.get('Content-Disposition'), fallback)
+  return { blob, filename }
+}

@@ -9,6 +9,8 @@ import type {
   AiBriefing,
   AiStatus,
   ApAgingResponse,
+  ApBatchExportRequest,
+  ApBatchFormat,
   ApBill,
   ApVendor,
   ArAccount,
@@ -1910,6 +1912,46 @@ export function getApAging(propertyId: string, asOf?: string): Promise<ApAgingRe
   const query: Record<string, string> = { property_id: propertyId }
   if (asOf) query.as_of = asOf
   return getJson('/api/arap/ap/aging', query)
+}
+
+const AP_BATCH_FALLBACK_EXT: Record<ApBatchFormat, string> = {
+  uk_bacs: '.bacs.csv',
+  au_aba: '.aba',
+  ca_cpa005: '.cpa005.txt',
+  sepa_pain001: '.pain001.xml',
+}
+
+function parseContentDispositionFilename(disposition: string | null, fallback: string): string {
+  if (!disposition) return fallback
+  const utf8Match = /filename\*=UTF-8''([^;\s]+)/i.exec(disposition)
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1])
+    } catch {
+      return utf8Match[1]
+    }
+  }
+  const quotedMatch = /filename="([^"]+)"/i.exec(disposition)
+  if (quotedMatch?.[1]) return quotedMatch[1]
+  const plainMatch = /filename=([^;\s]+)/i.exec(disposition)
+  if (plainMatch?.[1]) return plainMatch[1].replace(/^["']|["']$/g, '')
+  return fallback
+}
+
+export async function exportApBatch(
+  body: ApBatchExportRequest,
+): Promise<{ blob: Blob; filename: string }> {
+  const res = await fetch('/api/arap/ap/batch-export', {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  const blob = await res.blob()
+  const fallback = `ap-batch-${body.property_id}-${body.execution_date}${AP_BATCH_FALLBACK_EXT[body.format]}`
+  const filename = parseContentDispositionFilename(res.headers.get('Content-Disposition'), fallback)
+  return { blob, filename }
 }
 
 // --- Configurable Reporting Packet Export (OH-14) ----------------------------

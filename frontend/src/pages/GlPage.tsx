@@ -5,11 +5,17 @@
 // lives here (TanStack Query keyed on property + search params).
 
 import { useState } from 'react'
-import { keepPreviousData, skipToken, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, skipToken, useMutation, useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 
 import { ApiError, getMe } from '../api/client'
-import { getGlAccounts, getGlPeriods, getJournalEntries, getTrialBalance } from '../api/gl'
+import {
+  exportDatevExtf,
+  getGlAccounts,
+  getGlPeriods,
+  getJournalEntries,
+  getTrialBalance,
+} from '../api/gl'
 import BalanceSheetCard from '../components/BalanceSheetCard'
 import JournalDrillPanel from '../components/JournalDrillPanel'
 import PeriodDetailCard from '../components/PeriodDetailCard'
@@ -38,6 +44,20 @@ const FISCAL_YEAR_MAX = 2100
 
 /** The drilled account: its code keys the fetch, its name titles the panel. */
 type DrillTarget = { code: string; name: string }
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
+  try {
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
 
 export default function GlPage() {
   const search = routeApi.useSearch()
@@ -81,6 +101,28 @@ export default function GlPage() {
   // would match again and resurrect the dismissed panel.
   if (drillState !== null && drillState.scope !== drillScope) setDrillState(null)
   const drill = drillState !== null && drillState.scope === drillScope ? drillState.target : null
+
+  const [datevErrorState, setDatevErrorState] = useState<{
+    scope: string
+    message: string
+  } | null>(null)
+  if (datevErrorState !== null && datevErrorState.scope !== drillScope) setDatevErrorState(null)
+  const datevError =
+    datevErrorState !== null && datevErrorState.scope === drillScope
+      ? datevErrorState.message
+      : null
+
+  const datevExportMut = useMutation({
+    mutationFn: ({ propertyId, periodKey }: { propertyId: string; periodKey: string }) =>
+      exportDatevExtf(propertyId, { period: periodKey }),
+    onMutate: () => setDatevErrorState(null),
+    onSuccess: ({ blob, filename }) => triggerBlobDownload(blob, filename),
+    onError: (err, vars) =>
+      setDatevErrorState({
+        scope: `${vars.propertyId}:${vars.periodKey}`,
+        message: errorMessage(err),
+      }),
+  })
 
   const periodsQuery = useQuery({
     queryKey: ['gl-periods', property, fiscalYear],
@@ -151,29 +193,52 @@ export default function GlPage() {
       ) : (
         <>
           <Card className="space-y-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="text-xs font-medium text-ink-muted" htmlFor="gl-fiscal-year">
-                Fiscal year
-              </label>
-              <input
-                id="gl-fiscal-year"
-                type="number"
-                className={`${controlClass} w-24`}
-                value={yearDraft}
-                min={FISCAL_YEAR_MIN}
-                max={FISCAL_YEAR_MAX}
-                onChange={(e) => {
-                  const draft = e.target.value
-                  setYearDraft(draft)
-                  const year = parseInt(draft, 10)
-                  if (String(year) === draft && year >= FISCAL_YEAR_MIN && year <= FISCAL_YEAR_MAX)
-                    setFiscalYear(year)
-                }}
-                // A draft abandoned invalid or half-typed snaps back to the
-                // year the rail is actually showing.
-                onBlur={() => setYearDraft(String(fiscalYear))}
-              />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="text-xs font-medium text-ink-muted" htmlFor="gl-fiscal-year">
+                  Fiscal year
+                </label>
+                <input
+                  id="gl-fiscal-year"
+                  type="number"
+                  className={`${controlClass} w-24`}
+                  value={yearDraft}
+                  min={FISCAL_YEAR_MIN}
+                  max={FISCAL_YEAR_MAX}
+                  onChange={(e) => {
+                    const draft = e.target.value
+                    setYearDraft(draft)
+                    const year = parseInt(draft, 10)
+                    if (String(year) === draft && year >= FISCAL_YEAR_MIN && year <= FISCAL_YEAR_MAX)
+                      setFiscalYear(year)
+                  }}
+                  // A draft abandoned invalid or half-typed snaps back to the
+                  // year the rail is actually showing.
+                  onBlur={() => setYearDraft(String(fiscalYear))}
+                />
+              </div>
+              {selectedPeriod !== undefined && (
+                <button
+                  type="button"
+                  className={controlClass}
+                  disabled={datevExportMut.isPending}
+                  onClick={() =>
+                    datevExportMut.mutate({
+                      propertyId: property,
+                      periodKey: selectedPeriod.period_key,
+                    })
+                  }
+                >
+                  {datevExportMut.isPending ? 'Exporting DATEV…' : 'DATEV EXTF CSV'}
+                </button>
+              )}
             </div>
+
+            {datevError !== null && (
+              <p role="alert" className="text-sm text-danger-red">
+                Failed to export DATEV EXTF CSV: {datevError}
+              </p>
+            )}
 
             {periodsQuery.isPending && <p className="text-sm text-ink-muted">Loading periods…</p>}
             {periodsQuery.isError && (

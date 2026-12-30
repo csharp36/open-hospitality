@@ -11,18 +11,33 @@ Amounts serialize as `str(Decimal)` — the `journal_entry_body`
 precedent: exact through JSON, no float round-trip.
 """
 
+from collections import defaultdict
 from datetime import date, datetime, timedelta
-from typing import Callable, TypeVar, cast
+from decimal import Decimal
+from typing import Callable, Literal, TypeVar, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from usali import fiscal, gl_posting, reporting
-from usali.auth import ORG_ADMIN, Principal, request_session_factory, require_grants
-from usali.models import GlAccount
+from usali import datev_extf, fiscal, gl_posting, reporting
+from usali.auth import (
+    ORG_ADMIN,
+    Principal,
+    request_session_factory,
+    require_grants,
+    require_operator,
+)
+from usali.models import (
+    GlAccount,
+    JournalEntry,
+    JournalLine,
+    OrgIntegrationCredential,
+    Property,
+)
 from usali.tenancy import current_org_id
+from usali.workforce import _require_readable_property, resolve_scope
 
 router = APIRouter(prefix="/api/gl")
 
@@ -557,4 +572,189 @@ def get_entries(
             )
             for entry in entries
         ],
+    )
+
+
+# --- DATEV EXTF Category 21 export -------------------------------------------
+
+
+def _all_periods_closed(
+    session: Session,
+    cfg: fiscal.FiscalConfig,
+    property_id: str,
+    date_from: date,
+    date_to: date,
+) -> bool:
+    """Return True iff every fiscal period intersecting `[date_from, date_to]` is closed."""
+    start_key = fiscal.period_containing(cfg, date_from)
+    end_key = fiscal.period_containing(cfg, date_to)
+    if start_key == end_key:
+        return gl_posting.period_state(session, property_id, start_key) == "closed"
+
+    start_fy = int(start_key.split("-P")[0])
+    end_fy = int(end_key.split("-P")[0])
+    matched_any = False
+    for fy in range(start_fy, end_fy + 1):
+        for key, p_start, p_end in fiscal.periods_in_year(cfg, fy):
+            if p_end < date_from or p_start > date_to:
+                continue
+            matched_any = True
+            if gl_posting.period_state(session, property_id, key) != "closed":
+                return False
+    return matched_any
+
+
+@router.get("/export/datev-extf")
+def export_datev_extf(
+    request: Request,
+    property_id: str = Query(alias="property"),
+    period: str | None = Query(default=None),
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    consultant_number: str | None = Query(default=None),
+    client_number: str | None = Query(default=None),
+    principal: Principal = Depends(require_operator),
+) -> Response:
+    """Export posted GL journal entries as official DATEV EXTF 700 Category 21 CSV."""
+    if period is not None and (date_from is not None or date_to is not None):
+        raise HTTPException(
+            status_code=422,
+            detail="specify either 'period' or both 'date_from' and 'date_to', not both",
+        )
+    if period is None and (date_from is None or date_to is None):
+        raise HTTPException(
+            status_code=422,
+            detail="provide either 'period' (YYYY-Pnn) or both 'date_from' and 'date_to'",
+        )
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{date_from.isoformat()} is after {date_to.isoformat()}",
+        )
+
+    with _session(request) as session:
+        _require_readable_property(session, resolve_scope(principal, session), property_id)
+
+        if period is not None:
+            def _resolve_period_bounds() -> tuple[date, date, date, bool]:
+                cfg = fiscal.require_config(fiscal.config_for(session, property_id))
+                p_start, p_end = fiscal.resolve_period(cfg, period)
+                fy = int(period.split("-P")[0])
+                fy_start, _ = fiscal.resolve_period(cfg, f"{fy}-P01")
+                closed = gl_posting.period_state(session, property_id, period) == "closed"
+                return p_start, p_end, fy_start, closed
+
+            resolved_from, resolved_to, fy_start, is_closed = _run(_resolve_period_bounds)
+        else:
+            assert date_from is not None and date_to is not None
+            resolved_from, resolved_to = date_from, date_to
+            cfg = fiscal.config_for(session, property_id)
+            if cfg is not None:
+                start_pk = fiscal.period_containing(cfg, resolved_from)
+                fy = int(start_pk.split("-P")[0])
+                fy_start, _ = fiscal.resolve_period(cfg, f"{fy}-P01")
+                is_closed = _all_periods_closed(
+                    session, cfg, property_id, resolved_from, resolved_to
+                )
+            else:
+                fy_start = date(resolved_from.year, 1, 1)
+                is_closed = False
+
+        prop = session.get(Property, property_id)
+        currency = prop.currency if prop is not None else "EUR"
+
+        cred = session.scalar(
+            select(OrgIntegrationCredential).where(
+                OrgIntegrationCredential.integration == "accounting",
+                OrgIntegrationCredential.provider == "datev_extf",
+            )
+        )
+        cred_consultant, cred_client = datev_extf.parse_datev_company_id(
+            cred.company_id if cred is not None else None
+        )
+        resolved_consultant = (
+            consultant_number.strip()
+            if consultant_number is not None and consultant_number.strip()
+            else cred_consultant
+        )
+        resolved_client = (
+            client_number.strip()
+            if client_number is not None and client_number.strip()
+            else cred_client
+        )
+
+        je_rows = session.scalars(
+            select(JournalEntry)
+            .where(
+                JournalEntry.property_id == property_id,
+                JournalEntry.business_date >= resolved_from,
+                JournalEntry.business_date <= resolved_to,
+            )
+            .order_by(JournalEntry.business_date.asc(), JournalEntry.entry_id.asc())
+        ).all()
+
+        entry_ids = [je.entry_id for je in je_rows]
+        lines_by_entry: dict[int, list[JournalLine]] = defaultdict(list)
+        if entry_ids:
+            jl_rows = session.scalars(
+                select(JournalLine)
+                .where(JournalLine.entry_id.in_(entry_ids))
+                .order_by(JournalLine.entry_id.asc(), JournalLine.line_id.asc())
+            ).all()
+            for jl in jl_rows:
+                lines_by_entry[jl.entry_id].append(jl)
+
+        accounts_by_code = {
+            acct.account_code: acct
+            for acct in session.scalars(select(GlAccount)).all()
+        }
+
+        export_entries: list[datev_extf.DatevJournalEntry] = []
+        for je in je_rows:
+            mapped_lines: list[datev_extf.DatevJournalLine] = []
+            for jl in lines_by_entry.get(je.entry_id, []):
+                acct = accounts_by_code.get(jl.account_code)
+                mapped_lines.append(
+                    datev_extf.DatevJournalLine(
+                        line_id=jl.line_id,
+                        account_code=jl.account_code,
+                        statutory_account_code=(
+                            acct.statutory_account_code if acct is not None else None
+                        ),
+                        tax_code=acct.tax_code if acct is not None else None,
+                        posting=cast(Literal["Debit", "Credit"], jl.posting),
+                        amount=Decimal(str(jl.amount)),
+                        memo=jl.memo,
+                    )
+                )
+            export_entries.append(
+                datev_extf.DatevJournalEntry(
+                    entry_id=je.entry_id,
+                    business_date=je.business_date,
+                    source_type=je.source_type,
+                    memo=je.memo,
+                    reversal_of=je.reversal_of,
+                    lines=tuple(mapped_lines),
+                )
+            )
+
+        csv_bytes, safe_filename = _run(
+            lambda: datev_extf.render_datev_extf(
+                export_entries,
+                property_id=property_id,
+                date_from=resolved_from,
+                date_to=resolved_to,
+                fiscal_year_start=fy_start,
+                currency=currency,
+                consultant_number=resolved_consultant,
+                client_number=resolved_client,
+                is_closed=is_closed,
+                period_label=period,
+            )
+        )
+
+    return Response(
+        content=csv_bytes,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{safe_filename}"'},
     )
