@@ -9,6 +9,7 @@ the 5th hour of work. B2 FLAGS violations; it does NOT price the premium — tha
 is the payroll provider's job (Pillar C). See the Pillar B design.
 """
 
+import calendar
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -20,7 +21,19 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from usali.apportion import apportion
-from usali.models import KioskDevice, Property, Punch, Timecard, TimecardAdjustment
+from usali.assignments import (
+    AmbiguousPrimaryError,
+    assignments_on,
+    primary_assignment_on,
+)
+from usali.models import (
+    KioskDevice,
+    PaySchedule,
+    Property,
+    Punch,
+    Timecard,
+    TimecardAdjustment,
+)
 from usali.photo_store import PhotoStore
 
 _LOG = logging.getLogger(__name__)
@@ -28,6 +41,10 @@ _LOG = logging.getLogger(__name__)
 _MEAL_REQUIRED_AFTER_MINUTES = 300  # 5 hours
 _MEAL_MINIMUM_MINUTES = 30
 _PERIOD_DAYS = 14
+
+PAY_FREQUENCIES: frozenset[str] = frozenset(
+    {"weekly", "biweekly", "semi_monthly", "monthly"}
+)
 
 
 @dataclass(frozen=True)
@@ -51,11 +68,79 @@ class DayResult:
     property_minutes: dict[str | None, int] = field(default_factory=dict)
 
 
-def period_for(business_date: date, anchor: date) -> tuple[date, date]:
-    """The deterministic biweekly period containing `business_date`."""
-    index = (business_date - anchor).days // _PERIOD_DAYS
-    start = anchor + timedelta(days=index * _PERIOD_DAYS)
-    return start, start + timedelta(days=_PERIOD_DAYS - 1)
+def period_for(
+    business_date: date, anchor: date, *, frequency: str = "biweekly"
+) -> tuple[date, date]:
+    """The deterministic pay period containing `business_date`.
+
+    Supports `"biweekly"` (14-day grid from `anchor`, default), `"weekly"`
+    (7-day grid from `anchor`), `"semi_monthly"` (`1st–15th` / `16th–end`),
+    and `"monthly"` (`1st–end`). Raises `ValueError` for unknown frequencies.
+    """
+    if frequency == "biweekly":
+        index = (business_date - anchor).days // _PERIOD_DAYS
+        start = anchor + timedelta(days=index * _PERIOD_DAYS)
+        return start, start + timedelta(days=_PERIOD_DAYS - 1)
+    if frequency == "weekly":
+        index = (business_date - anchor).days // 7
+        start = anchor + timedelta(days=index * 7)
+        return start, start + timedelta(days=6)
+    if frequency == "semi_monthly":
+        if business_date.day <= 15:
+            return business_date.replace(day=1), business_date.replace(day=15)
+        last_day = calendar.monthrange(business_date.year, business_date.month)[1]
+        return business_date.replace(day=16), business_date.replace(day=last_day)
+    if frequency == "monthly":
+        last_day = calendar.monthrange(business_date.year, business_date.month)[1]
+        return business_date.replace(day=1), business_date.replace(day=last_day)
+    raise ValueError(f"unsupported pay frequency: {frequency!r}")
+
+
+def resolve_employee_pay_schedule(
+    session: Session,
+    employee_id: int,
+    on_date: date,
+    *,
+    default_anchor: date,
+) -> tuple[str, date]:
+    """Resolve `(frequency, anchor)` from the employee's primary property's
+    `PaySchedule` on `on_date`, falling back to `("biweekly", default_anchor)`.
+
+    Uses `primary_assignment_on` (never unordered `property_ids_on`), falls back
+    to `assignments_on(..., active_only=False)` for `is_primary` so reopened
+    terminated cards still align with their historical schedule, and catches
+    `AmbiguousPrimaryError` so a kiosk punch never 500s under the wage rule.
+    """
+    try:
+        primary = primary_assignment_on(session, employee_id, on_date)
+    except AmbiguousPrimaryError:
+        _LOG.warning(
+            "ambiguous primary assignment for employee_id=%s on %s; "
+            "falling back to biweekly default pay schedule",
+            employee_id,
+            on_date.isoformat(),
+        )
+        return "biweekly", default_anchor
+
+    if primary is None:
+        primaries = [
+            a
+            for a in assignments_on(
+                session, employee_id, on_date, active_only=False
+            )
+            if a.is_primary
+        ]
+        if len(primaries) == 1:
+            primary = primaries[0]
+        else:
+            return "biweekly", default_anchor
+
+    schedule = session.execute(
+        select(PaySchedule).where(PaySchedule.property_id == primary.property_id)
+    ).scalar_one_or_none()
+    if schedule is None:
+        return "biweekly", default_anchor
+    return schedule.frequency, schedule.anchor
 
 
 # How long an open shift stays open. A forgotten clock_out must not lock the
@@ -281,7 +366,12 @@ def period_in_progress(
 
 
 def assemble_timecard(
-    session: Session, employee_id: int, in_period: date, *, anchor: date
+    session: Session,
+    employee_id: int,
+    in_period: date,
+    *,
+    anchor: date,
+    frequency: str | None = None,
 ) -> Timecard:
     """Get-or-create the employee's timecard for the period containing
     `in_period`, and link every punch in that window to it. Idempotent.
@@ -291,7 +381,15 @@ def assemble_timecard(
     acknowledgment gate and never promote. The punch stays recorded but
     unlinked — a MARKER the pay-run preflight names (H4) and reopen (H3)
     resolves by relinking under a fresh review."""
-    period_start, period_end = period_for(in_period, anchor)
+    if frequency is None:
+        resolved_frequency, resolved_anchor = resolve_employee_pay_schedule(
+            session, employee_id, in_period, default_anchor=anchor
+        )
+    else:
+        resolved_frequency, resolved_anchor = frequency, anchor
+    period_start, period_end = period_for(
+        in_period, resolved_anchor, frequency=resolved_frequency
+    )
     card = session.execute(
         select(Timecard).where(
             Timecard.employee_id == employee_id,

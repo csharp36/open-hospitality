@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import i18n from '../i18n'
 import { createAppRouter } from '../router'
 
 vi.mock('../api/client', async (importOriginal) => ({
@@ -451,5 +452,99 @@ describe('KioskPage', () => {
     expect(screen.queryByLabelText('Device token')).not.toBeInTheDocument()
     // PIN cleared after failed attempt, so Clock In is disabled again.
     expect(screen.getByRole('button', { name: 'Clock In' })).toBeDisabled()
+  })
+
+  // --- Phase 1A: 3-layer multilingual kiosk (pill > employee > property > en) ---
+
+  it('1-tap ES and FR language pills translate kiosk + roster labels without mutating global i18n', async () => {
+    localStorage.setItem('usali.kiosk.token', 'dev-tok')
+    vi.mocked(getKioskRoster).mockResolvedValue([
+      { employee_id: 7, full_name: 'Hank H', state: 'in' },
+      { employee_id: 8, full_name: 'Rosa R', state: 'on_break' },
+      { employee_id: 9, full_name: 'Cal C', state: 'out' },
+    ])
+    renderKiosk()
+
+    expect(await screen.findByText('On the clock')).toBeInTheDocument()
+    const langGroup = screen.getByRole('group', { name: 'Kiosk language' })
+    expect(within(langGroup).getByRole('button', { name: 'EN' })).toHaveAttribute('aria-pressed', 'true')
+
+    await userEvent.click(within(langGroup).getByRole('button', { name: 'ES' }))
+    expect(within(langGroup).getByRole('button', { name: 'ES' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('En turno')).toBeInTheDocument()
+    expect(screen.getByText('En almuerzo')).toBeInTheDocument()
+    expect(screen.getByText('Sin registrar entrada')).toBeInTheDocument()
+    expect(screen.getByText('2 en turno')).toBeInTheDocument()
+    // Global i18next instance is never mutated.
+    expect(i18n.language).toBe('en')
+
+    await userEvent.click(within(langGroup).getByRole('button', { name: 'FR' }))
+    expect(within(langGroup).getByRole('button', { name: 'FR' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('En service')).toBeInTheDocument()
+    expect(screen.getByText('En dîner')).toBeInTheDocument()
+    expect(screen.getByText('Hors service')).toBeInTheDocument()
+    expect(screen.getByText('2 en service')).toBeInTheDocument()
+    expect(i18n.language).toBe('en')
+  })
+
+  it('auto-switches to an employee preferred_locale (es-US) and resets back to idle default after punching', async () => {
+    localStorage.setItem('usali.kiosk.token', 'dev-tok')
+    vi.mocked(getKioskConfig).mockResolvedValue({
+      matching_enabled: false,
+      property_locale: 'en-US',
+    })
+    vi.mocked(getKioskRoster).mockResolvedValue([
+      { employee_id: 7, full_name: 'Maria M', state: 'out', preferred_locale: 'es-US' },
+    ])
+    renderKiosk()
+
+    // Idle screen starts in English (property default).
+    expect(await screen.findByText('Not clocked in')).toBeInTheDocument()
+
+    // Tapping Maria switches the kiosk UI to Spanish automatically.
+    await userEvent.click(screen.getByRole('button', { name: /Maria M/ }))
+    const clockInEs = await screen.findByRole('button', { name: 'Registrar entrada' })
+    expect(clockInEs).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Mi semana' })).toBeInTheDocument()
+    expect(i18n.language).toBe('en')
+
+    // Punching shows confirmation in Spanish and resets the idle wall back to English.
+    await userEvent.click(clockInEs)
+    expect(await screen.findByText(/Entrada registrada — Maria M/)).toBeInTheDocument()
+    expect(await screen.findByText('Not clocked in')).toBeInTheDocument()
+    expect(i18n.language).toBe('en')
+  })
+
+  it('idles in French when property_locale is fr-CA and resets manual override on Cancel', async () => {
+    localStorage.setItem('usali.kiosk.token', 'dev-tok')
+    vi.mocked(getKioskConfig).mockResolvedValue({
+      matching_enabled: false,
+      property_locale: 'fr-CA',
+      require_photo: false,
+      require_pin: true,
+    })
+    vi.mocked(getKioskRoster).mockResolvedValue([
+      { employee_id: 7, full_name: 'Jean Tremblay', state: 'out', preferred_locale: null },
+    ])
+    renderKiosk()
+
+    // Idle wall is in Quebec French.
+    expect(await screen.findByText('Hors service')).toBeInTheDocument()
+    expect(screen.getByText('0 en service')).toBeInTheDocument()
+    const langGroup = screen.getByRole('group', { name: 'Kiosk language' })
+    expect(within(langGroup).getByRole('button', { name: 'FR' })).toHaveAttribute('aria-pressed', 'true')
+
+    await userEvent.click(screen.getByRole('button', { name: /Jean Tremblay/ }))
+    expect(await screen.findByRole('button', { name: "Pointage d'entrée" })).toBeInTheDocument()
+    expect(screen.getByText('Entrez votre NIP de 4 à 6 chiffres')).toBeInTheDocument()
+
+    // Manual override to EN takes precedence over property_locale until Cancel resets to idle.
+    await userEvent.click(within(langGroup).getByRole('button', { name: 'EN' }))
+    expect(screen.getByRole('button', { name: 'Clock In' })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByText('Hors service')).toBeInTheDocument()
+    expect(within(langGroup).getByRole('button', { name: 'FR' })).toHaveAttribute('aria-pressed', 'true')
+    expect(i18n.language).toBe('en')
   })
 })

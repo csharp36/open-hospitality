@@ -378,4 +378,6 @@ def test_search_does_not_disclose_punch_state(db_engine, db_session, tmp_path):
     _punch(c, token, hisj, "clock_in")
 
     rows = c.get("/api/kiosk/search?q=Hank", headers=hdr).json()
-    assert rows and all(set(r) == {"employee_id", "full_name"} for r in rows)
+    assert rows and all(
+        set(r) == {"employee_id", "full_name", "preferred_locale"} for r in rows
+    )

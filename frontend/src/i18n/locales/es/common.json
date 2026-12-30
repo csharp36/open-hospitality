@@ -1,0 +1,15 @@
+{
+  "actions": {
+    "save": "Guardar",
+    "saving": "Guardando…",
+    "cancel": "Cancelar",
+    "back": "Volver",
+    "dismiss": "Cerrar",
+    "tryAgain": "Intentar de nuevo",
+    "signOut": "Cerrar sesión"
+  },
+  "status": {
+    "loading": "Cargando …",
+    "saved": "Guardado"
+  }
+}

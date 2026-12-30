@@ -731,10 +731,14 @@ def assemble_pay_run_entries(
     session: Session, property_id: str, in_period: date, *, anchor: date,
     provider_capabilities: ProviderCapabilities | None = None,
 ) -> PreflightReport:
-    period_start, period_end = period_for(in_period, anchor)
     schedule = session.execute(
         select(PaySchedule).where(PaySchedule.property_id == property_id)
     ).scalar_one_or_none()
+    period_start, period_end = (
+        period_for(in_period, schedule.anchor, frequency=schedule.frequency)
+        if schedule is not None
+        else period_for(in_period, anchor)
+    )
     check_date = (
         period_end + timedelta(days=schedule.check_date_offset_days)
         if schedule is not None else None

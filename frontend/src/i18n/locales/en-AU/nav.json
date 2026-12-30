@@ -1,0 +1,8 @@
+{
+  "items": {
+    "gl": "General Ledger",
+    "arap": "Payables & Receivables",
+    "schedule": "Weekly Roster",
+    "timecards": "Timesheets"
+  }
+}

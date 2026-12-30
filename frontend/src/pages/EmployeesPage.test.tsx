@@ -678,4 +678,34 @@ describe('EmployeesPage kiosk PIN & biometric opt-out', () => {
       expect(updateEmployee).toHaveBeenCalledWith(1, { biometric_opt_out: false }),
     )
   })
+
+  it('updates an employee preferred kiosk language outside EditModal', async () => {
+    vi.mocked(getEmployees)
+      .mockResolvedValueOnce([makeEmployee({ full_name: 'Gina M', preferred_locale: null })])
+      .mockResolvedValue([makeEmployee({ full_name: 'Gina M', preferred_locale: 'es-US' })])
+    vi.mocked(updateEmployee).mockResolvedValue(
+      makeEmployee({ full_name: 'Gina M', preferred_locale: 'es-US' }),
+    )
+
+    renderPage()
+    await screen.findByRole('table', { name: 'Employees' })
+
+    const select = screen.getByLabelText('Kiosk language for Gina M')
+    expect(select).toHaveValue('')
+
+    await userEvent.selectOptions(select, 'es-US')
+    await waitFor(() =>
+      expect(updateEmployee).toHaveBeenCalledWith(1, { preferred_locale: 'es-US' }),
+    )
+    await waitFor(() => expect(select).toHaveValue('es-US'))
+
+    vi.mocked(updateEmployee).mockClear()
+    vi.mocked(updateEmployee).mockResolvedValue(
+      makeEmployee({ full_name: 'Gina M', preferred_locale: null }),
+    )
+    await userEvent.selectOptions(select, '')
+    await waitFor(() =>
+      expect(updateEmployee).toHaveBeenCalledWith(1, { preferred_locale: null }),
+    )
+  })
 })

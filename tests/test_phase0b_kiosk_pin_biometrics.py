@@ -246,6 +246,7 @@ def test_pin_management_and_photo_free_pin_punch(db_engine, db_session, tmp_path
         "kiosk_auth_mode": "pin",
         "require_photo": False,
         "require_pin": True,
+        "property_locale": "de-DE",
     }
 
     # Punch before PIN configured -> 409

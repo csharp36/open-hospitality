@@ -454,7 +454,7 @@ def test_search_finds_by_substring_within_the_property_only(
     # Sam at the other hotel never appears.
     names = {r["full_name"] for r in rows}
     assert names == {"Maria Lopez", "Bob Marsh"}
-    assert all(set(r) == {"employee_id", "full_name"} for r in rows)
+    assert all(set(r) == {"employee_id", "full_name", "preferred_locale"} for r in rows)
 
 
 def test_search_treats_wildcards_literally(
@@ -510,6 +510,7 @@ def test_config_reports_matching_reality_per_device(
         "kiosk_auth_mode": "photo_audit",
         "require_photo": True,
         "require_pin": False,
+        "property_locale": "en-US",
     }
 
     monkeypatch.setenv("USALI_BIOMETRIC_MATCHING_ENABLED", "false")
@@ -519,6 +520,7 @@ def test_config_reports_matching_reality_per_device(
         "kiosk_auth_mode": "photo_audit",
         "require_photo": True,
         "require_pin": False,
+        "property_locale": "en-US",
     }
 
 
@@ -534,6 +536,7 @@ def test_config_is_false_in_an_unencoded_jurisdiction(
         "kiosk_auth_mode": "photo_audit",
         "require_photo": True,
         "require_pin": False,
+        "property_locale": "en-US",
     }
 
 

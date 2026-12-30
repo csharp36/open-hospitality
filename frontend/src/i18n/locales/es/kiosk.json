@@ -1,0 +1,70 @@
+{
+  "punches": {
+    "clock_in": {
+      "label": "Registrar entrada",
+      "done": "Entrada registrada"
+    },
+    "lunch_start": {
+      "label": "Iniciar almuerzo",
+      "done": "Almuerzo iniciado"
+    },
+    "lunch_end": {
+      "label": "Terminar almuerzo",
+      "done": "Almuerzo terminado"
+    },
+    "clock_out": {
+      "label": "Registrar salida",
+      "done": "Salida registrada"
+    }
+  },
+  "state": {
+    "in": "En turno",
+    "on_break": "En almuerzo",
+    "out": "Sin registrar entrada",
+    "checking": "Verificando …"
+  },
+  "onTheClockCount": "{{count}} en turno",
+  "miss": {
+    "no_match": "Sin coincidencia — busca tu nombre para registrar tu turno.",
+    "no_face": "No se detectó rostro — intenta de nuevo o busca tu nombre.",
+    "error": "El reconocimiento facial no está disponible — busca tu nombre para registrar tu turno."
+  },
+  "enroll": {
+    "locationName": "Nombre de la ubicación",
+    "locationPlaceholder": "Holiday Inn Express",
+    "deviceToken": "Token del dispositivo",
+    "submit": "Registrar este quiosco",
+    "cancel": "Cancelar",
+    "thisLocation": "Esta ubicación"
+  },
+  "whereWorking": "¿Dónde trabajas hoy?",
+  "addLocation": "Agregar una ubicación",
+  "switchLocation": "Cambiar ubicación",
+  "switchToDark": "Cambiar a modo oscuro",
+  "switchToLight": "Cambiar a modo claro",
+  "loadingRoster": "Cargando personal …",
+  "noOneAssigned": "Todavía no hay personal asignado a este hotel.",
+  "cameraPrompt": "Acércate a la cámara y toca — encontraremos tu tarjeta de tiempo.",
+  "tapToPunch": "Toca para registrar entrada o salida",
+  "looking": "Buscando …",
+  "searchNameLabel": "Busca tu nombre",
+  "searchNamePlaceholder": "Escribe al menos 3 letras de tu nombre",
+  "noOneFound": "No se encontró a nadie — revisa la ortografía.",
+  "tryAgain": "Intentar de nuevo",
+  "backToCamera": "Volver a la cámara",
+  "greeting": "Hola {{name}}",
+  "nothingToPunch": "No hay registros disponibles ahora — consulta con un gerente.",
+  "myWeek": "Mi semana",
+  "notMe": "No soy yo",
+  "cancel": "Cancelar",
+  "back": "Volver",
+  "loadingWeek": "Cargando semana …",
+  "noPublishedSchedule": "Todavía no hay horario publicado",
+  "weekOf": "{{name}} — semana del {{weekStart}}",
+  "pin": {
+    "enterPrompt": "Ingrese su PIN de 4–6 dígitos",
+    "digitsEntered": "{{count}} de 4–6 dígitos del PIN ingresados",
+    "backspace": "Borrar",
+    "reset": "Reiniciar PIN"
+  }
+}

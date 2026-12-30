@@ -1,0 +1,15 @@
+{
+  "actions": {
+    "save": "Enregistrer",
+    "saving": "Enregistrement…",
+    "cancel": "Annuler",
+    "back": "Retour",
+    "dismiss": "Fermer",
+    "tryAgain": "Réessayer",
+    "signOut": "Déconnexion"
+  },
+  "status": {
+    "loading": "Chargement …",
+    "saved": "Enregistré"
+  }
+}

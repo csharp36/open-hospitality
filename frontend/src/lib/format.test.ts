@@ -76,6 +76,43 @@ describe('i18n initialization', () => {
     expect(i18n.t('state.in', { ns: 'kiosk' })).toBe('On the clock')
     expect(i18n.t('actions.save', { ns: 'common' })).toBe('Save')
   })
+
+  it('resolves es, fr, en-GB, and en-AU bundles cleanly via getFixedT without changing default language', () => {
+    const tEsKiosk = i18n.getFixedT('es-US', 'kiosk')
+    expect(tEsKiosk('punches.clock_in.label')).toBe('Registrar entrada')
+    expect(tEsKiosk('punches.lunch_start.label')).toBe('Iniciar almuerzo')
+    expect(tEsKiosk('punches.lunch_end.label')).toBe('Terminar almuerzo')
+    expect(tEsKiosk('punches.clock_out.label')).toBe('Registrar salida')
+    expect(tEsKiosk('state.in')).toBe('En turno')
+    expect(tEsKiosk('pin.enterPrompt')).toBe('Ingrese su PIN de 4–6 dígitos')
+    expect(i18n.getFixedT('es', 'common')('actions.save')).toBe('Guardar')
+    expect(i18n.getFixedT('es', 'nav')('items.employees')).toBe('Empleados')
+
+    const tFrKiosk = i18n.getFixedT('fr-CA', 'kiosk')
+    expect(tFrKiosk('punches.clock_in.label')).toBe("Pointage d'entrée")
+    expect(tFrKiosk('punches.lunch_start.label')).toBe('Début du dîner')
+    expect(tFrKiosk('punches.lunch_end.label')).toBe('Fin du dîner')
+    expect(tFrKiosk('punches.clock_out.label')).toBe('Pointage de sortie')
+    expect(tFrKiosk('state.in')).toBe('En service')
+    expect(tFrKiosk('pin.enterPrompt')).toBe('Entrez votre NIP de 4 à 6 chiffres')
+    expect(i18n.getFixedT('fr', 'common')('actions.save')).toBe('Enregistrer')
+    expect(i18n.getFixedT('fr', 'nav')('items.employees')).toBe('Employés')
+
+    const tGbNav = i18n.getFixedT('en-GB', 'nav')
+    expect(tGbNav('items.gl')).toBe('Nominal Ledger')
+    expect(tGbNav('items.arap')).toBe('Debtors & Creditors')
+    expect(tGbNav('items.schedule')).toBe('Weekly Rota')
+    // Non-overridden keys fall back cleanly to base 'en'.
+    expect(tGbNav('items.sos')).toBe('SOS')
+
+    const tAuNav = i18n.getFixedT('en-AU', 'nav')
+    expect(tAuNav('items.arap')).toBe('Payables & Receivables')
+    expect(tAuNav('items.schedule')).toBe('Weekly Roster')
+    expect(tAuNav('items.sos')).toBe('SOS')
+
+    // Global active language remains 'en'.
+    expect(i18n.language).toBe('en')
+  })
 })
 
 describe('pct', () => {

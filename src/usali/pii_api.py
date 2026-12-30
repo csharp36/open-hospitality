@@ -31,6 +31,7 @@ from usali.models import (
 )
 from usali.opener import Opener
 from usali.pii_crypto import EnvelopeError, SealedEnvelope
+from usali.timecards import PAY_FREQUENCIES
 
 router = APIRouter(prefix="/api/payroll")
 
@@ -467,21 +468,40 @@ def put_pay_schedule(
 ) -> PayScheduleModel:
     """Payroll-Admin-only: set (get-or-create) a property's pay schedule, audited.
 
-    The anchor must align with the platform payroll grid (a whole number of
-    14-day periods from settings.payroll_period_anchor) — a misaligned anchor
-    would be dead config on a money path, silently diverging from every period
-    computation and producing confusing "no timecards" preflights."""
-    platform_anchor = get_settings().payroll_period_anchor
-    if (body.anchor - platform_anchor).days % 14 != 0:
+    Supports `weekly`, `biweekly`, `semi_monthly`, and `monthly`. Grid-based
+    frequencies (`biweekly` / `weekly`) must align with `settings.payroll_period_anchor`
+    (modulo 14 or 7 days); calendar-month frequencies (`semi_monthly` / `monthly`)
+    accept any valid date anchor."""
+    if body.frequency not in PAY_FREQUENCIES:
         raise HTTPException(
             status_code=422,
             detail=(
-                f"anchor {body.anchor.isoformat()} does not align with the "
-                f"platform payroll grid (anchored at "
-                f"{platform_anchor.isoformat()}, biweekly); per-property "
-                "grids are future work"
+                f"unsupported pay frequency {body.frequency!r}; "
+                f"must be one of: {', '.join(sorted(PAY_FREQUENCIES))}"
             ),
         )
+    platform_anchor = get_settings().payroll_period_anchor
+    if body.frequency == "biweekly":
+        if (body.anchor - platform_anchor).days % 14 != 0:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"anchor {body.anchor.isoformat()} does not align with the "
+                    f"platform payroll grid (anchored at "
+                    f"{platform_anchor.isoformat()}, biweekly); per-property "
+                    "grids are future work"
+                ),
+            )
+    elif body.frequency == "weekly":
+        if (body.anchor - platform_anchor).days % 7 != 0:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"anchor {body.anchor.isoformat()} does not align with the "
+                    f"platform payroll grid (anchored at "
+                    f"{platform_anchor.isoformat()}, weekly)"
+                ),
+            )
     with _session(request) as session:
         if session.get(Property, property_id) is None:
             raise HTTPException(status_code=404, detail="property not found")

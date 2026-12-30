@@ -85,6 +85,13 @@ const OPERATOR_ROLES: { value: string; label: string }[] = [
   { value: 'org_admin', label: 'Org Admin' },
 ]
 
+const KIOSK_LOCALE_OPTIONS: { value: string; label: string }[] = [
+  { value: '', label: 'Default' },
+  { value: 'en-US', label: 'English (en-US)' },
+  { value: 'es-US', label: 'Español (es-US)' },
+  { value: 'fr-CA', label: 'Français (fr-CA)' },
+]
+
 /** Titles a wire value for display. `pay_type` travels as 'hourly' | 'salary'
  *  and is written back untouched — only the reading of it is capitalised. */
 function titleCase(value: string): string {
@@ -345,6 +352,11 @@ export default function EmployeesPage() {
       void qc.invalidateQueries({ queryKey: ['face-template', v.id] })
     },
   })
+  const preferredLocale = useMutation({
+    mutationFn: (v: { id: number; locale: string | null }) =>
+      updateEmployee(v.id, { preferred_locale: v.locale }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['employees'] }),
+  })
 
   const inProperty = useMemo(
     () => (employees.data ?? []).filter((e) => property === undefined || e.property_id === property),
@@ -374,14 +386,17 @@ export default function EmployeesPage() {
   const selectedPinEmployee = employees.data?.find((e) => e.employee_id === selectedPin)
   const otShare = totals.hours === 0 ? 0 : (totals.ot / totals.hours) * 100
 
-  const actionsBusy = terminate.isPending || suspend.isPending || biometricOptOut.isPending
+  const actionsBusy =
+    terminate.isPending || suspend.isPending || biometricOptOut.isPending || preferredLocale.isPending
   const actionError = terminate.isError
     ? errorMessage(terminate.error)
     : suspend.isError
       ? errorMessage(suspend.error)
       : biometricOptOut.isError
         ? errorMessage(biometricOptOut.error)
-        : null
+        : preferredLocale.isError
+          ? errorMessage(preferredLocale.error)
+          : null
 
   return (
     <div className="flex flex-col gap-5">
@@ -527,6 +542,29 @@ export default function EmployeesPage() {
                 period={monthName(now, 'short')}
                 actions={(e) => (
                   <>
+                    <select
+                      aria-label={`Kiosk language for ${e.full_name}`}
+                      title="Preferred kiosk language"
+                      disabled={actionsBusy}
+                      value={e.preferred_locale ?? ''}
+                      onChange={(ev) =>
+                        preferredLocale.mutate({
+                          id: e.employee_id,
+                          locale: ev.target.value || null,
+                        })
+                      }
+                      className="h-8 rounded-control border border-line bg-surface px-2 text-xs text-ink focus:border-accent focus:outline-none disabled:opacity-50"
+                    >
+                      {KIOSK_LOCALE_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                      {e.preferred_locale &&
+                        !KIOSK_LOCALE_OPTIONS.some((opt) => opt.value === e.preferred_locale) && (
+                          <option value={e.preferred_locale}>{e.preferred_locale}</option>
+                        )}
+                    </select>
                     <IconButton
                       label={`Edit ${e.full_name}`}
                       icon={<PencilIcon width={17} height={17} />}

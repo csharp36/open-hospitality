@@ -505,6 +505,7 @@ def _verify_punch_photo(
 class KioskEmployeeModel(BaseModel):
     employee_id: int
     full_name: str
+    preferred_locale: str | None = None
 
 
 class KioskRosterEmployeeModel(KioskEmployeeModel):
@@ -599,6 +600,7 @@ def kiosk_roster(
             KioskRosterEmployeeModel(
                 employee_id=e.employee_id,
                 full_name=e.full_name,
+                preferred_locale=e.preferred_locale,
                 state=states.get(e.employee_id, "out"),
             )
             for e in employees
@@ -849,6 +851,7 @@ class KioskConfigModel(BaseModel):
     kiosk_auth_mode: str = "photo_audit"
     require_photo: bool = True
     require_pin: bool = False
+    property_locale: str = "en-US"
 
 
 class IdentifyResultModel(BaseModel):
@@ -861,6 +864,7 @@ class IdentifyResultModel(BaseModel):
     state: str
     employee_id: int | None = None
     full_name: str | None = None
+    preferred_locale: str | None = None
 
 
 _SEARCH_MIN_CHARS = 3
@@ -872,15 +876,17 @@ def kiosk_config(
     request: Request, device: KioskDevice = Depends(require_kiosk_device)
 ) -> KioskConfigModel:
     """Kiosk runtime configuration for THIS device: auth mode, photo/PIN
-    requirements, and whether face matching is effectively enabled."""
+    requirements, property locale, and whether face matching is effectively enabled."""
     with _device_session(request) as session:
         prop = session.get(Property, device.property_id)
         mode = prop.kiosk_auth_mode if prop is not None else "photo_audit"
+        prop_locale = prop.locale if prop is not None and prop.locale else "en-US"
         return KioskConfigModel(
             matching_enabled=_matching_available(session, device.property_id),
             kiosk_auth_mode=mode,
             require_photo=mode in ("photo_audit", "biometric_opt_in"),
             require_pin=mode == "pin",
+            property_locale=prop_locale,
         )
 
 
@@ -970,11 +976,14 @@ def kiosk_identify(
                 status_code=503, detail="face matching unavailable"
             ) from exc
         if result.state == "matched":
-            names = {e.employee_id: e.full_name for _, e in rows}
+            by_id = {e.employee_id: e for _, e in rows}
             assert result.employee_id is not None
+            matched = by_id[result.employee_id]
             return IdentifyResultModel(
-                state="matched", employee_id=result.employee_id,
-                full_name=names[result.employee_id],
+                state="matched",
+                employee_id=result.employee_id,
+                full_name=matched.full_name,
+                preferred_locale=matched.preferred_locale,
             )
         if result.state == "no_template":
             # A database fact, not a photo fact — collapsed (see model).
@@ -1018,6 +1027,10 @@ def kiosk_search(
             .limit(_SEARCH_CAP)
         ).scalars().all()
         return [
-            KioskEmployeeModel(employee_id=e.employee_id, full_name=e.full_name)
+            KioskEmployeeModel(
+                employee_id=e.employee_id,
+                full_name=e.full_name,
+                preferred_locale=e.preferred_locale,
+            )
             for e in employees
         ]

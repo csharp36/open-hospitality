@@ -695,6 +695,7 @@ export interface EnrolledKiosk {
 export interface KioskEmployee {
   employee_id: number
   full_name: string
+  preferred_locale?: string | null
 }
 
 /** A roster tile. `state` is on the ROSTER response only — search deliberately
@@ -749,6 +750,7 @@ export interface KioskConfig {
   kiosk_auth_mode?: KioskAuthMode
   require_photo?: boolean
   require_pin?: boolean
+  property_locale?: string
 }
 
 export interface KioskIdentifyResult {
@@ -758,6 +760,7 @@ export interface KioskIdentifyResult {
   state: 'matched' | 'no_match' | 'no_face'
   employee_id?: number | null
   full_name?: string | null
+  preferred_locale?: string | null
 }
 
 // F7: enrollment status for the Employees page — mirrors

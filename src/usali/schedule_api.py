@@ -68,7 +68,7 @@ from usali.schedule_projection import (
     shift_hours,
     shifts_overlap,
 )
-from usali.timecards import compute_timecard, period_for
+from usali.timecards import compute_timecard
 from usali.workforce import assignment_scope
 
 require_scheduler = require_grants(ORG_ADMIN, PROPERTY_GM)
@@ -732,9 +732,9 @@ def week_projection(
         context = [_as_scheduled(s) for s in adjacent_shifts]
 
         # Current-week merge: days strictly before `as_of` take punched hours
-        # from B2's merged timeline. The week sits on the payroll Monday grid,
-        # so ONE biweekly period contains it whole — period_for(week_start) is
-        # the card for every elapsed day.
+        # from B2's merged timeline. Range overlap handles weekly, biweekly,
+        # semi-monthly, and monthly periods (including schedule weeks that
+        # straddle a month or mid-month boundary).
         week_end = sched.week_start + timedelta(days=6)
         effective_as_of = as_of if as_of is not None else datetime.now(UTC).date()
         merged_through: date | None = None
@@ -742,30 +742,27 @@ def week_projection(
         if sched.week_start < effective_as_of <= week_end:
             merged_through = min(effective_as_of - timedelta(days=1), week_end)
             actual_hours = {}
-            period_start, _ = period_for(
-                sched.week_start, settings.payroll_period_anchor
-            )
             for employee_id in assigned_ids:
-                card = session.execute(
+                cards = session.execute(
                     select(Timecard).where(
                         Timecard.employee_id == employee_id,
-                        Timecard.period_start == period_start,
+                        Timecard.period_start <= week_end,
+                        Timecard.period_end >= sched.week_start,
                     )
-                ).scalar_one_or_none()
-                if card is None:
-                    continue  # zero punched — scheduled hours stand (see docstring)
-                for day in compute_timecard(session, card):
-                    # THE ZERO-PUNCH RULE: merge only days with ANY worked
-                    # minutes; an elapsed no-punch day keeps its scheduled
-                    # hours (mid-week absence of punches is "no data yet",
-                    # not "worked zero" — adherence reports the no-show).
-                    if (
-                        sched.week_start <= day.business_date < effective_as_of
-                        and day.worked_minutes > 0
-                    ):
-                        actual_hours.setdefault(employee_id, {})[
-                            day.business_date
-                        ] = (Decimal(day.worked_minutes) / 60).quantize(_HOURS)
+                ).scalars().all()
+                for card in cards:
+                    for day in compute_timecard(session, card):
+                        # THE ZERO-PUNCH RULE: merge only days with ANY worked
+                        # minutes; an elapsed no-punch day keeps its scheduled
+                        # hours (mid-week absence of punches is "no data yet",
+                        # not "worked zero" — adherence reports the no-show).
+                        if (
+                            sched.week_start <= day.business_date < effective_as_of
+                            and day.worked_minutes > 0
+                        ):
+                            actual_hours.setdefault(employee_id, {})[
+                                day.business_date
+                            ] = (Decimal(day.worked_minutes) / 60).quantize(_HOURS)
 
         # The schedule's property fixes the jurisdiction for this projection.
         sched_property = session.get(Property, sched.property_id)
@@ -1545,10 +1542,10 @@ def week_adherence(
             split[s.department_id] = split.get(s.department_id, Decimal("0")) + h
 
         # Punched: B2's merged timeline for EVERY property employee holding a
-        # timecard in the containing period (the week sits on the payroll
-        # Monday grid, so one biweekly card covers it whole) — an employee who
-        # was never scheduled this week still surfaces as unscheduled punches.
-        period_start, _ = period_for(sched.week_start, settings.payroll_period_anchor)
+        # timecard overlapping [week_start, week_end] (handles weekly, biweekly,
+        # semi-monthly, and monthly periods, including straddling weeks) — an
+        # employee who was never scheduled this week still surfaces as
+        # unscheduled punches.
         cards = session.execute(
             select(Timecard)
             .where(
@@ -1557,7 +1554,8 @@ def week_adherence(
                         session, sched.property_id, sched.week_start
                     )
                 ),
-                Timecard.period_start == period_start,
+                Timecard.period_start <= week_end,
+                Timecard.period_end >= sched.week_start,
             )
         ).scalars().all()
         emp_day_worked: dict[tuple[int, date], int] = {}  # minutes

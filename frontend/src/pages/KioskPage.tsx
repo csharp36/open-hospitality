@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import {
   ApiError, getKioskConfig, getKioskMyWeek, getKioskPunchState, getKioskRoster,
@@ -59,6 +60,36 @@ function isDeadDeviceTokenError(e: unknown): boolean {
 
 const PUNCH_TYPES: readonly PunchType[] = ['clock_in', 'lunch_start', 'lunch_end', 'clock_out']
 
+type KioskLang = 'en' | 'es' | 'fr'
+
+const KIOSK_LANGS: readonly { code: KioskLang; label: string; locale: string }[] = [
+  { code: 'en', label: 'EN', locale: 'en-US' },
+  { code: 'es', label: 'ES', locale: 'es-US' },
+  { code: 'fr', label: 'FR', locale: 'fr-CA' },
+]
+
+function localeToKioskLang(locale: string | null | undefined): KioskLang | null {
+  if (!locale) return null
+  const lower = locale.toLowerCase()
+  if (lower.startsWith('es')) return 'es'
+  if (lower.startsWith('fr')) return 'fr'
+  if (lower.startsWith('en')) return 'en'
+  return null
+}
+
+function kioskClockLocale(
+  manualLang: KioskLang | null,
+  employeeLocale: string | null | undefined,
+  propertyLocale: string | null | undefined,
+): string {
+  if (manualLang) {
+    return KIOSK_LANGS.find((l) => l.code === manualLang)?.locale ?? 'en-US'
+  }
+  if (employeeLocale && localeToKioskLang(employeeLocale)) return employeeLocale
+  if (propertyLocale && localeToKioskLang(propertyLocale)) return propertyLocale
+  return 'en-US'
+}
+
 // The kiosk runs full-screen on an iPad, so it asks for the system face
 // first: on iPadOS that resolves to SF Pro and the whole surface stops
 // looking like a web page in a browser. Scoped to this page only — the rest
@@ -74,7 +105,15 @@ const APPLE_FONT =
  * proof of life: a frozen clock is the first thing anyone notices about a
  * tablet that has quietly lost its connection.
  */
-function KioskClock({ ink, mutedInk }: { ink: string; mutedInk: string }) {
+function KioskClock({
+  ink,
+  mutedInk,
+  locale,
+}: {
+  ink: string
+  mutedInk: string
+  locale: string
+}) {
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 1000)
@@ -83,10 +122,10 @@ function KioskClock({ ink, mutedInk }: { ink: string; mutedInk: string }) {
   return (
     <div className="flex flex-col">
       <span className={`text-[3.25rem] font-semibold leading-none tracking-tight tabular-nums ${ink}`}>
-        {now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+        {now.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' })}
       </span>
       <span className={`mt-1.5 text-sm font-medium ${mutedInk}`}>
-        {now.toLocaleDateString([], {
+        {now.toLocaleDateString(locale, {
           weekday: 'long', month: 'long', day: 'numeric',
         })}
       </span>
@@ -243,13 +282,13 @@ const TILE_STATE = {
 } as const
 
 function RosterTile({
-  employee, onPick, theme,
+  employee, onPick, theme, t,
 }: {
   employee: KioskRosterEmployee
   onPick: () => void
   theme: KioskTheme
+  t: TFunction<'kiosk'>
 }) {
-  const { t } = useTranslation('kiosk')
   const palette = TILE_STATE[theme]
   const tone = palette[employee.state] ?? palette.out
   const on = employee.state !== 'out'
@@ -333,11 +372,16 @@ function Enroll({
 }
 
 export default function KioskPage() {
-  const { t } = useTranslation('kiosk')
+  const { i18n } = useTranslation('kiosk')
   const [enrollments, setEnrollments] = useState<Enrollment[]>(loadEnrollments)
   const [active, setActive] = useState<Enrollment | null>(null)
   const [adding, setAdding] = useState(false)
-  const [selected, setSelected] = useState<{ id: number; name: string } | null>(null)
+  const [selected, setSelected] = useState<{
+    id: number
+    name: string
+    preferredLocale?: string | null
+  } | null>(null)
+  const [manualLang, setManualLang] = useState<KioskLang | null>(null)
   // True when `selected` came from a face match — the confirm card greets and
   // offers "Not me"; a search-selected card is just the name.
   const [identified, setIdentified] = useState(false)
@@ -364,6 +408,19 @@ export default function KioskPage() {
     queryFn: () => getKioskConfig(current!.token),
     enabled: current !== null,
   })
+  // 3-layer kiosk locale model: 1-tap pill > selected employee > property default > 'en'.
+  // Uses getFixedT so kiosk language switches NEVER mutate global i18next state.
+  const kioskLang: KioskLang =
+    manualLang
+    ?? localeToKioskLang(selected?.preferredLocale)
+    ?? localeToKioskLang(config.data?.property_locale)
+    ?? 'en'
+  const t = i18n.getFixedT(kioskLang, 'kiosk')
+  const clockLocale = kioskClockLocale(
+    manualLang,
+    selected?.preferredLocale,
+    config.data?.property_locale,
+  )
   const matching = config.data?.matching_enabled === true
   const requirePhoto = config.data?.require_photo ?? true
   const requirePin = config.data?.require_pin ?? false
@@ -484,6 +541,7 @@ export default function KioskPage() {
     setQuery('')
     setPin('')
     setShowWeek(false)
+    setManualLang(null)
   }
 
   const identify = useMutation({
@@ -493,7 +551,11 @@ export default function KioskPage() {
     },
     onSuccess: (r) => {
       if (r.state === 'matched' && r.employee_id != null && r.full_name != null) {
-        setSelected({ id: r.employee_id, name: r.full_name })
+        setSelected({
+          id: r.employee_id,
+          name: r.full_name,
+          preferredLocale: r.preferred_locale ?? null,
+        })
         setIdentified(true)
       } else {
         setMissState(r.state)
@@ -635,12 +697,38 @@ export default function KioskPage() {
         }}
       >
         <div className="flex flex-col gap-2">
-          <KioskClock ink={chrome.ink} mutedInk={chrome.mutedInk} />
+          <KioskClock ink={chrome.ink} mutedInk={chrome.mutedInk} locale={clockLocale} />
           <h1 className={`text-sm font-medium uppercase tracking-[0.16em] ${chrome.mutedInk}`}>
             {current.label}
           </h1>
         </div>
         <div className="flex items-center gap-2.5">
+          <div
+            role="group"
+            aria-label="Kiosk language"
+            className={`inline-flex items-center rounded-full border p-0.5 backdrop-blur-xl ${chrome.chip}`}
+          >
+            {KIOSK_LANGS.map(({ code, label }) => {
+              const activeLang = kioskLang === code
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  aria-pressed={activeLang}
+                  onClick={() => setManualLang(code)}
+                  className={`rounded-full px-2.5 py-1.5 text-xs font-semibold tracking-wide transition-colors ${
+                    activeLang
+                      ? 'bg-accent text-accent-contrast shadow-sm'
+                      : darkSurface
+                        ? 'text-white/75 hover:text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {label}
+                </button>
+              )
+            })}
+          </div>
           {onShift !== null && (
             <span className={`rounded-full border px-4 py-2 text-sm font-medium backdrop-blur-xl ${chrome.chip}`}>
               {t('onTheClockCount', { count: onShift })}
@@ -698,10 +786,15 @@ export default function KioskPage() {
                   key={e.employee_id}
                   employee={e}
                   theme={theme}
+                  t={t}
                   onPick={() => {
                     punch.reset()
                     setPin('')
-                    setSelected({ id: e.employee_id, name: e.full_name })
+                    setSelected({
+                      id: e.employee_id,
+                      name: e.full_name,
+                      preferredLocale: e.preferred_locale ?? null,
+                    })
                   }}
                 />
               ))}
@@ -770,7 +863,14 @@ export default function KioskPage() {
             <div className="mt-3 flex max-h-64 flex-col gap-2 overflow-y-auto">
               {search.data?.map((e) => (
                 <button key={e.employee_id}
-                  onClick={() => { setSelected({ id: e.employee_id, name: e.full_name }); setIdentified(false) }}
+                  onClick={() => {
+                    setSelected({
+                      id: e.employee_id,
+                      name: e.full_name,
+                      preferredLocale: e.preferred_locale ?? null,
+                    })
+                    setIdentified(false)
+                  }}
                   className="rounded-card border border-line bg-surface p-4 text-left text-lg text-ink">
                   {e.full_name}
                 </button>

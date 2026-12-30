@@ -1,0 +1,70 @@
+{
+  "punches": {
+    "clock_in": {
+      "label": "Pointage d'entrée",
+      "done": "Entrée enregistrée"
+    },
+    "lunch_start": {
+      "label": "Début du dîner",
+      "done": "Dîner commencé"
+    },
+    "lunch_end": {
+      "label": "Fin du dîner",
+      "done": "Dîner terminé"
+    },
+    "clock_out": {
+      "label": "Pointage de sortie",
+      "done": "Sortie enregistrée"
+    }
+  },
+  "state": {
+    "in": "En service",
+    "on_break": "En dîner",
+    "out": "Hors service",
+    "checking": "Vérification …"
+  },
+  "onTheClockCount": "{{count}} en service",
+  "miss": {
+    "no_match": "Aucune correspondance — recherchez votre nom pour pointer.",
+    "no_face": "Aucun visage détecté — réessayez ou recherchez votre nom.",
+    "error": "La reconnaissance faciale est indisponible — recherchez votre nom pour pointer."
+  },
+  "enroll": {
+    "locationName": "Nom de l'établissement",
+    "locationPlaceholder": "Holiday Inn Express",
+    "deviceToken": "Jeton de l'appareil",
+    "submit": "Inscrire cette borne",
+    "cancel": "Annuler",
+    "thisLocation": "Cet établissement"
+  },
+  "whereWorking": "Où travaillez-vous aujourd'hui ?",
+  "addLocation": "Ajouter un établissement",
+  "switchLocation": "Changer d'établissement",
+  "switchToDark": "Passer au mode sombre",
+  "switchToLight": "Passer au mode clair",
+  "loadingRoster": "Chargement de l'équipe …",
+  "noOneAssigned": "Personne n'est encore assigné à cet établissement.",
+  "cameraPrompt": "Placez-vous devant la caméra et touchez — nous trouverons votre feuille de temps.",
+  "tapToPunch": "Touchez pour pointer l'entrée ou la sortie",
+  "looking": "Recherche …",
+  "searchNameLabel": "Rechercher votre nom",
+  "searchNamePlaceholder": "Saisissez au moins 3 lettres de votre nom",
+  "noOneFound": "Aucun résultat — vérifiez l'orthographe.",
+  "tryAgain": "Réessayer",
+  "backToCamera": "Retour à la caméra",
+  "greeting": "Bonjour {{name}}",
+  "nothingToPunch": "Aucun pointage disponible pour l'instant — voyez un gestionnaire.",
+  "myWeek": "Ma semaine",
+  "notMe": "Ce n'est pas moi",
+  "cancel": "Annuler",
+  "back": "Retour",
+  "loadingWeek": "Chargement de la semaine …",
+  "noPublishedSchedule": "Aucun horaire publié pour le moment",
+  "weekOf": "{{name}} — semaine du {{weekStart}}",
+  "pin": {
+    "enterPrompt": "Entrez votre NIP de 4 à 6 chiffres",
+    "digitsEntered": "{{count}} sur 4 à 6 chiffres du NIP saisis",
+    "backspace": "Effacer",
+    "reset": "Réinitialiser le NIP"
+  }
+}
