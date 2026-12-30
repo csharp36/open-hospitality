@@ -9,7 +9,7 @@ const facts = [
   },
   {
     heading: 'Guest PII is stripped at the ingestion boundary',
-    body: 'Night-audit uploads, emailed attachments, and direct Mews & Cloudbeds API syncs (stored with per-property encrypted credentials) are parsed and redacted at intake: payment card numbers are masked and guest-identity columns and in-house lists are discarded before storage.',
+    body: 'Night-audit uploads, emailed attachments, and direct Mews, Cloudbeds & Apaleo API syncs (stored with per-property encrypted credentials) are parsed and redacted at intake: payment card numbers are masked and guest-identity columns and in-house lists are discarded before storage.',
   },
   {
     heading: 'Properties and organizations are isolated in Postgres',
@@ -20,8 +20,8 @@ const facts = [
     body: 'Photo-free PIN and badge clock-in is built in and defaulted outside the US — compliant with EU GDPR, UK ICO, Illinois BIPA, Quebec Law 25, German BetrVG, and the Australian Privacy Act. Where optional face matching is enabled, inference runs 100% on our own CPU (ONNX) with AES-256-GCM encrypted embeddings, per-employee opt-out, and automatic deletion on separation.',
   },
   {
-    heading: 'Stateless AP bank batches & browser-sealed employee PII',
-    body: 'Employee tax IDs, regional bank details (8 deposit rails), and elections are HPKE-encrypted before leaving your browser and never stored in plaintext. AP vendor payment files (UK BACS CSV, AU Direct Entry .aba, CA CPA 005 EFT, and EU SEPA pain.001 XML) are generated statelessly on demand — zero vendor bank accounts are stored on our servers.',
+    heading: 'Read-only Open Banking, stateless AP batches & browser-sealed PII',
+    body: 'Bank feeds connect via read-only Open Banking aggregators (Plaid, Enable Banking, and TrueLayer) with zero stored bank logins. Employee tax IDs, regional bank details (8 deposit rails), and elections are HPKE-encrypted before leaving your browser and never stored in plaintext. AP vendor payment files (UK BACS CSV, AU Direct Entry .aba, CA CPA 005 EFT, and EU SEPA pain.001 XML) are generated statelessly on demand — zero vendor bank accounts are stored on our servers.',
   },
   {
     heading: 'Passwordless login & a real open-source exit',

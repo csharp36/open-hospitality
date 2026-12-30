@@ -424,12 +424,14 @@ def test_stripe_provider_multi_currency_price_tax_and_lpms():
 
 
 def test_billing_provider_from_settings_parses_json_safely_and_disabled_accepts_currency():
-    # Valid JSON + flags wired
+    # Valid JSON + flags wired (Pro + Core tiers)
     s_ok = Settings(
         billing_provider="stripe",
         stripe_secret_key="sk_live",
         stripe_price_id="price_usd",
         stripe_price_ids_by_currency='{"gbp": "price_gbp", "cad": "price_cad"}',
+        stripe_core_price_id="price_core_usd",
+        stripe_core_price_ids_by_currency='{"gbp": "price_core_gbp", "eur": "price_core_eur"}',
         stripe_automatic_tax_enabled=True,
         stripe_tax_id_collection_enabled=True,
         stripe_local_payment_methods_enabled=True,
@@ -437,6 +439,14 @@ def test_billing_provider_from_settings_parses_json_safely_and_disabled_accepts_
     prov = billing_provider_from_settings(s_ok)
     assert isinstance(prov, StripeBillingProvider)
     assert prov._price_ids_by_currency == {"GBP": "price_gbp", "CAD": "price_cad"}
+    assert prov._core_price_id == "price_core_usd"
+    assert prov._core_price_ids_by_currency == {
+        "GBP": "price_core_gbp",
+        "EUR": "price_core_eur",
+    }
+    assert prov.resolve_price_id("GBP", plan_code="core_per_property") == "price_core_gbp"
+    assert prov.resolve_price_id("CAD", plan_code="core_per_property") == "price_core_usd"
+    assert prov.resolve_price_id("GBP", plan_code="pro_per_property") == "price_gbp"
     assert prov._automatic_tax_enabled is True
     assert prov._tax_id_collection_enabled is True
     assert prov._local_payment_methods_enabled is True
@@ -447,12 +457,14 @@ def test_billing_provider_from_settings_parses_json_safely_and_disabled_accepts_
         stripe_secret_key="sk_live",
         stripe_price_id="price_usd",
         stripe_price_ids_by_currency="{not-json",
+        stripe_core_price_ids_by_currency="[not-an-object]",
     )
     prov_bad = billing_provider_from_settings(s_bad)
     assert isinstance(prov_bad, StripeBillingProvider)
     assert prov_bad._price_ids_by_currency == {}
+    assert prov_bad._core_price_ids_by_currency == {}
 
-    # DisabledBillingProvider accepts currency kwarg cleanly
+    # DisabledBillingProvider accepts currency & plan_code kwargs cleanly
     disabled = DisabledBillingProvider()
     with pytest.raises(BillingError, match="not configured"):
         disabled.create_checkout_session(
@@ -463,6 +475,7 @@ def test_billing_provider_from_settings_parses_json_safely_and_disabled_accepts_
             success_url="https://x",
             cancel_url="https://y",
             currency="GBP",
+            plan_code="core_per_property",
         )
 
 

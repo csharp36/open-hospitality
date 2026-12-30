@@ -23,18 +23,18 @@ export type FeaturedCopy = {
 export const FEATURED: FeaturedCopy[] = [
   {
     id: 'OH-22',
-    heading: 'Wave 2 direct PMS APIs',
-    blurb: 'Apaleo, Oracle OPERA Cloud (OHIP), and HotelKey API — expanding our live Mews and Cloudbeds direct connectors.',
+    heading: 'Enterprise direct PMS APIs',
+    blurb: 'Oracle OPERA Cloud (OHIP) and HotelKey API — expanding our live Mews, Cloudbeds, and Apaleo direct connectors.',
   },
   {
     id: 'OH-36',
-    heading: 'EU & AU/NZ Open Banking feeds',
-    blurb: 'Direct European PSD2 bank feeds plus Basiq (Australia CDR) and Akahu (New Zealand) alongside live multi-country Plaid.',
+    heading: 'AU & NZ Open Banking feeds',
+    blurb: 'Basiq (Australia CDR) and Akahu (New Zealand) bank feeds alongside live Plaid, Enable Banking (EU/DACH), and TrueLayer (UK/EU).',
   },
   {
-    id: 'OH-38',
-    heading: 'German (de) DACH localization',
-    blurb: 'Full German UI, time-clock kiosk, and login experience for DACH teams paired with our live DATEV EXTF export.',
+    id: 'OH-12',
+    heading: 'Weekly & monthly narrative archive',
+    blurb: 'Scheduled executive performance narratives and a carry-forward open-items register built on our live Morning Briefing engine.',
   },
   {
     id: 'OH-2',

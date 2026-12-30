@@ -23,6 +23,8 @@ from usali.config import Settings
 logger = logging.getLogger("usali.billing")
 
 BillingProviderName = Literal["none", "mock", "stripe"]
+BillingPlanCode = Literal["core_per_property", "pro_per_property"]
+DEFAULT_PLAN_CODE: BillingPlanCode = "pro_per_property"
 _WEBHOOK_TOLERANCE_SECONDS = 300
 
 REGIONAL_PAYMENT_METHOD_TYPES: dict[str, tuple[str, ...]] = {
@@ -76,6 +78,7 @@ class BillingProvider(Protocol):
         success_url: str,
         cancel_url: str,
         currency: str = "USD",
+        plan_code: str = DEFAULT_PLAN_CODE,
     ) -> CheckoutSessionResult: ...
 
     def create_portal_session(
@@ -169,6 +172,8 @@ class StripeBillingProvider:
         transport: httpx.BaseTransport | None = None,
         timeout: float = 15.0,
         price_ids_by_currency: dict[str, str] | None = None,
+        core_price_id: str = "",
+        core_price_ids_by_currency: dict[str, str] | None = None,
         automatic_tax_enabled: bool = False,
         tax_id_collection_enabled: bool = False,
         local_payment_methods_enabled: bool = False,
@@ -176,12 +181,18 @@ class StripeBillingProvider:
         self._secret_key = secret_key.strip()
         self._webhook_secret = webhook_secret.strip()
         self._price_id = price_id.strip()
+        self._core_price_id = core_price_id.strip()
         self._base_url = base_url.rstrip("/")
         self._transport = transport
         self._timeout = timeout
         self._price_ids_by_currency: dict[str, str] = {
             k.strip().upper(): v.strip()
             for k, v in (price_ids_by_currency or {}).items()
+            if k.strip() and v.strip()
+        }
+        self._core_price_ids_by_currency: dict[str, str] = {
+            k.strip().upper(): v.strip()
+            for k, v in (core_price_ids_by_currency or {}).items()
             if k.strip() and v.strip()
         }
         self._automatic_tax_enabled = automatic_tax_enabled
@@ -194,7 +205,29 @@ class StripeBillingProvider:
 
     @property
     def is_configured(self) -> bool:
-        return bool(self._secret_key and (self._price_id or self._price_ids_by_currency))
+        return bool(
+            self._secret_key
+            and (
+                self._price_id
+                or self._price_ids_by_currency
+                or self._core_price_id
+                or self._core_price_ids_by_currency
+            )
+        )
+
+    def resolve_price_id(
+        self, currency: str, *, plan_code: str = DEFAULT_PLAN_CODE
+    ) -> str:
+        cur = (currency or "USD").strip().upper()
+        norm_plan = (plan_code or DEFAULT_PLAN_CODE).strip()
+        if norm_plan == "core_per_property":
+            return (
+                self._core_price_ids_by_currency.get(cur)
+                or self._core_price_id
+                or self._price_ids_by_currency.get(cur)
+                or self._price_id
+            )
+        return self._price_ids_by_currency.get(cur) or self._price_id
 
     def _request(
         self, method: str, path: str, *, data: dict[str, str] | None = None
@@ -256,10 +289,12 @@ class StripeBillingProvider:
         success_url: str,
         cancel_url: str,
         currency: str = "USD",
+        plan_code: str = DEFAULT_PLAN_CODE,
     ) -> CheckoutSessionResult:
         norm_currency = (currency or "USD").strip().upper()
-        resolved_price_id = (
-            self._price_ids_by_currency.get(norm_currency) or self._price_id
+        effective_plan_code = (plan_code or DEFAULT_PLAN_CODE).strip() or DEFAULT_PLAN_CODE
+        resolved_price_id = self.resolve_price_id(
+            norm_currency, plan_code=effective_plan_code
         )
         if not resolved_price_id:
             raise BillingError("Stripe price_id is not configured")
@@ -272,7 +307,9 @@ class StripeBillingProvider:
             "payment_method_collection": "always",
             "allow_promotion_codes": "true",
             "subscription_data[metadata][org_id]": str(org_id),
+            "subscription_data[metadata][plan_code]": effective_plan_code,
             "metadata[org_id]": str(org_id),
+            "metadata[plan_code]": effective_plan_code,
             "client_reference_id": str(org_id),
             "success_url": success_url,
             "cancel_url": cancel_url,
@@ -390,6 +427,7 @@ class LocalMockBillingProvider:
         success_url: str,
         cancel_url: str,
         currency: str = "USD",
+        plan_code: str = DEFAULT_PLAN_CODE,
     ) -> CheckoutSessionResult:
         self._checkout_counter += 1
         session_id = f"cs_mock_{org_id}_{self._checkout_counter}"
@@ -404,6 +442,8 @@ class LocalMockBillingProvider:
                 "success_url": success_url,
                 "cancel_url": cancel_url,
                 "currency": (currency or "USD").strip().upper(),
+                "plan_code": (plan_code or DEFAULT_PLAN_CODE).strip()
+                or DEFAULT_PLAN_CODE,
             }
         )
         return CheckoutSessionResult(
@@ -452,6 +492,7 @@ class DisabledBillingProvider:
         success_url: str,
         cancel_url: str,
         currency: str = "USD",
+        plan_code: str = DEFAULT_PLAN_CODE,
     ) -> CheckoutSessionResult:
         raise BillingError("billing is not configured")
 
@@ -469,21 +510,19 @@ class DisabledBillingProvider:
         raise BillingError("billing is not configured")
 
 
-def _parse_price_ids_by_currency(raw: str) -> dict[str, str]:
+def _parse_price_ids_by_currency(
+    raw: str, *, setting_name: str = "USALI_STRIPE_PRICE_IDS_BY_CURRENCY"
+) -> dict[str, str]:
     text_val = (raw or "").strip()
     if not text_val:
         return {}
     try:
         parsed = json.loads(text_val)
     except json.JSONDecodeError:
-        logger.warning(
-            "Ignoring malformed USALI_STRIPE_PRICE_IDS_BY_CURRENCY JSON"
-        )
+        logger.warning("Ignoring malformed %s JSON", setting_name)
         return {}
     if not isinstance(parsed, dict):
-        logger.warning(
-            "Ignoring non-object USALI_STRIPE_PRICE_IDS_BY_CURRENCY JSON"
-        )
+        logger.warning("Ignoring non-object %s JSON", setting_name)
         return {}
     out: dict[str, str] = {}
     for k, v in parsed.items():
@@ -500,7 +539,13 @@ def billing_provider_from_settings(settings: Settings) -> BillingProvider:
             price_id=settings.stripe_price_id,
             base_url=settings.stripe_base_url,
             price_ids_by_currency=_parse_price_ids_by_currency(
-                settings.stripe_price_ids_by_currency
+                settings.stripe_price_ids_by_currency,
+                setting_name="USALI_STRIPE_PRICE_IDS_BY_CURRENCY",
+            ),
+            core_price_id=settings.stripe_core_price_id,
+            core_price_ids_by_currency=_parse_price_ids_by_currency(
+                settings.stripe_core_price_ids_by_currency,
+                setting_name="USALI_STRIPE_CORE_PRICE_IDS_BY_CURRENCY",
             ),
             automatic_tax_enabled=settings.stripe_automatic_tax_enabled,
             tax_id_collection_enabled=settings.stripe_tax_id_collection_enabled,

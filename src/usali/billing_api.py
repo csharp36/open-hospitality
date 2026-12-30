@@ -15,7 +15,7 @@ import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -26,11 +26,13 @@ from usali.auth import (
     require_grants,
 )
 from usali.billing_provider import (
+    DEFAULT_PLAN_CODE,
     BillingError,
+    BillingPlanCode,
     BillingProvider,
     BillingProviderName,
 )
-from usali.config import get_settings
+from usali.config import Settings, get_settings
 from usali.models import AuditEvent, Organization, OrgSubscription, Property
 from usali.tenancy import OrgBoundSessionFactory, SessionFactory
 
@@ -71,6 +73,15 @@ def _provider(request: Request) -> BillingProvider:
     return provider
 
 
+class BillingPlanInfo(BaseModel):
+    plan_code: str
+    name: str
+    price_display: str
+    badge: str | None = None
+    summary: str
+    features: list[str]
+
+
 class BillingStatusResponse(BaseModel):
     configured: bool
     provider: BillingProviderName
@@ -86,6 +97,13 @@ class BillingStatusResponse(BaseModel):
     cancel_at_period_end: bool
     has_customer: bool
     has_subscription: bool
+    available_plans: list[BillingPlanInfo]
+
+
+class CheckoutRequestBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    plan_code: BillingPlanCode = DEFAULT_PLAN_CODE
 
 
 class CheckoutResponse(BaseModel):
@@ -95,6 +113,51 @@ class CheckoutResponse(BaseModel):
 
 class PortalResponse(BaseModel):
     portal_url: str
+
+
+def _available_plans(settings: Settings) -> list[BillingPlanInfo]:
+    return [
+        BillingPlanInfo(
+            plan_code="core_per_property",
+            name="Core Reporting",
+            price_display=settings.billing_core_price_display,
+            badge=None,
+            summary=(
+                "Automated night-audit intake, USALI-12 operating statements, "
+                "STR comp-set benchmarking, and lender-ready packets."
+            ),
+            features=[
+                "Emailed night-audit intake & archive",
+                "USALI-12 operating statements & KPIs",
+                "STR comp-set benchmarking",
+                "Missing-file alerts & lender packets",
+            ],
+        ),
+        BillingPlanInfo(
+            plan_code="pro_per_property",
+            name="Full Back-Office (Pro)",
+            price_display=settings.billing_price_display,
+            badge="Recommended",
+            summary=(
+                "Direct cloud PMS APIs, double-entry USALI GL, open banking "
+                "reconciliation, AP/AR, kiosk payroll, and AI Copilot."
+            ),
+            features=[
+                "Everything in Core Reporting",
+                "Direct Mews, Cloudbeds & Apaleo PMS APIs",
+                "Double-entry USALI GL + QuickBooks, Xero & DATEV EXTF",
+                "Open Banking reconciliation (Plaid, Enable Banking, TrueLayer)",
+                "AP/AR, international bank batches & multilingual PIN/biometric kiosk",
+                "Ask AI Copilot & multi-property portfolio roll-up",
+            ],
+        ),
+    ]
+
+
+def _price_display_for_plan(settings: Settings, plan_code: str) -> str:
+    if plan_code == "core_per_property":
+        return settings.billing_core_price_display
+    return settings.billing_price_display
 
 
 def _as_billing_status(raw: str | None) -> BillingStatusName:
@@ -135,13 +198,14 @@ def get_billing_status(request: Request) -> BillingStatusResponse:
         )
         status_val = _as_billing_status(sub.status if sub is not None else None)
         currency = sub.currency if sub is not None else _primary_org_currency(session)
+        plan_code = sub.plan_code if sub is not None else DEFAULT_PLAN_CODE
         return BillingStatusResponse(
             configured=provider.is_configured,
             provider=provider.provider_name,
             status=status_val,
-            plan_code=sub.plan_code if sub is not None else "standard_per_property",
+            plan_code=plan_code,
             currency=currency,
-            price_display=settings.billing_price_display,
+            price_display=_price_display_for_plan(settings, plan_code),
             trial_days=settings.billing_trial_days,
             property_count=property_count,
             property_seats=(
@@ -162,12 +226,14 @@ def get_billing_status(request: Request) -> BillingStatusResponse:
             ),
             has_customer=bool(sub is not None and sub.stripe_customer_id),
             has_subscription=bool(sub is not None and sub.stripe_subscription_id),
+            available_plans=_available_plans(settings),
         )
 
 
 @router.post("/checkout")
 def start_checkout(
     request: Request,
+    body: CheckoutRequestBody | None = None,
     principal: Principal = Depends(require_billing_admin),
 ) -> CheckoutResponse:
     provider = _provider(request)
@@ -176,6 +242,9 @@ def start_checkout(
 
     settings = get_settings()
     base = str(request.app.state.public_base_url).rstrip("/")
+    selected_plan: BillingPlanCode = (
+        body.plan_code if body is not None else DEFAULT_PLAN_CODE
+    )
 
     with _session(request) as session:
         org = session.execute(select(Organization)).scalar_one()
@@ -187,7 +256,7 @@ def start_checkout(
         sub = session.execute(select(OrgSubscription)).scalar_one_or_none()
         if sub is None:
             sub = OrgSubscription(
-                plan_code="standard_per_property",
+                plan_code=selected_plan,
                 currency=currency,
                 status="incomplete",
                 property_seats=seats,
@@ -215,10 +284,12 @@ def start_checkout(
                 success_url=f"{base}/billing?checkout=success",
                 cancel_url=f"{base}/billing?checkout=canceled",
                 currency=currency,
+                plan_code=selected_plan,
             )
         except BillingError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from None
 
+        sub.plan_code = selected_plan
         sub.currency = currency
         sub.property_seats = seats
         sub.updated_at = datetime.now(UTC)
@@ -365,6 +436,56 @@ def _normalize_status(raw: Any) -> str:
     return "incomplete"
 
 
+def _parse_plan_code(raw: Any) -> BillingPlanCode | None:
+    if not isinstance(raw, str):
+        return None
+    val = raw.strip()
+    if val == "core_per_property":
+        return "core_per_property"
+    if val == "pro_per_property":
+        return "pro_per_property"
+    return None
+
+
+def _extract_plan_code_from_object(obj: dict[str, Any]) -> BillingPlanCode | None:
+    metadata = obj.get("metadata")
+    if isinstance(metadata, dict):
+        parsed = _parse_plan_code(metadata.get("plan_code"))
+        if parsed is not None:
+            return parsed
+
+    sub_details = obj.get("subscription_details")
+    if isinstance(sub_details, dict):
+        sub_meta = sub_details.get("metadata")
+        if isinstance(sub_meta, dict):
+            parsed = _parse_plan_code(sub_meta.get("plan_code"))
+            if parsed is not None:
+                return parsed
+
+    parent = obj.get("parent")
+    if isinstance(parent, dict):
+        parent_sub = parent.get("subscription_details")
+        if isinstance(parent_sub, dict):
+            parent_meta = parent_sub.get("metadata")
+            if isinstance(parent_meta, dict):
+                parsed = _parse_plan_code(parent_meta.get("plan_code"))
+                if parsed is not None:
+                    return parsed
+
+    lines = obj.get("lines")
+    if isinstance(lines, dict):
+        line_data = lines.get("data")
+        if isinstance(line_data, list):
+            for item in line_data:
+                if isinstance(item, dict):
+                    item_meta = item.get("metadata")
+                    if isinstance(item_meta, dict):
+                        parsed = _parse_plan_code(item_meta.get("plan_code"))
+                        if parsed is not None:
+                            return parsed
+    return None
+
+
 def _extract_quantity(obj: dict[str, Any]) -> int | None:
     items = obj.get("items")
     if isinstance(items, dict):
@@ -431,6 +552,8 @@ async def stripe_webhook(request: Request) -> dict[str, bool]:
         )
         return {"received": True}
 
+    webhook_plan_code = _extract_plan_code_from_object(data_obj)
+
     org_factory = OrgBoundSessionFactory(base_factory, org_id)
     now = datetime.now(UTC)
     with org_factory() as session:
@@ -438,7 +561,7 @@ async def stripe_webhook(request: Request) -> dict[str, bool]:
         if sub is None:
             sub = OrgSubscription(
                 org_id=org_id,
-                plan_code="standard_per_property",
+                plan_code=webhook_plan_code or DEFAULT_PLAN_CODE,
                 status="incomplete",
                 property_seats=1,
             )
@@ -460,6 +583,8 @@ async def stripe_webhook(request: Request) -> dict[str, bool]:
             )
             return {"received": True}
 
+        if webhook_plan_code is not None:
+            sub.plan_code = webhook_plan_code
         if customer_id:
             sub.stripe_customer_id = customer_id
         if subscription_id:

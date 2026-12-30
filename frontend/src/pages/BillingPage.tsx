@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 
@@ -7,7 +8,11 @@ import {
   getBillingStatus,
   getMe,
 } from '../api/client'
-import type { BillingSubscriptionStatus } from '../api/types'
+import type {
+  BillingPlanCode,
+  BillingPlanInfo,
+  BillingSubscriptionStatus,
+} from '../api/types'
 import { Badge, Card, PageHeader, sectionHeadClass, type BadgeTone } from '../components/ui'
 import { errorMessage } from '../lib/errors'
 import { hasRole } from '../lib/roles'
@@ -25,10 +30,45 @@ const STATUS_BADGE: Record<BillingSubscriptionStatus, { label: string; tone: Bad
   incomplete: { label: 'Incomplete', tone: 'warn' },
 }
 
+const DEFAULT_PLANS: BillingPlanInfo[] = [
+  {
+    plan_code: 'core_per_property',
+    name: 'Core Reporting',
+    price_display: '$49 / property / month',
+    badge: null,
+    summary: 'Automated night-audit ingestion, USALI operating statements, and accounting exports.',
+    features: [
+      'USALI Summary Operating Statement & KPIs',
+      'Automated night-audit email inbox & PMS parsers',
+      'QuickBooks Online journal exports & CPA monthly pack',
+      'Multi-property portfolio rollups & STR benchmarks',
+    ],
+  },
+  {
+    plan_code: 'pro_per_property',
+    name: 'Full Back-Office (Pro)',
+    price_display: '$149 / property / month',
+    badge: 'Recommended',
+    summary: 'Everything in Core plus hotel-native accounting, banking, labor, and AI copilot.',
+    features: [
+      'Everything in Core Reporting',
+      'AP bills, AR direct billing & bank feed reconciliation',
+      'Time-clock kiosk, scheduling, timecards & payroll runs',
+      'Budgets, GOP bridge, alerts & AI financial copilot',
+    ],
+  },
+]
+
+function toBillingPlanCode(planCode: string): BillingPlanCode {
+  return planCode === 'core_per_property' ? 'core_per_property' : 'pro_per_property'
+}
+
 export default function BillingPage() {
   const { checkout } = route.useSearch()
   const { fmtDate } = usePropertyFormat()
   const formatDate = (iso: string | null): string => (iso ? fmtDate(iso) : '—')
+
+  const [userSelectedPlan, setUserSelectedPlan] = useState<BillingPlanCode | null>(null)
 
   const meQuery = useQuery({ queryKey: ['me'], queryFn: getMe })
   const billingQuery = useQuery({
@@ -37,7 +77,7 @@ export default function BillingPage() {
   })
 
   const checkoutMutation = useMutation({
-    mutationFn: createBillingCheckout,
+    mutationFn: (planCode: BillingPlanCode) => createBillingCheckout(planCode),
     onSuccess: (res) => {
       window.location.assign(res.checkout_url)
     },
@@ -60,6 +100,16 @@ export default function BillingPage() {
       billing.status === 'canceled' ||
       billing.status === 'not_started')
 
+  const defaultPlan: BillingPlanCode =
+    billing?.plan_code === 'core_per_property' ? 'core_per_property' : 'pro_per_property'
+  const selectedPlan: BillingPlanCode = userSelectedPlan ?? defaultPlan
+
+  const availablePlans =
+    billing?.available_plans && billing.available_plans.length > 0
+      ? billing.available_plans
+      : DEFAULT_PLANS
+
+  const canSelectPlan = canStartCheckout && billing !== undefined && billing.configured && isOrgAdmin
   const statusMeta = billing ? STATUS_BADGE[billing.status] : null
 
   return (
@@ -172,6 +222,113 @@ export default function BillingPage() {
               </div>
             </div>
 
+            <section
+              aria-label={canStartCheckout ? 'Choose Your Plan' : 'Available Plans'}
+              className="mt-5 border-t border-line pt-4"
+            >
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <p className={sectionHeadClass}>
+                    {canStartCheckout ? 'Choose Your Plan' : 'Available Plans'}
+                  </p>
+                  <p className="mt-1 text-xs text-ink-muted">
+                    {canSelectPlan
+                      ? 'Select the Hosted Cloud tier for your organization. Billed per active property after your free trial.'
+                      : 'Compare Hosted Cloud tiers. Changes to an active subscription can be managed in the Stripe Billing Portal.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
+                {availablePlans.map((plan) => {
+                  const planCode = toBillingPlanCode(plan.plan_code)
+                  const isSelected = canSelectPlan && selectedPlan === planCode
+                  const isCurrent =
+                    !canStartCheckout &&
+                    billing.has_subscription &&
+                    billing.plan_code === plan.plan_code
+
+                  const cardBody = (
+                    <>
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-base font-semibold text-ink">{plan.name}</h3>
+                            {plan.badge && <Badge tone="info">{plan.badge}</Badge>}
+                            {isCurrent && <Badge tone="neutral">Current plan</Badge>}
+                          </div>
+                          <p className="mt-1 text-base font-semibold tabular-nums text-ink">
+                            {plan.price_display}
+                          </p>
+                        </div>
+
+                        {canSelectPlan && (
+                          <span
+                            aria-hidden="true"
+                            className={`mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                              isSelected
+                                ? 'border-accent bg-accent'
+                                : 'border-line-strong bg-surface-raised'
+                            }`}
+                          >
+                            {isSelected && (
+                              <span className="h-1.5 w-1.5 rounded-full bg-accent-contrast" />
+                            )}
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="mt-2 text-xs leading-relaxed text-ink-muted">{plan.summary}</p>
+
+                      {plan.features.length > 0 && (
+                        <ul className="mt-3 space-y-1.5 text-xs text-ink">
+                          {plan.features.map((feature) => (
+                            <li key={feature} className="flex items-start gap-2">
+                              <span aria-hidden="true" className="mt-0.5 text-accent">
+                                ✓
+                              </span>
+                              <span>{feature}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </>
+                  )
+
+                  if (canSelectPlan) {
+                    return (
+                      <button
+                        key={plan.plan_code}
+                        type="button"
+                        aria-label={`${plan.name} — ${plan.price_display}`}
+                        aria-pressed={isSelected}
+                        disabled={checkoutMutation.isPending || portalMutation.isPending}
+                        onClick={() => setUserSelectedPlan(planCode)}
+                        className={`flex flex-col rounded-card border p-4 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-accent disabled:opacity-50 ${
+                          isSelected
+                            ? 'border-accent bg-surface ring-1 ring-accent'
+                            : 'border-line bg-surface hover:border-line-strong'
+                        }`}
+                      >
+                        {cardBody}
+                      </button>
+                    )
+                  }
+
+                  return (
+                    <div
+                      key={plan.plan_code}
+                      className={`flex flex-col rounded-card border p-4 ${
+                        isCurrent ? 'border-accent bg-surface' : 'border-line bg-surface'
+                      }`}
+                    >
+                      {cardBody}
+                    </div>
+                  )
+                })}
+              </div>
+            </section>
+
             <div
               role="note"
               className="mt-4 rounded-control border border-line bg-surface-sunken px-3.5 py-3 text-xs leading-relaxed text-ink-muted"
@@ -198,7 +355,7 @@ export default function BillingPage() {
                     <button
                       type="button"
                       disabled={checkoutMutation.isPending || portalMutation.isPending}
-                      onClick={() => checkoutMutation.mutate()}
+                      onClick={() => checkoutMutation.mutate(selectedPlan)}
                       className="rounded-control bg-accent px-4 py-2 text-sm font-semibold text-accent-contrast transition-opacity hover:opacity-95 disabled:opacity-50"
                     >
                       {checkoutMutation.isPending

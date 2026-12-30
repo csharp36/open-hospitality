@@ -169,7 +169,9 @@ def test_stripe_provider_rest_calls_over_mock_transport():
     assert checkout_form["allow_promotion_codes"] == ["true"]
     assert checkout_form["subscription_data[trial_period_days]"] == ["30"]
     assert checkout_form["subscription_data[metadata][org_id]"] == ["7"]
+    assert checkout_form["subscription_data[metadata][plan_code]"] == ["pro_per_property"]
     assert checkout_form["metadata[org_id]"] == ["7"]
+    assert checkout_form["metadata[plan_code]"] == ["pro_per_property"]
     assert checkout_form["client_reference_id"] == ["7"]
 
     # Subscription quantity update must pass item id + new seat quantity.
@@ -177,6 +179,77 @@ def test_stripe_provider_rest_calls_over_mock_transport():
     assert sub_update_form["items[0][id]"] == ["si_item_7"]
     assert sub_update_form["items[0][quantity]"] == ["4"]
     assert sub_update_form["proration_behavior"] == ["create_prorations"]
+
+
+def test_stripe_provider_resolve_price_id_core_vs_pro_and_fallbacks():
+    recorded_forms: list[dict[str, list[str]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        form = parse_qs(request.content.decode("utf-8")) if request.content else {}
+        recorded_forms.append(form)
+        return httpx.Response(
+            200,
+            json={
+                "id": f"cs_tier_{len(recorded_forms)}",
+                "url": f"https://checkout.stripe.com/c/pay/cs_tier_{len(recorded_forms)}",
+            },
+        )
+
+    provider = StripeBillingProvider(
+        secret_key="sk_test_key",
+        webhook_secret="whsec_test",
+        price_id="price_pro_usd",
+        price_ids_by_currency={"EUR": "price_pro_eur", "GBP": "price_pro_gbp"},
+        core_price_id="price_core_usd",
+        core_price_ids_by_currency={"EUR": "price_core_eur"},
+        transport=httpx.MockTransport(handler),
+    )
+
+    # Core tier resolves per-currency core price -> core default price
+    assert provider.resolve_price_id("EUR", plan_code="core_per_property") == "price_core_eur"
+    assert provider.resolve_price_id("eur", plan_code="core_per_property") == "price_core_eur"
+    assert provider.resolve_price_id("GBP", plan_code="core_per_property") == "price_core_usd"
+    assert provider.resolve_price_id("USD", plan_code="core_per_property") == "price_core_usd"
+
+    # Pro & legacy standard_per_property resolve per-currency Pro price -> Pro default
+    assert provider.resolve_price_id("EUR", plan_code="pro_per_property") == "price_pro_eur"
+    assert provider.resolve_price_id("GBP", plan_code="pro_per_property") == "price_pro_gbp"
+    assert provider.resolve_price_id("CAD", plan_code="pro_per_property") == "price_pro_usd"
+    assert provider.resolve_price_id("EUR", plan_code="standard_per_property") == "price_pro_eur"
+
+    # Backwards-compatible fallback: when no core prices are configured, Core falls back
+    # to the per-currency Pro price and then the default Pro price.
+    single_price_provider = StripeBillingProvider(
+        secret_key="sk_test_key",
+        webhook_secret="whsec_test",
+        price_id="price_single_usd",
+        price_ids_by_currency={"GBP": "price_single_gbp"},
+        transport=httpx.MockTransport(handler),
+    )
+    assert (
+        single_price_provider.resolve_price_id("GBP", plan_code="core_per_property")
+        == "price_single_gbp"
+    )
+    assert (
+        single_price_provider.resolve_price_id("USD", plan_code="core_per_property")
+        == "price_single_usd"
+    )
+
+    # Checkout session passes resolved Core price + plan_code metadata
+    provider.create_checkout_session(
+        customer_id="cus_1",
+        org_id=9,
+        quantity=2,
+        trial_days=30,
+        success_url="https://app.mandati.ai/billing?checkout=success",
+        cancel_url="https://app.mandati.ai/billing?checkout=canceled",
+        currency="EUR",
+        plan_code="core_per_property",
+    )
+    core_form = recorded_forms[-1]
+    assert core_form["line_items[0][price]"] == ["price_core_eur"]
+    assert core_form["metadata[plan_code]"] == ["core_per_property"]
+    assert core_form["subscription_data[metadata][plan_code]"] == ["core_per_property"]
 
 
 def test_stripe_provider_surfaces_api_errors():
@@ -263,10 +336,20 @@ def test_billing_status_disabled_vs_configured(db_engine, db_session, tmp_path):
     assert body["configured"] is False
     assert body["provider"] == "none"
     assert body["status"] == "not_started"
+    assert body["plan_code"] == "pro_per_property"
+    assert body["price_display"] == "$149 / property / month"
     assert body["property_count"] == 1
     assert body["property_seats"] == 1
     assert body["has_customer"] is False
     assert body["has_subscription"] is False
+    plans = {p["plan_code"]: p for p in body["available_plans"]}
+    assert set(plans) == {"core_per_property", "pro_per_property"}
+    assert plans["core_per_property"]["name"] == "Core Reporting"
+    assert plans["core_per_property"]["price_display"] == "$49 / property / month"
+    assert plans["core_per_property"]["badge"] is None
+    assert plans["pro_per_property"]["name"] == "Full Back-Office (Pro)"
+    assert plans["pro_per_property"]["price_display"] == "$149 / property / month"
+    assert plans["pro_per_property"]["badge"] == "Recommended"
 
     # Checkout / portal refuse 503 when disabled.
     assert disabled_client.post("/api/billing/checkout", headers=headers).status_code == 503
@@ -429,6 +512,128 @@ def test_checkout_portal_rbac_and_webhook_lifecycle(db_engine, db_session, tmp_p
         "billing_webhook_invoice.payment_failed",
         "billing_webhook_customer.subscription.deleted",
     ]
+
+
+def test_two_tier_checkout_status_and_webhook_plan_persistence(
+    db_engine, db_session, tmp_path
+):
+    _setup_org(db_session)
+    verifier, mint = make_authkit()
+    provider = LocalMockBillingProvider(webhook_secret="whsec_tiers")
+    client = _make_client(db_engine, tmp_path, verifier, billing_provider=provider)
+    admin_hdrs = _headers(mint, db_session, role="org_admin", sub="tier-admin")
+
+    # 1. Pre-checkout status exposes both tiers and defaults to Pro ($149)
+    st0 = client.get("/api/billing/status", headers=admin_hdrs).json()
+    assert st0["plan_code"] == "pro_per_property"
+    assert st0["price_display"] == "$149 / property / month"
+    assert [p["plan_code"] for p in st0["available_plans"]] == [
+        "core_per_property",
+        "pro_per_property",
+    ]
+    assert st0["available_plans"][0]["price_display"] == "$49 / property / month"
+    assert st0["available_plans"][1]["price_display"] == "$149 / property / month"
+
+    # 2. Empty-body checkout defaults to pro_per_property
+    r_empty = client.post("/api/billing/checkout", headers=admin_hdrs)
+    assert r_empty.status_code == 200, r_empty.text
+    assert provider.checkout_sessions[-1]["plan_code"] == "pro_per_property"
+    st_pro = client.get("/api/billing/status", headers=admin_hdrs).json()
+    assert st_pro["plan_code"] == "pro_per_property"
+    assert st_pro["price_display"] == "$149 / property / month"
+
+    # 3. Checkout with core_per_property persists Core and updates price_display
+    r_core = client.post(
+        "/api/billing/checkout",
+        headers=admin_hdrs,
+        json={"plan_code": "core_per_property"},
+    )
+    assert r_core.status_code == 200, r_core.text
+    assert provider.checkout_sessions[-1]["plan_code"] == "core_per_property"
+    st_core = client.get("/api/billing/status", headers=admin_hdrs).json()
+    assert st_core["plan_code"] == "core_per_property"
+    assert st_core["price_display"] == "$49 / property / month"
+
+    # 4. Checkout with pro_per_property switches back to Pro
+    r_pro = client.post(
+        "/api/billing/checkout",
+        headers=admin_hdrs,
+        json={"plan_code": "pro_per_property"},
+    )
+    assert r_pro.status_code == 200, r_pro.text
+    assert provider.checkout_sessions[-1]["plan_code"] == "pro_per_property"
+    assert (
+        client.get("/api/billing/status", headers=admin_hdrs).json()["price_display"]
+        == "$149 / property / month"
+    )
+
+    # 5. Invalid plan_code or extra fields rejected with 422
+    assert (
+        client.post(
+            "/api/billing/checkout",
+            headers=admin_hdrs,
+            json={"plan_code": "enterprise_custom"},
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/billing/checkout",
+            headers=admin_hdrs,
+            json={"plan_code": "core_per_property", "unexpected": True},
+        ).status_code
+        == 422
+    )
+
+    # 6. Webhook persists known plan_code from metadata and ignores unknown values
+    def send_wh(event: dict[str, object]) -> None:
+        raw = json.dumps(event).encode("utf-8")
+        sig = sign_stripe_payload(raw, provider.webhook_secret)
+        resp = client.post(
+            "/api/billing/webhook",
+            content=raw,
+            headers={"Stripe-Signature": sig, "Content-Type": "application/json"},
+        )
+        assert resp.status_code == 200, resp.text
+
+    send_wh(
+        {
+            "id": "evt_tier_1",
+            "type": "customer.subscription.updated",
+            "data": {
+                "object": {
+                    "id": "sub_tier_1",
+                    "customer": "cus_mock_1",
+                    "status": "active",
+                    "metadata": {"org_id": "1", "plan_code": "core_per_property"},
+                    "items": {"data": [{"quantity": 1}]},
+                }
+            },
+        }
+    )
+    st_after = client.get("/api/billing/status", headers=admin_hdrs).json()
+    assert st_after["plan_code"] == "core_per_property"
+    assert st_after["price_display"] == "$49 / property / month"
+
+    send_wh(
+        {
+            "id": "evt_tier_2",
+            "type": "customer.subscription.updated",
+            "data": {
+                "object": {
+                    "id": "sub_tier_1",
+                    "customer": "cus_mock_1",
+                    "status": "active",
+                    "metadata": {"org_id": "1", "plan_code": "unknown_plan"},
+                    "items": {"data": [{"quantity": 1}]},
+                }
+            },
+        }
+    )
+    assert (
+        client.get("/api/billing/status", headers=admin_hdrs).json()["plan_code"]
+        == "core_per_property"
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -51,8 +51,8 @@ function makeBillingStatus(overrides: Partial<BillingStatus> = {}): BillingStatu
     configured: true,
     provider: 'stripe',
     status: 'not_started',
-    plan_code: 'standard_monthly',
-    price_display: '$39 / property / month',
+    plan_code: 'pro_per_property',
+    price_display: '$149 / property / month',
     trial_days: 30,
     property_count: 2,
     property_seats: 2,
@@ -61,6 +61,30 @@ function makeBillingStatus(overrides: Partial<BillingStatus> = {}): BillingStatu
     cancel_at_period_end: false,
     has_customer: false,
     has_subscription: false,
+    available_plans: [
+      {
+        plan_code: 'core_per_property',
+        name: 'Core Reporting',
+        price_display: '$49 / property / month',
+        badge: null,
+        summary: 'Automated night-audit ingestion, USALI operating statements, and accounting exports.',
+        features: [
+          'USALI Summary Operating Statement & KPIs',
+          'Automated night-audit email inbox & PMS parsers',
+        ],
+      },
+      {
+        plan_code: 'pro_per_property',
+        name: 'Full Back-Office (Pro)',
+        price_display: '$149 / property / month',
+        badge: 'Recommended',
+        summary: 'Everything in Core plus hotel-native accounting, banking, labor, and AI copilot.',
+        features: [
+          'Everything in Core Reporting',
+          'AP bills, AR direct billing & bank feed reconciliation',
+        ],
+      },
+    ],
     ...overrides,
   }
 }
@@ -115,7 +139,7 @@ describe('BillingPage', () => {
     renderBillingRoute()
 
     expect(await screen.findByText('Not Started')).toBeInTheDocument()
-    expect(screen.getAllByText('$39 / property / month').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('$149 / property / month').length).toBeGreaterThan(0)
     expect(screen.getByText('3 active / 3 billed')).toBeInTheDocument()
     expect(
       screen.getByText(/Open Hospitality never stores card numbers/i),
@@ -125,6 +149,7 @@ describe('BillingPage', () => {
     fireEvent.click(startBtn)
 
     await waitFor(() => expect(createBillingCheckout).toHaveBeenCalledOnce())
+    expect(createBillingCheckout).toHaveBeenCalledWith('pro_per_property')
     await waitFor(() =>
       expect(assign).toHaveBeenCalledWith('https://checkout.stripe.com/c/pay/cs_test_999'),
     )
@@ -306,5 +331,89 @@ describe('BillingPage', () => {
 
     expect(await screen.findByText('Active')).toBeInTheDocument()
     expect(screen.queryByText('USD')).not.toBeInTheDocument()
+  })
+
+  it('renders both Core Reporting and Full Back-Office (Pro) tiers', async () => {
+    vi.mocked(getBillingStatus).mockResolvedValue(
+      makeBillingStatus({
+        status: 'not_started',
+        available_plans: undefined,
+      }),
+    )
+
+    renderBillingRoute()
+
+    expect(await screen.findByText('Core Reporting')).toBeInTheDocument()
+    expect(screen.getByText('$49 / property / month')).toBeInTheDocument()
+    expect(screen.getByText('Full Back-Office (Pro)')).toBeInTheDocument()
+    expect(screen.getAllByText('$149 / property / month').length).toBeGreaterThan(0)
+    expect(screen.getByText('Recommended')).toBeInTheDocument()
+  })
+
+  it('defaults checkout to pro_per_property and submits core_per_property when Core is selected', async () => {
+    vi.mocked(getBillingStatus).mockResolvedValue(
+      makeBillingStatus({
+        status: 'not_started',
+        has_customer: false,
+        has_subscription: false,
+      }),
+    )
+    vi.mocked(createBillingCheckout).mockResolvedValue({
+      checkout_url: 'https://checkout.stripe.com/c/pay/cs_test_core',
+      session_id: 'cs_test_core',
+    })
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+
+    renderBillingRoute()
+
+    const coreBtn = await screen.findByRole('button', { name: /Core Reporting/i })
+    const proBtn = screen.getByRole('button', { name: /Full Back-Office \(Pro\)/i })
+    expect(proBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(coreBtn).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(coreBtn)
+    expect(coreBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(proBtn).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add card & start 30-day free trial' }))
+
+    await waitFor(() =>
+      expect(createBillingCheckout).toHaveBeenCalledWith('core_per_property'),
+    )
+    await waitFor(() =>
+      expect(assign).toHaveBeenCalledWith('https://checkout.stripe.com/c/pay/cs_test_core'),
+    )
+  })
+
+  it('initializes selected plan from billing.plan_code when core_per_property', async () => {
+    vi.mocked(getBillingStatus).mockResolvedValue(
+      makeBillingStatus({
+        status: 'canceled',
+        plan_code: 'core_per_property',
+        price_display: '$49 / property / month',
+        has_customer: true,
+        has_subscription: false,
+      }),
+    )
+    vi.mocked(createBillingCheckout).mockResolvedValue({
+      checkout_url: 'https://checkout.stripe.com/c/pay/cs_test_core_re',
+      session_id: 'cs_test_core_re',
+    })
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+
+    renderBillingRoute()
+
+    const coreBtn = await screen.findByRole('button', { name: /Core Reporting/i })
+    const proBtn = screen.getByRole('button', { name: /Full Back-Office \(Pro\)/i })
+    expect(coreBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(proBtn).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add card & start 30-day free trial' }))
+
+    await waitFor(() =>
+      expect(createBillingCheckout).toHaveBeenCalledWith('core_per_property'),
+    )
   })
 })

@@ -6,15 +6,15 @@ const pillars = [
   },
   {
     name: 'Direct Cloud PMS & Emailed Intake',
-    body: 'Connect Mews (Connector API) and Cloudbeds (OAuth 2.0) directly for encrypted, on-demand night-audit sync straight into USALI facts and GL — or email PDF/XML packs from OPERA, AutoClerk, choiceADVANTAGE, and HotelKey with boundary PII redaction and missing-file alerts.',
+    body: 'Connect Mews (Connector API), Cloudbeds (OAuth 2.0), and Apaleo (headless OAuth 2.0) directly for encrypted, on-demand night-audit sync straight into USALI facts and GL — or email PDF/XML packs from OPERA, AutoClerk, choiceADVANTAGE, and HotelKey with boundary PII redaction and missing-file alerts.',
   },
   {
     name: '3-Way Reconciliation & AP Bank Batches',
-    body: 'Reconcile PMS night audits, multi-country Plaid bank feeds (US/CA/UK/EU), and your ledger before close. Export stateless, zero-license vendor payment files for UK BACS CSV, Australia Direct Entry (.aba), Canada CPA 005 EFT, and EU SEPA pain.001 XML — with zero vendor bank storage.',
+    body: 'Reconcile PMS night audits, Open Banking feeds — Plaid (US/CA/UK/EU), Enable Banking (EU/DACH PSD2), and TrueLayer (UK/EU) — and your ledger before close. Export stateless, zero-license vendor payment files for UK BACS CSV, Australia Direct Entry (.aba), Canada CPA 005 EFT, and EU SEPA pain.001 XML — with zero vendor bank storage.',
   },
   {
     name: 'Multilingual, Privacy-First Time Clock',
-    body: 'iPad kiosk with 1-tap EN | ES | FR language switching (US Spanish & Quebec French), en-GB/en-AU terminology, per-employee locale, weekly/biweekly/semi-monthly/monthly pay schedules, and photo-free PIN/badge defaults compliant with GDPR, UK ICO, BIPA, Quebec Law 25, and the Australian Privacy Act.',
+    body: 'iPad kiosk with 1-tap EN | ES | FR | DE language switching (US Spanish, Quebec French & German DACH), en-GB/en-AU terminology, per-employee locale, weekly/biweekly/semi-monthly/monthly pay schedules, and photo-free PIN/badge defaults compliant with GDPR, UK ICO, BIPA, Quebec Law 25, German BetrVG, and the Australian Privacy Act.',
   },
   {
     name: 'Grounded AI Copilot & Anomaly Radar',
@@ -29,7 +29,7 @@ const pillars = [
 const integrations = [
   {
     group: 'PMS Connectors',
-    items: 'Mews (API) · Cloudbeds (API) · OPERA (PDF/XML) · HotelKey · AutoClerk · choiceADVANTAGE',
+    items: 'Mews (API) · Cloudbeds (API) · Apaleo (API) · OPERA (PDF/XML) · HotelKey · AutoClerk · choiceADVANTAGE',
   },
   {
     group: 'Accounting & Statutory',
@@ -37,11 +37,11 @@ const integrations = [
   },
   {
     group: 'Banking & Zero-License AP',
-    items: 'Plaid (US/CA/UK/EU) · UK BACS CSV · AU Direct Entry (.aba) · CA CPA 005 EFT · EU SEPA pain.001',
+    items: 'Plaid (US/CA/UK/EU) · Enable Banking (EU/DACH) · TrueLayer (UK/EU) · UK BACS CSV · AU Direct Entry (.aba) · CA CPA 005 EFT · EU SEPA pain.001',
   },
   {
     group: 'Kiosk & Regional Compliance',
-    items: 'EN | ES | FR Kiosk & Auth · en-GB / en-AU · GDPR · UK ICO · BIPA · Quebec Law 25 · AU Privacy Act',
+    items: 'EN | ES | FR | DE Kiosk & Auth · en-GB / en-AU · GDPR · UK ICO · BIPA · Quebec Law 25 · DE BetrVG · AU Privacy Act',
   },
 ]
 ---
@@ -49,7 +49,7 @@ const integrations = [
   <h2 class="text-center font-display text-3xl">What it runs today</h2>
   <p class="mx-auto mt-3 max-w-[64ch] text-center text-brand-ink-muted">
     Every capability below is shipped and live in production — backed by a double-entry
-    ledger, passwordless Email OTP &amp; Passkey login (EN/ES/FR), and row-level tenant
+    ledger, passwordless Email OTP &amp; Passkey login (EN/ES/FR/DE), and row-level tenant
     isolation.
   </p>
   <div class="mx-auto mt-10 grid max-w-5xl gap-4 sm:grid-cols-2 lg:grid-cols-3">

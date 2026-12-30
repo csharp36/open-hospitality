@@ -272,13 +272,14 @@ roadmap:
     title: Direct PMS integrations
     summary: >
       Pull data directly from a property management system rather than
-      ingesting an exported report. Mews (Connector API) and Cloudbeds
-      (OAuth 2.0 REST API) are live with per-property encrypted connections and
-      on-demand night-audit sync straight into USALI facts, GL posting, and the
-      audit archive. Wave 2 targets: Apaleo, Oracle OPERA Cloud via OHIP, and
-      HotelKey (API and event stream). Distinct from OH-2 (file-based report
-      shapes) and OH-31 (file-based HotelKey).
-    status: in-progress  # 2026-12-30; Phase 1C shipped Mews Connector API & Cloudbeds OAuth 2.0 REST API; Wave 2 targets Apaleo, Oracle OPERA Cloud (OHIP), and HotelKey API remain
+      ingesting an exported report. Mews (Connector API), Cloudbeds
+      (OAuth 2.0 REST API), and Apaleo (headless OAuth 2.0 REST API) are live
+      with per-property encrypted connections and on-demand night-audit sync
+      straight into USALI facts, GL posting, and the audit archive. Remaining
+      enterprise targets: Oracle OPERA Cloud via OHIP and HotelKey (API and
+      event stream). Distinct from OH-2 (file-based report shapes) and OH-31
+      (file-based HotelKey).
+    status: in-progress  # 2026-12-30; Phase 1C shipped Mews & Cloudbeds; Phase 2A shipped Apaleo headless OAuth 2.0 API; Oracle OPERA Cloud (OHIP) & HotelKey API remain
     tags: [ingestion, pms, integrations]
 
   - id: OH-23
@@ -410,13 +411,13 @@ roadmap:
   - id: OH-36
     title: International open banking & payment rails
     summary: >
-      Multi-country Plaid (US/CA/UK/EU), multi-currency Stripe subscription
+      Multi-country Plaid (US/CA/UK/EU), Enable Banking (EU/DACH PSD2), and
+      TrueLayer (UK/EU) Open Banking feeds, multi-currency Stripe subscription
       billing, 8 regional employee deposit rails, and stateless zero-license AP
       bank batch exporters (UK BACS CSV, Australia Direct Entry .aba, Canada
-      CPA 005 EFT, and EU SEPA pain.001.001.03 XML) are live. Wave 2 expands
-      bank feeds to European PSD2 Open Banking aggregators, Basiq (Australia
-      CDR), and Akahu (New Zealand).
-    status: in-progress  # 2026-12-30; Phase 0D (Plaid US/CA/UK/EU, multi-currency Stripe, 8 deposit rails) & Phase 1B (UK BACS, AU ABA, CA CPA 005, SEPA pain.001 AP batches) shipped; Wave 2 EU Open Banking, Basiq (AU), & Akahu (NZ) remain
+      CPA 005 EFT, and EU SEPA pain.001.001.03 XML) are live. Remaining regional
+      bank feeds: Basiq (Australia CDR) and Akahu (New Zealand).
+    status: in-progress  # 2026-12-30; Phase 0D (Plaid US/CA/UK/EU, multi-currency Stripe, 8 deposit rails), Phase 1B (BACS/ABA/CPA 005/SEPA pain.001), & Phase 2A (Enable Banking EU/DACH PSD2 & TrueLayer UK/EU) shipped; Basiq (AU CDR) & Akahu (NZ) remain
     tags: [banking, payments, billing, international]
 
   - id: OH-37
@@ -433,10 +434,9 @@ roadmap:
   - id: OH-38
     title: German (de) DACH & European localization pack
     summary: >
-      Full German (de-DE / de-AT / de-CH) web UI, time-clock kiosk, and
-      Keycloak authentication localization paired with SKR03/SKR04
-      Steuerberater workflows and local European holiday/pay rules, extending
-      the shipped EN/ES/FR multilingual foundation and DATEV EXTF Category 21
-      export.
-    status: planned  # Wave 2 DACH rollout on top of shipped Phase 1A i18n & Phase 1B DATEV EXTF
+      Full German (de-DE / de-AT / de-CH) web UI, 1-tap EN | ES | FR | DE
+      time-clock kiosk, and Keycloak authentication localization paired with
+      SKR03/SKR04 Steuerberater workflows, extending the shipped multilingual
+      foundation and DATEV EXTF Category 21 export.
+    status: shipped  # 2026-12-30; Phase 2A shipped full German (de-DE / de-AT / de-CH) web UI, 1-tap EN|ES|FR|DE kiosk, & Keycloak de login paired with DATEV EXTF Cat 21
     tags: [i18n, kiosk, international, dach]

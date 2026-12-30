@@ -2527,6 +2527,17 @@ export type BillingSubscriptionStatus =
   | 'past_due'
   | 'canceled'
 
+export type BillingPlanCode = 'core_per_property' | 'pro_per_property'
+
+export interface BillingPlanInfo {
+  plan_code: string
+  name: string
+  price_display: string
+  badge?: string | null
+  summary: string
+  features: string[]
+}
+
 export type BillingStatus = {
   configured: boolean
   provider: 'none' | 'mock' | 'stripe'
@@ -2542,6 +2553,7 @@ export type BillingStatus = {
   cancel_at_period_end: boolean
   has_customer: boolean
   has_subscription: boolean
+  available_plans?: BillingPlanInfo[]
 }
 
 export type BillingCheckoutResponse = {

@@ -27,6 +27,7 @@ import type {
   BankSyncResponse,
   BankTransaction,
   BillingCheckoutResponse,
+  BillingPlanCode,
   BillingPortalResponse,
   BillingStatus,
   BudgetVarianceResponse,
@@ -2235,10 +2236,15 @@ export function getBillingStatus(): Promise<BillingStatus> {
   return getJson('/api/billing/status')
 }
 
-export async function createBillingCheckout(): Promise<BillingCheckoutResponse> {
+export async function createBillingCheckout(
+  planCode?: BillingPlanCode,
+): Promise<BillingCheckoutResponse> {
   const res = await fetch('/api/billing/checkout', {
     method: 'POST',
-    headers: await authHeaders(),
+    headers: await authHeaders(
+      planCode ? { 'Content-Type': 'application/json' } : undefined,
+    ),
+    ...(planCode ? { body: JSON.stringify({ plan_code: planCode }) } : {}),
   })
   if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
   if (!res.ok) await raiseApiError(res)

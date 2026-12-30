@@ -4,41 +4,82 @@ import { TRY_URL } from '../lib/site'
 ---
 <Base
   title="Pricing — Open Hospitality"
-  description="The Apache-2.0 open core is free forever. Hosted Cloud is $39 per property per month with a 30-day free trial and no lock-in."
+  description="The Apache-2.0 open core is free forever. Hosted Cloud starts at $49/property/mo (Core Reporting) or $149/property/mo (Full Back-Office Pro) with a 30-day free trial and $0 setup fees."
 >
-  <section class="mx-auto max-w-3xl px-6 py-20">
+  <section class="mx-auto max-w-5xl px-6 py-20">
     <h1 class="font-display text-4xl">Simple, transparent pricing</h1>
-    <p class="mt-6 text-brand-ink-muted">
+    <p class="mt-6 max-w-3xl text-brand-ink-muted">
       Run the full Apache-2.0 engine yourself for free, or let us host, back up, and
-      upgrade it for a flat per-property fee — with zero surprise setup charges or
-      long-term lock-in.
+      upgrade it for a flat per-property fee — with a 30-day free trial, $0 setup fees,
+      and zero long-term lock-in.
     </p>
 
-    <div class="mt-12 grid gap-6 sm:grid-cols-2">
-      <div class="rounded-lg border border-brand-line bg-brand-surface p-6">
+    <div class="mt-12 grid gap-6 sm:grid-cols-3">
+      <div class="flex flex-col rounded-lg border border-brand-line bg-brand-surface p-6">
         <p class="text-xs font-semibold uppercase tracking-widest text-brand-ink-muted">Self-Hosted</p>
-        <h2 class="mt-2 font-display text-3xl">$0 <span class="text-base font-sans font-normal text-brand-ink-muted">forever</span></h2>
+        <h2 class="mt-2 font-display text-3xl">
+          $0 <span class="font-sans text-base font-normal text-brand-ink-muted">forever</span>
+        </h2>
         <p class="mt-3 text-sm text-brand-ink-muted">
-          Apache-2.0 licensed. Full USALI-12 GL, direct Mews &amp; Cloudbeds sync, emailed
-          PMS intake, Xero/QuickBooks/DATEV EXTF, AP bank batch exports, STR benchmarking,
-          multilingual time clock, and AI copilot — run it on your own hardware or cloud
-          without paying us anything.
+          Apache-2.0 open core. Run the full engine on your own hardware or cloud with
+          zero lock-in — without paying us anything.
         </p>
+        <ul class="mt-5 space-y-2 border-t border-brand-line pt-4 text-sm text-brand-ink-muted">
+          <li>Full USALI-12 GL &amp; operating statements</li>
+          <li>Direct Mews, Cloudbeds &amp; Apaleo sync</li>
+          <li>QuickBooks, Xero &amp; DATEV EXTF Cat 21</li>
+          <li>Plaid, Enable Banking &amp; TrueLayer adapters</li>
+          <li>Multilingual (EN | ES | FR | DE) time clock &amp; AI copilot</li>
+        </ul>
       </div>
 
-      <div class="rounded-lg border border-brand-accent bg-brand-surface p-6">
-        <p class="text-xs font-semibold uppercase tracking-widest text-brand-accent">Hosted Cloud</p>
-        <h2 class="mt-2 font-display text-3xl">$39 <span class="text-base font-sans font-normal text-brand-ink-muted">/ property / mo</span></h2>
+      <div class="flex flex-col rounded-lg border border-brand-line bg-brand-surface p-6">
+        <p class="text-xs font-semibold uppercase tracking-widest text-brand-ink-muted">Core Reporting</p>
+        <h2 class="mt-2 font-display text-3xl">
+          $49 <span class="font-sans text-base font-normal text-brand-ink-muted">/ property / mo</span>
+        </h2>
         <p class="mt-3 text-sm text-brand-ink-muted">
-          Start with a 30-day free trial ($0 due today). Includes managed Postgres with
-          row-level isolation, backups, upgrades, passwordless Email OTP &amp; Passkeys,
-          dedicated emailed night-audit intake, encrypted direct PMS connections, and
-          multi-currency per-property billing.
+          30-day free trial ($0 due today). Clean USALI-12 reporting and lender packets
+          without touching your existing books.
         </p>
+        <ul class="mt-5 space-y-2 border-t border-brand-line pt-4 text-sm text-brand-ink-muted">
+          <li>Managed Postgres with FORCE row-level isolation</li>
+          <li>Passwordless Email OTP &amp; WebAuthn Passkeys</li>
+          <li>Dedicated emailed night-audit intake &amp; missing-file alerts</li>
+          <li>USALI-12 operating statements, KPIs &amp; STR benchmarking</li>
+          <li>Word, PDF &amp; Excel lender reporting packets</li>
+        </ul>
+      </div>
+
+      <div class="flex flex-col rounded-lg border-2 border-brand-accent bg-brand-surface p-6">
+        <div class="flex items-center justify-between gap-2">
+          <p class="text-xs font-semibold uppercase tracking-widest text-brand-accent">Full Back-Office (Pro)</p>
+          <span class="rounded-full bg-brand-accent px-2.5 py-0.5 text-[11px] font-semibold text-white">
+            Recommended
+          </span>
+        </div>
+        <h2 class="mt-2 font-display text-3xl">
+          $149 <span class="font-sans text-base font-normal text-brand-ink-muted">/ property / mo</span>
+        </h2>
+        <p class="mt-2 text-xs font-medium text-brand-accent">
+          77% less than legacy hotel back-office suites &middot; $0 setup fees
+        </p>
+        <p class="mt-3 text-sm text-brand-ink-muted">
+          Everything in Core Reporting, plus the complete hotel back-office, accounting,
+          banking, labor, and AI stack:
+        </p>
+        <ul class="mt-5 space-y-2 border-t border-brand-line pt-4 text-sm text-brand-ink-muted">
+          <li>Direct Mews, Cloudbeds &amp; Apaleo PMS API sync</li>
+          <li>Double-entry USALI-12 GL with QuickBooks, Xero &amp; DATEV EXTF Cat 21</li>
+          <li>Open Banking reconciliation (Plaid, Enable Banking EU/DACH, TrueLayer UK/EU)</li>
+          <li>AP/AR &amp; zero-license bank batches (UK BACS, AU .aba, CA CPA 005, EU SEPA pain.001)</li>
+          <li>Multilingual (EN | ES | FR | DE) PIN/biometric time clock</li>
+          <li>Multi-property portfolio roll-up &amp; Ask AI Copilot</li>
+        </ul>
       </div>
     </div>
 
-    <p class="mt-12 text-brand-ink-muted">
+    <p class="mt-12 max-w-3xl text-brand-ink-muted">
       The question behind the question is usually whether you will be squeezed once you
       depend on this. The license is the answer: the core is open, so leaving is always
       possible, and that constrains us more than any promise would.

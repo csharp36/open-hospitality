@@ -4,7 +4,7 @@
 > **Last Updated:** 2026-12-30
 > **Product Scope:** Open Hospitality (USALI 12th Ed. GL, Operating Statements, PMS Night-Audit Ingestion, AP/AR, Bank Reconciliation, Budgets, DSCR/Portfolio Analytics, STR Benchmarking, AI Copilot, Time-Clock & Scheduling)
 > **Target ICP:** Select-service, midscale, boutique, and multi-property hotel operators (**20–250 keys**)
-> **Target SaaS Pricing Band:** **$39–$250 / property / month** (localized to regional willingness-to-pay)
+> **Target SaaS Pricing Band:** **$49 (Core Reporting) / $149 (Full Back-Office Pro) / property / month** *(localized $60–$215/mo regional blended ARPU; $0 Apache-2.0 self-hosted)*
 
 ---
 
@@ -36,6 +36,15 @@ Expanding Open Hospitality beyond the United States unlocks a **$150.54M annual 
 - **Bottom-Up SAM:** `Targetable 20–250 Key Properties × Realistic Regional ARPU (USD/property/mo) × 12`.
 - **Exclusions:** Micro-lodging (<20 keys: B&Bs, family *Pensionen/pousadas*, unorganized guesthouses) and 250+ key institutional/mega-resort flagships locked into corporate SAP/Oracle/Infor ERPs.
 - **3-Year SOM:** Risk-adjusted penetration rates (0.5%–6.0% by Year 3) accounting for codebase reuse, USALI demand, incumbent lock-in, language count, and tax/fiscalization engineering lift.
+
+### A.1.1 Pricing Architecture & Unit Economics Alignment
+Open Hospitality's public hosted pricing (`https://oh.mandati.ai/pricing`) uses a **2-tier Hosted Cloud structure** alongside the always-free Apache-2.0 open core (`$0 forever` self-hosted):
+1. **Core Reporting — `$49 / property / month`** *(30-day free trial, `$0 due today`)*: Low-friction land wedge for operators wanting managed USALI-12 operating statements, emailed night-audit intake, missing-file alerts, STR benchmarking, and Word/PDF/Excel lender packets without migrating their existing GL.
+2. **Full Back-Office (Pro) — `$149 / property / month`** *(flagship tier; `$0` setup fees)*: Full hotel back-office — direct PMS API sync (Mews, Cloudbeds, Apaleo), double-entry USALI-12 GL with QuickBooks/Xero/DATEV EXTF Cat 21, Open Banking reconciliation (Plaid, Enable Banking, TrueLayer), AP/AR & zero-license bank batches (BACS, `.aba`, CPA 005, SEPA `pain.001`), multilingual (`EN | ES | FR | DE`) PIN/biometric time clock, portfolio roll-up, and Ask AI Copilot.
+
+**Why 2-tier (`$49` / `$149`) instead of a flat `$39` price:**
+- **Backs our SAM/SOM math & healthy unit economics:** Combining the `$49` Core Reporting wedge with the `$149` Pro flagship (localized to `$60` India / `$85` LATAM / `$149–$195` CA·UK·ANZ·DACH / `$215` GCC) directly supports our **$141 weighted blended ARPU**, **$150.54M annual SAM**, and **$3.06M 3-Year SOM**. By contrast, a flat `$39/mo` price would compress global SAM **3.6×** down to **$41.5M** and squeeze gross margins once per-property Open Banking aggregator fees, multi-region cloud hosting, and AI Copilot LLM inference COGS are accounted for.
+- **Massive competitive umbrella preserved:** Even at `$149/property/mo` with `$0` setup fees, Open Hospitality still undercuts **M3 (`$475–$650/mo + $7,380 setup`) by ~77%** and **Inn-Flow (`$250–$400+/mo`) by ~50%** — keeping sales velocity high while funding sustainable R&D and enterprise support.
 
 ### A.2 Master Ranked Comparison Matrix (All 8 Markets)
 
@@ -324,7 +333,9 @@ Ship a modular **`kiosk_auth_mode`** per property:
 
 ## Part D — Open Hospitality Codebase Readiness Audit & Engineering Roadmap
 
-*Direct static audit of `/Users/csharpl/Desktop/open-hospitality` (commit `fafb2dc`).*
+> **Implementation Progress Update (2026-12-30):** **Phases 0A through 2A are now implemented on `main`** — closing the original P0/P1 audit gaps documented below. Shipped capabilities include: multi-currency/locale & photo-free PIN kiosk compliance (`Phase 0A–0B`), `AccountingProvider` port + Xero OAuth2 + QBO CA/UK tax codes + regional CoA templates (`Phase 0C`), multi-country Plaid + 8 regional deposit rails + multi-currency Stripe 2-tier (`$49`/`$149`) billing (`Phase 0D`), `EN | ES | FR` multilingual kiosk/auth + flexible pay schedules (`Phase 1A`), DATEV EXTF Cat 21 + zero-license UK BACS / AU `.aba` / CA CPA 005 / EU SEPA `pain.001` AP batches (`Phase 1B`), direct Mews & Cloudbeds PMS APIs (`Phase 1C`), and **Phase 2A DACH/EU** (full German `de-DE/AT/CH` UI/kiosk/Keycloak localization, **Apaleo** headless PMS API, and **Enable Banking EU/DACH PSD2** + **TrueLayer UK/EU** Open Banking adapters). Remaining Phase 2B+ targets: Basiq (AU CDR), Akahu (NZ), Oracle OPERA Cloud (OHIP), and UAE (Zoho Books / Lean Tech).
+
+*Original static audit baseline of `/Users/csharpl/Desktop/open-hospitality` (commit `fafb2dc`, retained below for historical traceability).*
 
 ### D.1 What Our Codebase ALREADY Gets Right (Strong Head Start)
 - **Fail-closed biometric jurisdiction table (`src/usali/biometric_rules.py:1-68`):** `biometric_rules_for(jurisdiction)` encodes ONLY `US-CA` and raises `UnknownBiometricJurisdiction` for everything else. Both enrollment (`src/usali/face_enrollment.py:151-170`) and kiosk matching (`src/usali/kiosk.py:281-298`) refuse/disable automatically when unencoded.
