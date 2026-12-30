@@ -52,6 +52,7 @@ class ProviderBankAccount:
     mask: str | None
     subtype: str | None
     current_balance: Decimal
+    currency: str = "USD"
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,7 @@ class ProviderTransaction:
     merchant_name: str | None
     category: str | None
     pending: bool
+    currency: str = "USD"
 
 
 @dataclass(frozen=True)
@@ -81,7 +83,13 @@ class TransactionSyncPage:
 class BankFeedProvider(Protocol):
     provider_name: str
 
-    def create_link_token(self, *, client_user_id: str) -> LinkTokenResult: ...
+    def create_link_token(
+        self,
+        *,
+        client_user_id: str,
+        country_codes: list[str] | None = None,
+        language: str = "en",
+    ) -> LinkTokenResult: ...
 
     def exchange_public_token(self, public_token: str) -> ExchangedToken: ...
 

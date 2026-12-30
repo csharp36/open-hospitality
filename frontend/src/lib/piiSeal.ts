@@ -54,6 +54,15 @@ export function depositAad(
   return `${employeeId}:deposit:${ordinal}:${field}`
 }
 
+/**
+ * The aad slot for one non-ACH deposit-account JSON payload — MUST mirror the
+ * backend's `payload_slot` derivation in src/usali/deposit_accounts.py
+ * character for character (`${employeeId}:deposit:${ordinal}:payload`).
+ */
+export function depositPayloadAad(employeeId: number, ordinal: number): string {
+  return `${employeeId}:deposit:${ordinal}:payload`
+}
+
 function newSuite(): CipherSuite {
   return new CipherSuite({
     kem: new DhkemP256HkdfSha256(),
@@ -94,4 +103,23 @@ export async function sealField(
     ct: bytesToB64(new Uint8Array(ct)),
   }
   return JSON.stringify(envelope)
+}
+
+/**
+ * Seal a structured non-ACH deposit-account payload as JSON under its
+ * per-ordinal payload aad (`${employeeId}:deposit:${ordinal}:payload`).
+ */
+export async function sealDepositPayload(
+  pubKeyB64: string,
+  keyId: string,
+  employeeId: number,
+  ordinal: number,
+  payload: Record<string, string>,
+): Promise<string> {
+  return sealField(
+    pubKeyB64,
+    keyId,
+    JSON.stringify(payload),
+    depositPayloadAad(employeeId, ordinal),
+  )
 }

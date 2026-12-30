@@ -538,6 +538,26 @@ export interface PayrollPublicKey {
   public_key: string // base64 SEC1 uncompressed P-256 point
 }
 
+export type TaxIdType =
+  | 'us_ssn'
+  | 'uk_nino'
+  | 'ca_sin'
+  | 'au_tfn'
+  | 'nz_ird'
+  | 'de_steuer_id'
+  | 'in_pan'
+  | 'ae_emirates_id'
+
+export type DepositRailScheme =
+  | 'us_ach'
+  | 'uk_bacs'
+  | 'sepa_iban'
+  | 'ca_eft'
+  | 'au_becs'
+  | 'nz_bank'
+  | 'in_neft'
+  | 'ae_iban'
+
 // The vault has NO read path: status is booleans only, never a sealed value or
 // plaintext. The deposit destination left this surface in E5 — see the
 // deposit-accounts types below.
@@ -545,6 +565,7 @@ export interface PayrollProfileStatus {
   employee_id: number
   ssn_on_file: boolean
   tax_elections_on_file: boolean
+  tax_id_type?: TaxIdType
 }
 
 // Each sealed field is a SealedEnvelope JSON string (see lib/piiSeal.ts). Only
@@ -552,6 +573,7 @@ export interface PayrollProfileStatus {
 export interface SealedProfileBody {
   ssn?: string
   tax_elections?: string
+  tax_id_type?: TaxIdType
 }
 
 // --- Deposit accounts (E5) ---------------------------------------------------
@@ -566,9 +588,11 @@ export type AllocationType = 'amount' | 'percent' | 'remainder'
 export interface DepositAccountBody {
   allocation_type: AllocationType
   allocation_value: string | null // decimal string; null iff remainder
-  account_type: 'checking' | 'savings'
-  sealed_account: string // SealedEnvelope JSON, aad `${employeeId}:deposit:${ordinal}:account`
-  sealed_routing: string // aad `${employeeId}:deposit:${ordinal}:routing`
+  account_type: 'checking' | 'savings' | null
+  sealed_account: string // SealedEnvelope JSON, aad `${employeeId}:deposit:${ordinal}:account` ("" for non-ACH rails)
+  sealed_routing: string // aad `${employeeId}:deposit:${ordinal}:routing` ("" for non-ACH rails)
+  rail_scheme?: DepositRailScheme
+  sealed_payload?: string | null // SealedEnvelope JSON, aad `${employeeId}:deposit:${ordinal}:payload`
 }
 
 export interface DepositAccountsBody {
@@ -579,11 +603,12 @@ export interface DepositAccountStatus {
   ordinal: number
   allocation_type: AllocationType
   allocation_value: string | null
-  // null only on migration-backfilled rows whose pre-E5 profile never stated
-  // a type — shown as unknown, fixed by re-entering the chain.
+  // null on migration-backfilled rows or non-ACH rail rows
   account_type: string | null
   account_on_file: boolean
   routing_on_file: boolean
+  rail_scheme?: DepositRailScheme
+  payload_on_file?: boolean
 }
 
 export interface DepositAccountsStatus {
@@ -1716,6 +1741,7 @@ export interface BankAccount {
   gl_account_code: string | null
   current_balance: string
   balance_as_of: string | null
+  currency?: string
 }
 
 export interface BankConnection {
@@ -1753,6 +1779,7 @@ export interface BankTransaction {
   posted_date: string
   authorized_date: string | null
   amount: string
+  currency?: string
   name: string
   merchant_name: string | null
   category: string | null
@@ -2461,6 +2488,7 @@ export type BillingStatus = {
   status: BillingSubscriptionStatus
   plan_code: string
   price_display: string
+  currency?: string
   trial_days: number
   property_count: number
   property_seats: number

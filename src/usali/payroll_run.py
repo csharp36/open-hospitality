@@ -49,7 +49,12 @@ from usali.assignments import (
     resolve_exemption,
 )
 from usali.attribution import property_hours_for_timecard
-from usali.deposit_accounts import account_slot, deposit_problems, routing_slot
+from usali.deposit_accounts import (
+    account_slot,
+    deposit_problems,
+    payload_slot,
+    routing_slot,
+)
 from usali.labor import department_at
 from usali.invariants import require, require_not_none
 from usali.opener import Opener
@@ -1236,23 +1241,34 @@ def payload_fingerprint(session: Session, employee_id: int) -> str:
         session.get(Employee, employee_id),
         f"provider payload references missing employee {employee_id}",
     )
-    ssn_sealed = session.execute(
-        select(EmployeePayrollProfile.ssn_sealed).where(
-            EmployeePayrollProfile.employee_id == employee_id
-        )
-    ).scalar_one_or_none()
+    profile_row = session.execute(
+        select(
+            EmployeePayrollProfile.ssn_sealed,
+            EmployeePayrollProfile.tax_id_type,
+        ).where(EmployeePayrollProfile.employee_id == employee_id)
+    ).one_or_none()
+    ssn_sealed = profile_row[0] if profile_row is not None else None
+    tax_id_type = profile_row[1] if profile_row is not None else "us_ssn"
     chain = session.execute(
         select(DepositAccount)
         .where(DepositAccount.employee_id == employee_id)
         .order_by(DepositAccount.ordinal)
     ).scalars().all()
     digest = hashlib.sha256()
-    for part in (employee.full_name, ssn_sealed or ""):
+    for part in (employee.full_name, ssn_sealed or "", tax_id_type):
         digest.update(part.encode())
         digest.update(b"\x00")
     for row in chain:
-        for value in (row.ordinal, row.allocation_type, row.allocation_value,
-                      row.account_type, row.sealed_routing, row.sealed_account):
+        for value in (
+            row.ordinal,
+            row.allocation_type,
+            row.allocation_value,
+            row.rail_scheme,
+            row.account_type,
+            row.sealed_routing,
+            row.sealed_account,
+            row.sealed_payload,
+        ):
             digest.update(str(value).encode())
             digest.update(b"\x00")
     return digest.hexdigest()
@@ -1362,28 +1378,51 @@ def _build_payroll_employee(
     ).scalars())
     require(bool(chain), f"payroll sync reached employee {employee_id} without deposit chain")
     try:
+        plain_accounts: list[PlainDepositAccount] = []
+        for r in chain:
+            if r.rail_scheme == "us_ach":
+                plain_accounts.append(
+                    PlainDepositAccount(
+                        ordinal=r.ordinal,
+                        allocation_type=r.allocation_type,
+                        allocation_value=r.allocation_value,
+                        account_type=r.account_type,
+                        routing=_open_field(
+                            opener, employee_id,
+                            routing_slot(r.ordinal, r.legacy_sealed),
+                            r.sealed_routing,
+                        ),
+                        account=_open_field(
+                            opener, employee_id,
+                            account_slot(r.ordinal, r.legacy_sealed),
+                            r.sealed_account,
+                        ),
+                        rail_scheme=r.rail_scheme,
+                        payload=None,
+                    )
+                )
+            else:
+                slot = payload_slot(r.ordinal)
+                if not r.sealed_payload:
+                    raise SealedFieldError(slot)
+                plain_accounts.append(
+                    PlainDepositAccount(
+                        ordinal=r.ordinal,
+                        allocation_type=r.allocation_type,
+                        allocation_value=r.allocation_value,
+                        account_type=None,
+                        routing="",
+                        account="",
+                        rail_scheme=r.rail_scheme,
+                        payload=_open_field(
+                            opener, employee_id, slot, r.sealed_payload
+                        ),
+                    )
+                )
         return PayrollEmployee(
             full_name=employee.full_name,
             ssn=_open_field(opener, employee_id, "ssn", ssn_sealed),
-            deposit_accounts=tuple(
-                PlainDepositAccount(
-                    ordinal=r.ordinal,
-                    allocation_type=r.allocation_type,
-                    allocation_value=r.allocation_value,
-                    account_type=r.account_type,
-                    routing=_open_field(
-                        opener, employee_id,
-                        routing_slot(r.ordinal, r.legacy_sealed),
-                        r.sealed_routing,
-                    ),
-                    account=_open_field(
-                        opener, employee_id,
-                        account_slot(r.ordinal, r.legacy_sealed),
-                        r.sealed_account,
-                    ),
-                )
-                for r in chain
-            ),
+            deposit_accounts=tuple(plain_accounts),
             # NOT opened (G7 PII review): neither adapter serializes tax
             # elections, so opening the sealed value put plaintext in
             # transit that could never reach the wire — pure exposure, no

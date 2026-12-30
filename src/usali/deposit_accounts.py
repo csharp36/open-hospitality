@@ -41,6 +41,11 @@ def routing_slot(ordinal: int, legacy: bool) -> str:
     return "bank_routing" if legacy else f"deposit:{ordinal}:routing"
 
 
+def payload_slot(ordinal: int) -> str:
+    """The aad slot label for a non-ACH row's sealed JSON rail payload."""
+    return f"deposit:{ordinal}:payload"
+
+
 def deposit_problems(session: Session, employee_id: int, who: str) -> list[str]:
     """Preflight's view of one employee's chain: required, complete, legal.
 
@@ -57,26 +62,32 @@ def deposit_problems(session: Session, employee_id: int, who: str) -> list[str]:
         return [f"{who}: no deposit accounts on file"]
     problems = []
     for r in rows:
-        # '' is the e5a0 backfill's never-sealed placeholder: not on file,
-        # exactly as the missing COLUMN was before E5.
-        missing = [
-            name for name, value in
-            (("account", r.sealed_account), ("routing", r.sealed_routing))
-            if value == ""
-        ]
-        if missing:
-            problems.append(
-                f"{who}: deposit account {r.ordinal} missing {', '.join(missing)}"
-            )
-        if r.account_type is None:
-            # Only backfilled rows can hold NULL (the API requires a type on
-            # every new write): the pre-E5 profile never said checking or
-            # savings, and the ACH account class must not be guessed.
-            problems.append(
-                f"{who}: deposit account {r.ordinal} has no account type on "
-                "file -- checking or savings was never stated; set it before "
-                "this destination can be sent to the provider"
-            )
+        if r.rail_scheme == "us_ach":
+            # '' is the e5a0 backfill's never-sealed placeholder: not on file,
+            # exactly as the missing COLUMN was before E5.
+            missing = [
+                name for name, value in
+                (("account", r.sealed_account), ("routing", r.sealed_routing))
+                if value == ""
+            ]
+            if missing:
+                problems.append(
+                    f"{who}: deposit account {r.ordinal} missing {', '.join(missing)}"
+                )
+            if r.account_type is None:
+                # Only backfilled rows can hold NULL (the API requires a type on
+                # every new write): the pre-E5 profile never said checking or
+                # savings, and the ACH account class must not be guessed.
+                problems.append(
+                    f"{who}: deposit account {r.ordinal} has no account type on "
+                    "file -- checking or savings was never stated; set it before "
+                    "this destination can be sent to the provider"
+                )
+        else:
+            if not r.sealed_payload:
+                problems.append(
+                    f"{who}: deposit account {r.ordinal} missing bank payload"
+                )
     violation = allocation_violation([
         AllocationSpec(allocation_type=r.allocation_type,
                        allocation_value=r.allocation_value)

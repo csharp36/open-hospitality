@@ -125,6 +125,9 @@ export default function BillingPage() {
                 <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
                   <h2 className="text-lg font-semibold text-ink">{billing.price_display}</h2>
                   <Badge tone={statusMeta.tone}>{statusMeta.label}</Badge>
+                  {billing.currency && billing.currency.toUpperCase() !== 'USD' && (
+                    <Badge tone="neutral">{billing.currency.toUpperCase()}</Badge>
+                  )}
                 </div>
                 {billing.cancel_at_period_end && (
                   <p className="mt-1 text-xs font-medium text-warn-amber">

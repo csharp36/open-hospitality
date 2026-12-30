@@ -30,7 +30,8 @@ from usali.auth import (
     require_grants,
 )
 from usali.bank_provider import BankFeedProvider, BankProviderError
-from usali.models import BankAccount, BankConnection, BankMatch, BankTransaction
+from usali.models import BankAccount, BankConnection, BankMatch, BankTransaction, Property
+from usali.plaid_adapter import PLAID_SUPPORTED_COUNTRIES, PLAID_SUPPORTED_LANGUAGES
 
 router = APIRouter(prefix="/api/bank")
 
@@ -72,6 +73,7 @@ class BankAccountModel(BaseModel):
     name: str
     mask: str | None
     subtype: str | None
+    currency: str = "USD"
     property_id: str | None
     gl_account_code: str | None
     current_balance: str
@@ -145,6 +147,7 @@ class BankTransactionModel(BaseModel):
     posted_date: date
     authorized_date: date | None
     amount: str
+    currency: str = "USD"
     name: str
     merchant_name: str | None
     category: str | None
@@ -203,6 +206,7 @@ def _acct_model(a: BankAccount) -> BankAccountModel:
         name=a.name,
         mask=a.mask,
         subtype=a.subtype,
+        currency=a.currency,
         property_id=a.property_id,
         gl_account_code=a.gl_account_code,
         current_balance=str(Decimal(str(a.current_balance)).quantize(Decimal("0.01"))),
@@ -232,8 +236,30 @@ def create_link_token(
     principal: Principal = Depends(require_bank_admin),
 ) -> LinkTokenResponse:
     provider = _provider(request)
+    country_codes: list[str] = []
+    seen_countries: set[str] = set()
+    language = "en"
+    with _session(request) as session:
+        prop_rows = session.execute(
+            select(Property.country_code, Property.locale).order_by(
+                Property.created_at, Property.property_id
+            )
+        ).all()
+        for idx, (raw_country, raw_locale) in enumerate(prop_rows):
+            code = (raw_country or "").strip().upper()
+            if code in PLAID_SUPPORTED_COUNTRIES and code not in seen_countries:
+                seen_countries.add(code)
+                country_codes.append(code)
+            if idx == 0 and raw_locale:
+                prefix = raw_locale.strip().replace("_", "-").split("-", 1)[0].lower()
+                if prefix in PLAID_SUPPORTED_LANGUAGES:
+                    language = prefix
     try:
-        res = provider.create_link_token(client_user_id=principal.subject)
+        res = provider.create_link_token(
+            client_user_id=principal.subject,
+            country_codes=country_codes or ["US"],
+            language=language,
+        )
     except BankProviderError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from None
     return LinkTokenResponse(
@@ -433,6 +459,7 @@ def list_transactions(
                     posted_date=t.posted_date,
                     authorized_date=t.authorized_date,
                     amount=str(Decimal(str(t.amount)).quantize(Decimal("0.01"))),
+                    currency=t.currency,
                     name=t.name,
                     merchant_name=t.merchant_name,
                     category=t.category,

@@ -33,13 +33,14 @@ import {
   tableClass,
 } from '../components/ui'
 import { errorMessage } from '../lib/errors'
+import { fmtCurrency } from '../lib/format'
 import { hasRole } from '../lib/roles'
 import { usePropertyFormat } from '../lib/usePropertyFormat'
 
 type TxnFilter = 'unmatched' | 'matched' | 'excluded' | 'all'
 
 export default function BankPage() {
-  const { fmtCurrency } = usePropertyFormat()
+  const { currency: propertyCurrency, locale } = usePropertyFormat()
   const qc = useQueryClient()
   const [selectedAccountId, setSelectedAccountId] = useState<number | null>(null)
   const [txnFilter, setTxnFilter] = useState<TxnFilter>('unmatched')
@@ -404,19 +405,31 @@ export default function BankPage() {
                 <div>
                   <dt className="text-xs text-ink-muted">Bank balance</dt>
                   <dd className="font-medium tabular-nums">
-                    {fmtCurrency(reconciliationQuery.data.bank_balance)}
+                    {fmtCurrency(
+                      reconciliationQuery.data.bank_balance,
+                      activeAccount.currency ?? propertyCurrency,
+                      locale,
+                    )}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-xs text-ink-muted">GL book balance</dt>
                   <dd className="font-medium tabular-nums">
-                    {fmtCurrency(reconciliationQuery.data.gl_book_balance)}
+                    {fmtCurrency(
+                      reconciliationQuery.data.gl_book_balance,
+                      activeAccount.currency ?? propertyCurrency,
+                      locale,
+                    )}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-xs text-ink-muted">Variance</dt>
                   <dd className="font-medium tabular-nums">
-                    {fmtCurrency(reconciliationQuery.data.variance)}
+                    {fmtCurrency(
+                      reconciliationQuery.data.variance,
+                      activeAccount.currency ?? propertyCurrency,
+                      locale,
+                    )}
                   </dd>
                 </div>
                 <div>
@@ -526,7 +539,7 @@ function AccountRow({
   onSelect: () => void
   onLink: (propertyId: string | null, glAccountCode: string | null) => void
 }) {
-  const { fmtCurrency } = usePropertyFormat()
+  const { currency: propertyCurrency, locale } = usePropertyFormat()
   const [propDraft, setPropDraft] = useState(account.property_id ?? '')
   const [glDraft, setGlDraft] = useState(account.gl_account_code ?? '')
 
@@ -547,7 +560,13 @@ function AccountRow({
           <div className="text-xs text-ink-muted">
             Balance:{' '}
             <span className="tabular-nums">
-              {account.current_balance != null ? fmtCurrency(account.current_balance) : '—'}
+              {account.current_balance != null
+                ? fmtCurrency(
+                    account.current_balance,
+                    account.currency ?? propertyCurrency,
+                    locale,
+                  )
+                : '—'}
             </span>
             {account.property_id ? ` · ${account.property_id}` : ' · Unlinked'}
             {account.gl_account_code ? ` · GL ${account.gl_account_code}` : ''}
@@ -609,7 +628,7 @@ function TransactionRow({
   onUnmatch: () => void
   onExclude: (reason: string) => void
 }) {
-  const { fmtCurrency } = usePropertyFormat()
+  const { currency: propertyCurrency, locale } = usePropertyFormat()
   const [excludeOpen, setExcludeOpen] = useState(false)
   const [reason, setReason] = useState('')
 
@@ -621,7 +640,7 @@ function TransactionRow({
         {txn.merchant_name && <div className="text-xs text-ink-muted">{txn.merchant_name}</div>}
       </td>
       <td className={`${cellClass} whitespace-nowrap tabular-nums font-medium`}>
-        {fmtCurrency(txn.amount)}
+        {fmtCurrency(txn.amount, txn.currency ?? propertyCurrency, locale)}
       </td>
       <td className={cellClass}>
         <Badge

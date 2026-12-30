@@ -1500,6 +1500,29 @@ class UsaliLaborFact(OrgScoped, Base):
     )
 
 
+TAX_ID_TYPES: tuple[str, ...] = (
+    "us_ssn",
+    "uk_nino",
+    "ca_sin",
+    "au_tfn",
+    "nz_ird",
+    "de_steuer_id",
+    "in_pan",
+    "ae_emirates_id",
+)
+
+DEPOSIT_RAIL_SCHEMES: tuple[str, ...] = (
+    "us_ach",
+    "uk_bacs",
+    "sepa_iban",
+    "ca_eft",
+    "au_becs",
+    "nz_bank",
+    "in_neft",
+    "ae_iban",
+)
+
+
 class EmployeePayrollProfile(OrgScoped, Base):
     """Client-side-sealed PII, isolated from the hot `employee` row so the ePHI
     is separately gated/audited/rotated. Every *_sealed column stores an opaque
@@ -1509,6 +1532,11 @@ class EmployeePayrollProfile(OrgScoped, Base):
     __tablename__ = "employee_payroll_profile"
     __table_args__ = (
         UniqueConstraint("employee_id"),
+        CheckConstraint(
+            "tax_id_type IN ('us_ssn', 'uk_nino', 'ca_sin', 'au_tfn', "
+            "'nz_ird', 'de_steuer_id', 'in_pan', 'ae_emirates_id')",
+            name="ck_employee_payroll_profile_tax_id_type",
+        ),
         # Composite (l1a0orgid): sealed identity PII anchors inside the org.
         ForeignKeyConstraint(
             ["org_id", "employee_id"],
@@ -1520,6 +1548,9 @@ class EmployeePayrollProfile(OrgScoped, Base):
     profile_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     employee_id: Mapped[int] = mapped_column(Integer)
     ssn_sealed: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tax_id_type: Mapped[str] = mapped_column(
+        String(16), default="us_ssn", server_default="us_ssn"
+    )
     # bank_account_sealed / bank_routing_sealed / account_type DROPPED in E5
     # (e5b0dropbank): the deposit destination is a CHAIN on `deposit_account`.
     # Identity PII (ssn, tax elections) stays here.
@@ -1563,6 +1594,11 @@ class DepositAccount(OrgScoped, Base):
             "(allocation_type = 'remainder') = (allocation_value IS NULL)",
             name="ck_deposit_remainder_iff_valueless",
         ),
+        CheckConstraint(
+            "rail_scheme IN ('us_ach', 'uk_bacs', 'sepa_iban', 'ca_eft', "
+            "'au_becs', 'nz_bank', 'in_neft', 'ae_iban')",
+            name="ck_deposit_account_rail_scheme",
+        ),
         Index(
             "uq_one_remainder_per_employee",
             "employee_id",
@@ -1587,15 +1623,19 @@ class DepositAccount(OrgScoped, Base):
     allocation_value: Mapped[Decimal | None] = mapped_column(
         Numeric(10, 2), nullable=True
     )
+    rail_scheme: Mapped[str] = mapped_column(
+        String(16), default="us_ach", server_default="us_ach"
+    )
     # checking | savings | NULL (unknown). NULL exists ONLY on backfilled
-    # rows whose pre-E5 profile never stated a type — the E5 review's finding:
-    # COALESCE'ing to 'checking' invented an affirmative claim the employee
-    # never made, on the column that tells the provider which account class
-    # to route an ACH to. Unknown stays unknown; preflight names it, and the
-    # API requires a real type on every new write.
+    # rows whose pre-E5 profile never stated a type, or non-us_ach rails —
+    # the E5 review's finding: COALESCE'ing to 'checking' invented an affirmative
+    # claim the employee never made, on the column that tells the provider which
+    # account class to route an ACH to. Unknown stays unknown; preflight names it,
+    # and the API requires a real type on every new us_ach write.
     account_type: Mapped[str | None] = mapped_column(String(10), nullable=True)
-    sealed_account: Mapped[str] = mapped_column(Text)
-    sealed_routing: Mapped[str] = mapped_column(Text)
+    sealed_account: Mapped[str] = mapped_column(Text, default="")
+    sealed_routing: Mapped[str] = mapped_column(Text, default="")
+    sealed_payload: Mapped[str | None] = mapped_column(Text, nullable=True)
     legacy_sealed: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -2570,7 +2610,16 @@ class EmailIntakeEvent(OrgScoped, Base):
 
 # --- Bank feeds and reconciliation (OH-28 / ADR-012) -------------------------
 
-BANK_PROVIDERS: tuple[str, ...] = ("plaid",)
+BANK_PROVIDERS: tuple[str, ...] = (
+    "plaid",
+    "basiq",
+    "akahu",
+    "tink",
+    "enable_banking",
+    "truelayer",
+    "flinks",
+    "lean",
+)
 BANK_TXN_STATUSES: tuple[str, ...] = ("unmatched", "matched", "excluded")
 BANK_MATCH_KINDS: tuple[str, ...] = (
     "pms_settlement", "payroll_debit", "journal_entry", "manual",
@@ -2592,7 +2641,8 @@ class BankConnection(OrgScoped, Base):
             name="uq_bank_connection_org_item",
         ),
         CheckConstraint(
-            "provider IN ('plaid')",
+            "provider IN ('plaid', 'basiq', 'akahu', 'tink', "
+            "'enable_banking', 'truelayer', 'flinks', 'lean')",
             name="ck_bank_connection_provider",
         ),
     )
@@ -2626,6 +2676,10 @@ class BankAccount(OrgScoped, Base):
             "org_id", "connection_id", "external_account_id",
             name="uq_bank_account_org_ext",
         ),
+        CheckConstraint(
+            "length(currency) = 3",
+            name="ck_bank_account_currency_iso3",
+        ),
         ForeignKeyConstraint(
             ["org_id", "property_id"], ["property.org_id", "property.property_id"],
             name="fk_bank_account_property_org",
@@ -2640,6 +2694,9 @@ class BankAccount(OrgScoped, Base):
     name: Mapped[str] = mapped_column(String(120))
     mask: Mapped[str | None] = mapped_column(String(4), nullable=True)
     subtype: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    currency: Mapped[str] = mapped_column(
+        String(3), default="USD", server_default="USD"
+    )
     property_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
     gl_account_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
     current_balance: Mapped[Decimal] = mapped_column(
@@ -2666,6 +2723,10 @@ class BankTransaction(OrgScoped, Base):
             "status IN ('unmatched', 'matched', 'excluded')",
             name="ck_bank_transaction_status",
         ),
+        CheckConstraint(
+            "length(currency) = 3",
+            name="ck_bank_transaction_currency_iso3",
+        ),
     )
 
     bank_txn_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -2676,6 +2737,9 @@ class BankTransaction(OrgScoped, Base):
     posted_date: Mapped[date] = mapped_column(Date)
     authorized_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(15, 4))
+    currency: Mapped[str] = mapped_column(
+        String(3), default="USD", server_default="USD"
+    )
     name: Mapped[str] = mapped_column(String(200))
     merchant_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     category: Mapped[str | None] = mapped_column(String(100), nullable=True)
@@ -3517,6 +3581,10 @@ class OrgSubscription(OrgScoped, Base):
             "property_seats >= 1",
             name="ck_org_subscription_property_seats",
         ),
+        CheckConstraint(
+            "length(currency) = 3",
+            name="ck_org_subscription_currency_iso3",
+        ),
     )
 
     subscription_id: Mapped[int] = mapped_column(
@@ -3530,6 +3598,9 @@ class OrgSubscription(OrgScoped, Base):
         String(64),
         default="standard_per_property",
         server_default=text("'standard_per_property'"),
+    )
+    currency: Mapped[str] = mapped_column(
+        String(3), default="USD", server_default="USD"
     )
     status: Mapped[str] = mapped_column(
         String(24),

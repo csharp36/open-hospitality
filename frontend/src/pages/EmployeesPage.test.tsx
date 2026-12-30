@@ -414,6 +414,83 @@ describe('EmployeesPage payroll sub-form', () => {
     expect(await within(region).findByText('on file')).toBeInTheDocument()
   })
 
+  it('supports selecting uk_nino tax ID type and sealing the value client-side', async () => {
+    vi.mocked(putPayrollProfile).mockResolvedValue({
+      ...notOnFile,
+      ssn_on_file: true,
+      tax_id_type: 'uk_nino',
+    })
+    renderPage()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Payroll for Gina M' }))
+    const region = await screen.findByRole('region', { name: 'payroll profile' })
+
+    await userEvent.selectOptions(within(region).getByLabelText('Tax ID Type'), 'uk_nino')
+    await userEvent.type(
+      within(region).getByLabelText('National Insurance Number'),
+      'QQ123456C',
+    )
+    await userEvent.click(within(region).getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(putPayrollProfile).toHaveBeenCalledTimes(1))
+    const [empId, body] = vi.mocked(putPayrollProfile).mock.calls[0]!
+    expect(empId).toBe(1)
+    expect(body.tax_id_type).toBe('uk_nino')
+    expect(JSON.stringify(body)).not.toContain('QQ123456C')
+    expect(await openWithFixtureKey(body.ssn!, '1:ssn')).toBe('QQ123456C')
+  })
+
+  it('seals non-ACH SEPA IBAN deposit payload under depositPayloadAad and renders saved rail badges', async () => {
+    vi.mocked(getDepositAccounts).mockResolvedValue({
+      employee_id: 1,
+      accounts: [
+        {
+          ordinal: 1,
+          allocation_type: 'remainder',
+          allocation_value: null,
+          account_type: null,
+          account_on_file: false,
+          routing_on_file: false,
+          rail_scheme: 'uk_bacs',
+          payload_on_file: true,
+        },
+      ],
+    })
+    renderPage()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Payroll for Gina M' }))
+    const region = await screen.findByRole('region', { name: 'deposit accounts' })
+
+    // Existing saved non-ACH row shows its rail badge.
+    const savedList = await within(region).findByRole('list')
+    expect(within(savedList).getByText('UK BACS')).toBeInTheDocument()
+
+    await userEvent.selectOptions(within(region).getByLabelText('Deposit Rail 1'), 'sepa_iban')
+    await userEvent.type(within(region).getByLabelText('IBAN 1'), 'DE89370400440532013000')
+    await userEvent.type(within(region).getByLabelText('BIC (optional) 1'), 'COBADEFFXXX')
+    await userEvent.click(within(region).getByRole('button', { name: 'Replace Chain' }))
+
+    await waitFor(() => expect(putDepositAccounts).toHaveBeenCalledTimes(1))
+    const [empId, body] = vi.mocked(putDepositAccounts).mock.calls[0]!
+    expect(empId).toBe(1)
+    const serialized = JSON.stringify([empId, body])
+    expect(serialized).not.toContain('DE89370400440532013000')
+    expect(serialized).not.toContain('COBADEFFXXX')
+
+    const [acct] = body.accounts
+    expect(acct!.rail_scheme).toBe('sepa_iban')
+    expect(acct!.account_type).toBeNull()
+    expect(acct!.sealed_account).toBe('')
+    expect(acct!.sealed_routing).toBe('')
+    expect(acct!.sealed_payload).toBeTruthy()
+
+    const opened = await openWithFixtureKey(acct!.sealed_payload!, '1:deposit:1:payload')
+    expect(JSON.parse(opened)).toEqual({
+      iban: 'DE89370400440532013000',
+      bic: 'COBADEFFXXX',
+    })
+  })
+
   it('hides the Payroll button when the principal lacks the role', async () => {
     vi.mocked(getMe).mockResolvedValue({ subject: 's', username: 'u', roles: ['accountant'] })
     renderPage()

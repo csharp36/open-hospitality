@@ -187,6 +187,7 @@ def test_status_returns_flags_only_never_a_value(db_engine, db_session, tmp_path
     assert body == {
         "employee_id": emp_id,
         "ssn_on_file": True,
+        "tax_id_type": "us_ssn",
         "tax_elections_on_file": False,
     }
     # No sealed value or plaintext anywhere in the response.
@@ -259,6 +260,7 @@ def test_status_for_an_employee_with_no_profile_is_all_false(
     assert r.json() == {
         "employee_id": emp_id,
         "ssn_on_file": False,
+        "tax_id_type": "us_ssn",
         "tax_elections_on_file": False,
     }
 

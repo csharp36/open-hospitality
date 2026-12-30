@@ -61,15 +61,17 @@ import {
 import type {
   AllocationType,
   DepositAccountBody,
+  DepositRailScheme,
   Department,
   Employee,
   EmployeeWork,
   SealedProfileBody,
+  TaxIdType,
 } from '../api/types'
 import { useGlobalProperty } from '../lib/propertyContext'
 import { usePropertyFormat } from '../lib/usePropertyFormat'
 import { hasRole } from '../lib/roles'
-import { depositAad, sealField } from '../lib/piiSeal'
+import { depositAad, sealDepositPayload, sealField } from '../lib/piiSeal'
 import { errorMessage } from '../lib/errors'
 
 // department_manager needs a department selector (follow-up) — omitted here so the
@@ -1546,6 +1548,112 @@ function EditModal({
 // NEVER shown. Inputs start empty and reset on save; a stored field surfaces only
 // as an "on file" badge driven by the status query (the vault has no read path).
 
+interface TaxIdOption {
+  value: TaxIdType
+  label: string
+  shortLabel: string
+  inputLabel: string
+  placeholder: string
+}
+
+const TAX_ID_OPTIONS: readonly TaxIdOption[] = [
+  { value: 'us_ssn', label: 'US SSN', shortLabel: 'US SSN', inputLabel: 'SSN', placeholder: '•••-••-••••' },
+  { value: 'uk_nino', label: 'UK National Insurance (NINO)', shortLabel: 'UK NINO', inputLabel: 'National Insurance Number', placeholder: 'QQ 12 34 56 C' },
+  { value: 'ca_sin', label: 'Canada SIN', shortLabel: 'CA SIN', inputLabel: 'SIN', placeholder: '•••-•••-•••' },
+  { value: 'au_tfn', label: 'Australia TFN', shortLabel: 'AU TFN', inputLabel: 'TFN', placeholder: '••• ••• •••' },
+  { value: 'nz_ird', label: 'New Zealand IRD', shortLabel: 'NZ IRD', inputLabel: 'IRD Number', placeholder: '•••-•••-•••' },
+  { value: 'de_steuer_id', label: 'Germany Steuer-ID', shortLabel: 'DE Steuer-ID', inputLabel: 'Steuer-ID', placeholder: '•••••••••••' },
+  { value: 'in_pan', label: 'India PAN', shortLabel: 'IN PAN', inputLabel: 'PAN', placeholder: 'ABCDE1234F' },
+  { value: 'ae_emirates_id', label: 'UAE Emirates ID', shortLabel: 'AE Emirates ID', inputLabel: 'Emirates ID', placeholder: '784-••••-•••••••-•' },
+]
+
+const TAX_ID_META: Record<TaxIdType, TaxIdOption> = Object.fromEntries(
+  TAX_ID_OPTIONS.map((opt) => [opt.value, opt]),
+) as Record<TaxIdType, TaxIdOption>
+
+interface RailFieldSpec {
+  key: string
+  label: string
+  placeholder: string
+  required: boolean
+}
+
+const DEPOSIT_RAIL_OPTIONS: readonly { value: DepositRailScheme; label: string; badge: string }[] = [
+  { value: 'us_ach', label: 'US ACH', badge: 'US ACH' },
+  { value: 'uk_bacs', label: 'UK BACS', badge: 'UK BACS' },
+  { value: 'sepa_iban', label: 'SEPA IBAN', badge: 'SEPA IBAN' },
+  { value: 'ca_eft', label: 'Canada EFT', badge: 'CA EFT' },
+  { value: 'au_becs', label: 'Australia BECS', badge: 'AU BECS' },
+  { value: 'nz_bank', label: 'New Zealand Bank', badge: 'NZ Bank' },
+  { value: 'in_neft', label: 'India NEFT', badge: 'IN NEFT' },
+  { value: 'ae_iban', label: 'UAE IBAN', badge: 'AE IBAN' },
+]
+
+const DEPOSIT_RAIL_BADGES: Record<DepositRailScheme, string> = Object.fromEntries(
+  DEPOSIT_RAIL_OPTIONS.map((opt) => [opt.value, opt.badge]),
+) as Record<DepositRailScheme, string>
+
+const NON_ACH_RAIL_FIELDS: Record<Exclude<DepositRailScheme, 'us_ach'>, readonly RailFieldSpec[]> = {
+  uk_bacs: [
+    { key: 'sort_code', label: 'Sort Code', placeholder: '12-34-56', required: true },
+    { key: 'account_number', label: 'Account Number', placeholder: '12345678', required: true },
+  ],
+  sepa_iban: [
+    { key: 'iban', label: 'IBAN', placeholder: 'DE89 3704 0044 0532 0130 00', required: true },
+    { key: 'bic', label: 'BIC (optional)', placeholder: 'COBADEFFXXX', required: false },
+  ],
+  ca_eft: [
+    { key: 'transit_number', label: 'Transit Number', placeholder: '12345', required: true },
+    { key: 'institution_number', label: 'Institution Number', placeholder: '001', required: true },
+    { key: 'account_number', label: 'Account Number', placeholder: '1234567', required: true },
+  ],
+  au_becs: [
+    { key: 'bsb', label: 'BSB', placeholder: '062-000', required: true },
+    { key: 'account_number', label: 'Account Number', placeholder: '12345678', required: true },
+  ],
+  nz_bank: [
+    { key: 'account_number', label: 'Account Number', placeholder: '01-0123-0123456-00', required: true },
+  ],
+  in_neft: [
+    { key: 'ifsc', label: 'IFSC', placeholder: 'HDFC0001234', required: true },
+    { key: 'account_number', label: 'Account Number', placeholder: '123456789012', required: true },
+  ],
+  ae_iban: [
+    { key: 'iban', label: 'IBAN', placeholder: 'AE07 0331 2345 6789 0123 456', required: true },
+    { key: 'bic', label: 'BIC (optional)', placeholder: 'EBILAEADXXX', required: false },
+  ],
+}
+
+interface DepositDraft {
+  railScheme: DepositRailScheme
+  account: string
+  routing: string
+  accountType: string
+  allocationType: string
+  allocationValue: string
+  payloadFields: Record<string, string>
+}
+
+function makeEmptyDepositDraft(allocationType: AllocationType = 'remainder'): DepositDraft {
+  return {
+    railScheme: 'us_ach',
+    account: '',
+    routing: '',
+    accountType: 'checking',
+    allocationType,
+    allocationValue: '',
+    payloadFields: {},
+  }
+}
+
+function isDraftIncomplete(d: DepositDraft): boolean {
+  if (d.railScheme === 'us_ach') {
+    return !d.account.trim() || !d.routing.trim()
+  }
+  const fields = NON_ACH_RAIL_FIELDS[d.railScheme]
+  return fields.some((f) => f.required && !(d.payloadFields[f.key] ?? '').trim())
+}
+
 function OnFileBadge({ present }: { present: boolean }) {
   return present
     ? <Badge tone="ok">on file</Badge>
@@ -1579,12 +1687,16 @@ function PayrollSubForm({
 
   const [ssn, setSsn] = useState('')
   const [taxElections, setTaxElections] = useState('')
+  const [taxIdTypeOverride, setTaxIdTypeOverride] = useState<TaxIdType | null>(null)
   // Draft deposit chain — full re-entry: saving REPLACES the whole chain
   // (the C1 blind-overwrite contract generalized; ordinals come from array
   // position server-side). The last row is the remainder by construction.
-  const emptyDraft = { account: '', routing: '', accountType: 'checking',
-                       allocationType: 'remainder', allocationValue: '' }
-  const [drafts, setDrafts] = useState([{ ...emptyDraft }])
+  const [drafts, setDrafts] = useState<DepositDraft[]>(() => [makeEmptyDepositDraft('remainder')])
+
+  const s = status.data
+  const savedTaxIdType: TaxIdType = s?.tax_id_type ?? 'us_ssn'
+  const taxIdType: TaxIdType = taxIdTypeOverride ?? savedTaxIdType
+  const taxIdMeta = TAX_ID_META[taxIdType]
 
   const save = useMutation({
     mutationFn: async () => {
@@ -1595,10 +1707,15 @@ function PayrollSubForm({
       if (ssn) body.ssn = await sealField(key.public_key, key.key_id, ssn, `${employeeId}:ssn`)
       if (taxElections)
         body.tax_elections = await sealField(key.public_key, key.key_id, taxElections, `${employeeId}:tax_elections`)
+      if (taxIdType !== 'us_ssn' || (taxIdTypeOverride !== null && taxIdTypeOverride !== savedTaxIdType)) {
+        body.tax_id_type = taxIdType
+      }
       return putPayrollProfile(employeeId, body)
     },
     onSuccess: () => {
-      setSsn(''); setTaxElections('')
+      setSsn('')
+      setTaxElections('')
+      setTaxIdTypeOverride(null)
       void qc.invalidateQueries({ queryKey: ['payroll-profile', employeeId] })
     },
   })
@@ -1612,25 +1729,48 @@ function PayrollSubForm({
       const accounts: DepositAccountBody[] = []
       for (const [i, d] of drafts.entries()) {
         const ordinal = i + 1
-        accounts.push({
-          allocation_type: d.allocationType as AllocationType,
-          allocation_value: d.allocationType === 'remainder' ? null : d.allocationValue,
-          account_type: d.accountType as 'checking' | 'savings',
-          sealed_account: await sealField(
-            key.public_key, key.key_id, d.account, depositAad(employeeId, ordinal, 'account')),
-          sealed_routing: await sealField(
-            key.public_key, key.key_id, d.routing, depositAad(employeeId, ordinal, 'routing')),
-        })
+        if (d.railScheme === 'us_ach') {
+          accounts.push({
+            allocation_type: d.allocationType as AllocationType,
+            allocation_value: d.allocationType === 'remainder' ? null : d.allocationValue,
+            account_type: d.accountType as 'checking' | 'savings',
+            sealed_account: await sealField(
+              key.public_key, key.key_id, d.account, depositAad(employeeId, ordinal, 'account')),
+            sealed_routing: await sealField(
+              key.public_key, key.key_id, d.routing, depositAad(employeeId, ordinal, 'routing')),
+          })
+        } else {
+          const payload: Record<string, string> = {}
+          for (const spec of NON_ACH_RAIL_FIELDS[d.railScheme]) {
+            const val = (d.payloadFields[spec.key] ?? '').trim()
+            if (val !== '') payload[spec.key] = val
+          }
+          const sealedPayload = await sealDepositPayload(
+            key.public_key,
+            key.key_id,
+            employeeId,
+            ordinal,
+            payload,
+          )
+          accounts.push({
+            allocation_type: d.allocationType as AllocationType,
+            allocation_value: d.allocationType === 'remainder' ? null : d.allocationValue,
+            account_type: null,
+            rail_scheme: d.railScheme,
+            sealed_account: '',
+            sealed_routing: '',
+            sealed_payload: sealedPayload,
+          })
+        }
       }
       return putDepositAccounts(employeeId, { accounts })
     },
     onSuccess: () => {
-      setDrafts([{ ...emptyDraft }])
+      setDrafts([makeEmptyDepositDraft('remainder')])
       void qc.invalidateQueries({ queryKey: ['deposit-accounts', employeeId] })
     },
   })
 
-  const s = status.data
   const disabled = save.isPending || pubkey.isPending
 
   return (
@@ -1651,13 +1791,34 @@ function PayrollSubForm({
           onSubmit={(e) => { e.preventDefault(); save.mutate() }}
         >
           <div className="grid gap-x-5 gap-y-5 sm:grid-cols-2">
+            <Field label="Tax ID Type">
+              <select
+                className={controlLargeClass}
+                value={taxIdType}
+                onChange={(e) => setTaxIdTypeOverride(e.target.value as TaxIdType)}
+                aria-label="Tax ID Type"
+              >
+                {TAX_ID_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
             <Field
-              label="SSN"
-              hint={<OnFileBadge present={s?.ssn_on_file ?? false} />}
+              label={taxIdMeta.inputLabel}
+              hint={
+                <span className="inline-flex items-center gap-1.5">
+                  <OnFileBadge present={s?.ssn_on_file ?? false} />
+                  {s?.ssn_on_file && s.tax_id_type && s.tax_id_type !== 'us_ssn' && (
+                    <Badge tone="neutral">{TAX_ID_META[s.tax_id_type].shortLabel}</Badge>
+                  )}
+                </span>
+              }
             >
               <input className={controlLargeClass} value={ssn} autoComplete="off"
-                onChange={(e) => setSsn(e.target.value)} aria-label="SSN"
-                placeholder="•••-••-••••" />
+                onChange={(e) => setSsn(e.target.value)} aria-label={taxIdMeta.inputLabel}
+                placeholder={taxIdMeta.placeholder} />
             </Field>
             <Field
               label="Tax Elections"
@@ -1683,14 +1844,30 @@ function PayrollSubForm({
           </p>
           {chain.data && chain.data.accounts.length > 0 && (
             <ul className="mb-4 flex flex-col gap-1.5 text-xs text-ink-muted">
-              {chain.data.accounts.map((a) => (
-                <li key={a.ordinal}>
-                  #{a.ordinal} {a.allocation_type}
-                  {a.allocation_value ? ` ${a.allocation_value}` : ''} — {a.account_type} —{' '}
-                  account <OnFileBadge present={a.account_on_file} />{' '}
-                  routing <OnFileBadge present={a.routing_on_file} />
-                </li>
-              ))}
+              {chain.data.accounts.map((a) => {
+                const isNonAch = a.rail_scheme !== undefined && a.rail_scheme !== 'us_ach'
+                return (
+                  <li key={a.ordinal} className="flex flex-wrap items-center gap-1.5">
+                    <span>
+                      #{a.ordinal} {a.allocation_type}
+                      {a.allocation_value ? ` ${a.allocation_value}` : ''}
+                    </span>
+                    {isNonAch ? (
+                      <>
+                        <Badge tone="info">{DEPOSIT_RAIL_BADGES[a.rail_scheme!]}</Badge>
+                        <span>
+                          — details <OnFileBadge present={a.payload_on_file ?? false} />
+                        </span>
+                      </>
+                    ) : (
+                      <span>
+                        — {a.account_type} — account <OnFileBadge present={a.account_on_file} />{' '}
+                        routing <OnFileBadge present={a.routing_on_file} />
+                      </span>
+                    )}
+                  </li>
+                )
+              })}
             </ul>
           )}
           <form
@@ -1699,7 +1876,7 @@ function PayrollSubForm({
           >
             {drafts.map((d, i) => {
               const last = i === drafts.length - 1
-              const set = (patch: Partial<typeof d>) =>
+              const set = (patch: Partial<DepositDraft>) =>
                 setDrafts(drafts.map((row, j) => (j === i ? { ...row, ...patch } : row)))
               return (
                 <fieldset
@@ -1728,33 +1905,78 @@ function PayrollSubForm({
                       </Field>
                     </>
                   )}
-                  <Field label="Account Type">
-                    <select className={controlLargeClass} value={d.accountType}
-                      onChange={(e) => set({ accountType: e.target.value })}
-                      aria-label={`Account Type ${i + 1}`}>
-                      <option value="checking">Checking</option>
-                      <option value="savings">Savings</option>
+                  <Field label="Deposit Rail">
+                    <select
+                      className={controlLargeClass}
+                      value={d.railScheme}
+                      onChange={(e) =>
+                        set({
+                          railScheme: e.target.value as DepositRailScheme,
+                          account: '',
+                          routing: '',
+                          payloadFields: {},
+                        })
+                      }
+                      aria-label={`Deposit Rail ${i + 1}`}
+                    >
+                      {DEPOSIT_RAIL_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
                     </select>
                   </Field>
-                  <Field label="Bank Account">
-                    <input className={controlLargeClass} value={d.account} autoComplete="off"
-                      onChange={(e) => set({ account: e.target.value })}
-                      aria-label={`Bank Account ${i + 1}`} />
-                  </Field>
-                  <Field label="Bank Routing">
-                    <input className={controlLargeClass} value={d.routing} autoComplete="off"
-                      onChange={(e) => set({ routing: e.target.value })}
-                      aria-label={`Bank Routing ${i + 1}`} />
-                  </Field>
+                  {d.railScheme === 'us_ach' ? (
+                    <>
+                      <Field label="Account Type">
+                        <select className={controlLargeClass} value={d.accountType}
+                          onChange={(e) => set({ accountType: e.target.value })}
+                          aria-label={`Account Type ${i + 1}`}>
+                          <option value="checking">Checking</option>
+                          <option value="savings">Savings</option>
+                        </select>
+                      </Field>
+                      <Field label="Bank Account">
+                        <input className={controlLargeClass} value={d.account} autoComplete="off"
+                          onChange={(e) => set({ account: e.target.value })}
+                          aria-label={`Bank Account ${i + 1}`} />
+                      </Field>
+                      <Field label="Bank Routing">
+                        <input className={controlLargeClass} value={d.routing} autoComplete="off"
+                          onChange={(e) => set({ routing: e.target.value })}
+                          aria-label={`Bank Routing ${i + 1}`} />
+                      </Field>
+                    </>
+                  ) : (
+                    NON_ACH_RAIL_FIELDS[d.railScheme].map((spec) => (
+                      <Field key={spec.key} label={spec.label}>
+                        <input
+                          className={controlLargeClass}
+                          value={d.payloadFields[spec.key] ?? ''}
+                          autoComplete="off"
+                          onChange={(e) =>
+                            set({
+                              payloadFields: {
+                                ...d.payloadFields,
+                                [spec.key]: e.target.value,
+                              },
+                            })
+                          }
+                          aria-label={`${spec.label} ${i + 1}`}
+                          placeholder={spec.placeholder}
+                        />
+                      </Field>
+                    ))
+                  )}
                 </fieldset>
               )
             })}
             <div className="flex flex-wrap items-center gap-3 border-t border-line pt-5">
               <button type="button"
                 onClick={() => setDrafts([
-                  { ...emptyDraft, allocationType: 'amount' },
-                  ...drafts.slice(0, -1).map((d) => ({ ...d })),
-                  { ...drafts[drafts.length - 1]! },
+                  makeEmptyDepositDraft('amount'),
+                  ...drafts.slice(0, -1).map((d) => ({ ...d, payloadFields: { ...d.payloadFields } })),
+                  { ...drafts[drafts.length - 1]!, payloadFields: { ...drafts[drafts.length - 1]!.payloadFields } },
                 ])}
                 className={cancelButtonClass}
               >Add Account</button>
@@ -1766,8 +1988,7 @@ function PayrollSubForm({
               )}
               <button
                 type="submit"
-                disabled={saveChain.isPending || pubkey.isPending
-                  || drafts.some((d) => !d.account || !d.routing)}
+                disabled={saveChain.isPending || pubkey.isPending || drafts.some(isDraftIncomplete)}
                 className={`${submitButtonClass} ml-auto`}
               >Replace Chain</button>
             </div>

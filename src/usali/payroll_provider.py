@@ -47,6 +47,8 @@ class PlainDepositAccount:
     account_type: str | None
     routing: str
     account: str
+    rail_scheme: str = "us_ach"
+    payload: str | None = None
 
     def __repr__(self) -> str:  # defense in depth: never leak PII via repr/logs
         return f"PlainDepositAccount(ordinal={self.ordinal}, ...redacted)"

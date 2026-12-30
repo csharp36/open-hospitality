@@ -11,6 +11,8 @@ import {
 } from '@hpke/core'
 import { describe, expect, it } from 'vitest'
 
+import { depositPayloadAad, sealDepositPayload } from './piiSeal'
+
 // The crux of C1, JS side: prove @hpke/core round-trips the SAME committed
 // fixture that pyhpke opens in tests/test_hpke_interop.py. This guards against a
 // future @hpke/core upgrade silently changing the suite/info/aad/point encoding
@@ -125,6 +127,59 @@ describe('HPKE cross-library interop (committed fixture)', () => {
     })
     await expect(
       recip.open(b64ToBytes(fixture.envelope.ct), utf8('7:bank_account')),
+    ).rejects.toThrow()
+  })
+
+  it('depositPayloadAad matches the backend payload_slot wire format', () => {
+    expect(depositPayloadAad(42, 1)).toBe('42:deposit:1:payload')
+    expect(depositPayloadAad(7, 3)).toBe('7:deposit:3:payload')
+  })
+
+  it('sealDepositPayload seals structured non-ACH details under depositPayloadAad', async () => {
+    const payload = { iban: 'DE89370400440532013000', bic: 'COBADEFFXXX' }
+    const sealedJson = await sealDepositPayload(
+      fixture.public_key_sec1_b64,
+      'interop',
+      7,
+      2,
+      payload,
+    )
+    expect(sealedJson).not.toContain('DE89370400440532013000')
+    expect(sealedJson).not.toContain('COBADEFFXXX')
+
+    const env = JSON.parse(sealedJson) as {
+      version: number
+      suite: string
+      key_id: string
+      enc: string
+      ct: string
+    }
+    expect(env.version).toBe(1)
+    expect(env.suite).toBe(SUITE_LABEL)
+    expect(env.key_id).toBe('interop')
+
+    const suite = newSuite()
+    const recipientKey = await suite.kem.importKey(
+      'raw',
+      b64ToArrayBuffer(fixture.private_key_raw_b64),
+      false,
+    )
+    const recip = await suite.createRecipientContext({
+      recipientKey,
+      enc: b64ToBytes(env.enc),
+      info: utf8(fixture.info),
+    })
+    const pt = await recip.open(b64ToBytes(env.ct), utf8(depositPayloadAad(7, 2)))
+    expect(JSON.parse(new TextDecoder().decode(pt))).toEqual(payload)
+
+    // Wrong ordinal AAD must fail to open (ordinal binding).
+    const recipWrong = await suite.createRecipientContext({
+      recipientKey,
+      enc: b64ToBytes(env.enc),
+      info: utf8(fixture.info),
+    })
+    await expect(
+      recipWrong.open(b64ToBytes(env.ct), utf8(depositPayloadAad(7, 1))),
     ).rejects.toThrow()
   })
 })

@@ -229,4 +229,91 @@ describe('BankPage', () => {
     expect(screen.queryByRole('button', { name: /sync now/i })).toBeNull()
     expect(screen.queryByRole('button', { name: /^match$/i })).toBeNull()
   })
+
+  it('formats bank account balances and transactions in their native GBP/EUR currency', async () => {
+    vi.mocked(getBankConnections).mockResolvedValue({
+      connections: [
+        {
+          connection_id: 2,
+          provider: 'plaid',
+          institution_name: 'Barclays UK',
+          connected_at: '2026-12-06T10:00:00Z',
+          connected_by: 'admin-1',
+          last_synced_at: '2026-12-06T12:00:00Z',
+          accounts: [
+            {
+              bank_account_id: 20,
+              connection_id: 2,
+              name: 'London Operating',
+              mask: '9012',
+              subtype: 'checking',
+              property_id: 'HISJ',
+              gl_account_code: '1100',
+              current_balance: '4250.50',
+              balance_as_of: '2026-12-06T12:00:00Z',
+              currency: 'GBP',
+            },
+            {
+              bank_account_id: 21,
+              connection_id: 2,
+              name: 'Dublin Reserve',
+              mask: '3344',
+              subtype: 'savings',
+              property_id: 'HISJ',
+              gl_account_code: '1110',
+              current_balance: '980.00',
+              balance_as_of: '2026-12-06T12:00:00Z',
+              currency: 'EUR',
+            },
+          ],
+        },
+      ],
+    })
+    vi.mocked(getBankTransactions).mockResolvedValue({
+      transactions: [
+        {
+          bank_txn_id: 201,
+          bank_account_id: 20,
+          posted_date: '2026-07-08',
+          authorized_date: '2026-07-07',
+          amount: '740.25',
+          currency: 'GBP',
+          name: 'BARCLAYCARD SETTLEMENT',
+          merchant_name: 'Barclaycard',
+          category: 'INCOME',
+          pending: false,
+          status: 'unmatched',
+          excluded_reason: null,
+          match: null,
+          candidates: [],
+        },
+        {
+          bank_txn_id: 202,
+          bank_account_id: 20,
+          posted_date: '2026-07-09',
+          authorized_date: '2026-07-08',
+          amount: '315.00',
+          currency: 'EUR',
+          name: 'SEPA OTA PAYOUT',
+          merchant_name: 'Booking.com',
+          category: 'INCOME',
+          pending: false,
+          status: 'unmatched',
+          excluded_reason: null,
+          match: null,
+          candidates: [],
+        },
+      ],
+    })
+
+    renderBankPage()
+
+    expect(await screen.findByText(/barclays uk/i)).toBeInTheDocument()
+    expect(screen.getByText('£4,250.50')).toBeInTheDocument()
+    expect(screen.getByText('€980.00')).toBeInTheDocument()
+
+    const table = await screen.findByRole('table', { name: 'Bank transactions' })
+    expect(within(table).getByText('£740.25')).toBeInTheDocument()
+    expect(within(table).getByText('€315.00')).toBeInTheDocument()
+  })
 })

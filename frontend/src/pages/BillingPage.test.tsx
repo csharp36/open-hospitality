@@ -274,4 +274,37 @@ describe('BillingPage', () => {
     )
     expect(await screen.findByRole('alert')).toHaveTextContent(/Stripe upstream unavailable/i)
   })
+
+  it('displays a currency badge for non-USD subscriptions and hides it for USD', async () => {
+    vi.mocked(getBillingStatus).mockResolvedValue(
+      makeBillingStatus({
+        status: 'active',
+        currency: 'GBP',
+        price_display: '£31 / property / month',
+        has_customer: true,
+        has_subscription: true,
+      }),
+    )
+
+    renderBillingRoute()
+
+    expect(await screen.findByText('GBP')).toBeInTheDocument()
+    expect(screen.getAllByText('£31 / property / month').length).toBeGreaterThan(0)
+  })
+
+  it('omits the currency badge when subscription currency is USD', async () => {
+    vi.mocked(getBillingStatus).mockResolvedValue(
+      makeBillingStatus({
+        status: 'active',
+        currency: 'USD',
+        has_customer: true,
+        has_subscription: true,
+      }),
+    )
+
+    renderBillingRoute()
+
+    expect(await screen.findByText('Active')).toBeInTheDocument()
+    expect(screen.queryByText('USD')).not.toBeInTheDocument()
+  })
 })

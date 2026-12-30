@@ -322,6 +322,13 @@ class Settings(BaseSettings):
     stripe_base_url: str = "https://api.stripe.com"
     billing_trial_days: int = 30
     billing_price_display: str = "$39 / property / month"
+    # Phase 0D: Multi-currency Stripe pricing, automatic tax, VAT/GST ID
+    # collection, and regional Local Payment Methods (all opt-in, default off
+    # so existing US PROD/DEMO behavior is 100% unchanged).
+    stripe_price_ids_by_currency: str = ""
+    stripe_automatic_tax_enabled: bool = False
+    stripe_tax_id_collection_enabled: bool = False
+    stripe_local_payment_methods_enabled: bool = False
 
     @property
     def is_production(self) -> bool:

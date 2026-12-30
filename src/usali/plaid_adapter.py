@@ -27,6 +27,41 @@ from usali.bank_provider import (
 
 # ADR-012 §1: read-only transactions/balances only. Never add `auth` or `transfer`.
 PLAID_PRODUCTS: tuple[str, ...] = ("transactions",)
+PLAID_SUPPORTED_COUNTRIES: frozenset[str] = frozenset(
+    {"US", "CA", "GB", "IE", "FR", "DE", "ES", "IT", "NL"}
+)
+PLAID_SUPPORTED_LANGUAGES: frozenset[str] = frozenset(
+    {"en", "fr", "es", "de", "it", "nl"}
+)
+
+
+def _normalize_country_codes(country_codes: list[str] | None) -> list[str]:
+    if not country_codes:
+        return ["US"]
+    seen: set[str] = set()
+    out: list[str] = []
+    for raw in country_codes:
+        code = str(raw).strip().upper()
+        if code in PLAID_SUPPORTED_COUNTRIES and code not in seen:
+            seen.add(code)
+            out.append(code)
+    return out or ["US"]
+
+
+def _normalize_language(language: str | None) -> str:
+    if not language:
+        return "en"
+    prefix = str(language).strip().replace("_", "-").split("-", 1)[0].lower()
+    return prefix if prefix in PLAID_SUPPORTED_LANGUAGES else "en"
+
+
+def _normalize_currency(iso_code: Any, unofficial_code: Any = None) -> str:
+    for candidate in (iso_code, unofficial_code):
+        if isinstance(candidate, str):
+            code = candidate.strip().upper()
+            if len(code) == 3 and code.isalpha():
+                return code
+    return "USD"
 
 
 class PlaidAdapter:
@@ -74,15 +109,21 @@ class PlaidAdapter:
             raise BankProviderError(f"Plaid {path} returned unexpected payload shape")
         return data
 
-    def create_link_token(self, *, client_user_id: str) -> LinkTokenResult:
+    def create_link_token(
+        self,
+        *,
+        client_user_id: str,
+        country_codes: list[str] | None = None,
+        language: str = "en",
+    ) -> LinkTokenResult:
         data = self._post(
             "/link/token/create",
             {
                 "user": {"client_user_id": client_user_id},
                 "client_name": "Open Hospitality",
                 "products": list(PLAID_PRODUCTS),
-                "country_codes": ["US"],
-                "language": "en",
+                "country_codes": _normalize_country_codes(country_codes),
+                "language": _normalize_language(language),
             },
         )
         return LinkTokenResult(
@@ -107,6 +148,10 @@ class PlaidAdapter:
         for raw in data.get("accounts", []):
             balances = raw.get("balances") or {}
             current = balances.get("current")
+            currency = _normalize_currency(
+                balances.get("iso_currency_code"),
+                balances.get("unofficial_currency_code"),
+            )
             mask_raw = raw.get("mask")
             mask = str(mask_raw)[-4:] if mask_raw else None
             out.append(
@@ -116,6 +161,7 @@ class PlaidAdapter:
                     mask=mask,
                     subtype=str(raw["subtype"]) if raw.get("subtype") else None,
                     current_balance=Decimal(str(current)) if current is not None else Decimal("0"),
+                    currency=currency,
                 )
             )
         return out
@@ -150,6 +196,10 @@ class PlaidAdapter:
             category = str(pfc["primary"])
         elif raw.get("category") and isinstance(raw["category"], list):
             category = str(raw["category"][0])
+        currency = _normalize_currency(
+            raw.get("iso_currency_code"),
+            raw.get("unofficial_currency_code"),
+        )
         return ProviderTransaction(
             external_txn_id=str(raw["transaction_id"]),
             external_account_id=str(raw["account_id"]),
@@ -160,4 +210,5 @@ class PlaidAdapter:
             merchant_name=str(raw["merchant_name"]) if raw.get("merchant_name") else None,
             category=category,
             pending=bool(raw.get("pending", False)),
+            currency=currency,
         )

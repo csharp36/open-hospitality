@@ -106,6 +106,11 @@ def _q2(value: Decimal) -> Decimal:
     return value.quantize(_CENTS)
 
 
+def _norm_currency(code: str | None) -> str:
+    clean = (code or "USD").strip().upper()
+    return clean if len(clean) == 3 and clean.isalpha() else "USD"
+
+
 def connect_bank(
     session: Session,
     provider: BankFeedProvider,
@@ -148,6 +153,7 @@ def connect_bank(
             name=pa.name[:120],
             mask=pa.mask[-4:] if pa.mask else None,
             subtype=pa.subtype[:40] if pa.subtype else None,
+            currency=_norm_currency(pa.currency),
             current_balance=pa.current_balance,
             balance_as_of=now,
         )
@@ -451,6 +457,7 @@ def sync_connection(
                 name=pa.name[:120],
                 mask=pa.mask[-4:] if pa.mask else None,
                 subtype=pa.subtype[:40] if pa.subtype else None,
+                currency=_norm_currency(pa.currency),
                 current_balance=pa.current_balance,
                 balance_as_of=now,
             )
@@ -461,6 +468,7 @@ def sync_connection(
             acct.name = pa.name[:120]
             acct.mask = pa.mask[-4:] if pa.mask else acct.mask
             acct.subtype = pa.subtype[:40] if pa.subtype else acct.subtype
+            acct.currency = _norm_currency(pa.currency)
             acct.current_balance = pa.current_balance
             acct.balance_as_of = now
 
@@ -487,6 +495,7 @@ def sync_connection(
                         posted_date=pt.posted_date,
                         authorized_date=pt.authorized_date,
                         amount=pt.amount,
+                        currency=_norm_currency(pt.currency),
                         name=pt.name[:200],
                         merchant_name=pt.merchant_name[:200] if pt.merchant_name else None,
                         category=pt.category[:100] if pt.category else None,
@@ -499,6 +508,7 @@ def sync_connection(
                 row.posted_date = pt.posted_date
                 row.authorized_date = pt.authorized_date
                 row.amount = pt.amount
+                row.currency = _norm_currency(pt.currency)
                 row.name = pt.name[:200]
                 row.merchant_name = pt.merchant_name[:200] if pt.merchant_name else None
                 row.category = pt.category[:100] if pt.category else None

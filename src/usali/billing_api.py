@@ -56,6 +56,7 @@ _HANDLED_EVENTS = frozenset(
         "customer.subscription.created",
         "customer.subscription.updated",
         "customer.subscription.deleted",
+        "invoice.paid",
         "invoice.payment_failed",
     }
 )
@@ -75,6 +76,7 @@ class BillingStatusResponse(BaseModel):
     provider: BillingProviderName
     status: BillingStatusName
     plan_code: str
+    currency: str = "USD"
     price_display: str
     trial_days: int
     property_count: int
@@ -109,6 +111,19 @@ def _as_billing_status(raw: str | None) -> BillingStatusName:
     return "not_started"
 
 
+def _primary_org_currency(session: Session) -> str:
+    raw = session.execute(
+        select(Property.currency)
+        .order_by(Property.created_at, Property.property_id)
+        .limit(1)
+    ).scalar_one_or_none()
+    if raw:
+        clean = raw.strip().upper()
+        if len(clean) == 3 and clean.isalpha():
+            return clean
+    return "USD"
+
+
 @router.get("/status")
 def get_billing_status(request: Request) -> BillingStatusResponse:
     provider = _provider(request)
@@ -119,11 +134,13 @@ def get_billing_status(request: Request) -> BillingStatusResponse:
             session.execute(select(func.count(Property.property_id))).scalar_one()
         )
         status_val = _as_billing_status(sub.status if sub is not None else None)
+        currency = sub.currency if sub is not None else _primary_org_currency(session)
         return BillingStatusResponse(
             configured=provider.is_configured,
             provider=provider.provider_name,
             status=status_val,
             plan_code=sub.plan_code if sub is not None else "standard_per_property",
+            currency=currency,
             price_display=settings.billing_price_display,
             trial_days=settings.billing_trial_days,
             property_count=property_count,
@@ -166,10 +183,12 @@ def start_checkout(
             session.execute(select(func.count(Property.property_id))).scalar_one()
         )
         seats = max(1, property_count)
+        currency = _primary_org_currency(session)
         sub = session.execute(select(OrgSubscription)).scalar_one_or_none()
         if sub is None:
             sub = OrgSubscription(
                 plan_code="standard_per_property",
+                currency=currency,
                 status="incomplete",
                 property_seats=seats,
             )
@@ -195,10 +214,12 @@ def start_checkout(
                 trial_days=settings.billing_trial_days,
                 success_url=f"{base}/billing?checkout=success",
                 cancel_url=f"{base}/billing?checkout=canceled",
+                currency=currency,
             )
         except BillingError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from None
 
+        sub.currency = currency
         sub.property_seats = seats
         sub.updated_at = datetime.now(UTC)
         session.add(
@@ -423,6 +444,22 @@ async def stripe_webhook(request: Request) -> dict[str, bool]:
             )
             session.add(sub)
 
+        existing_sub_id = sub.stripe_subscription_id
+        if (
+            event_type.startswith("invoice.")
+            and existing_sub_id
+            and subscription_id
+            and subscription_id != existing_sub_id
+        ):
+            logger.warning(
+                "Ignoring stale Stripe %s for subscription %s (active=%s, org_id=%s)",
+                event_type,
+                subscription_id,
+                existing_sub_id,
+                org_id,
+            )
+            return {"received": True}
+
         if customer_id:
             sub.stripe_customer_id = customer_id
         if subscription_id:
@@ -456,6 +493,9 @@ async def stripe_webhook(request: Request) -> dict[str, bool]:
         elif event_type == "customer.subscription.deleted":
             sub.status = "canceled"
             sub.cancel_at_period_end = False
+        elif event_type == "invoice.paid":
+            if sub.status in ("incomplete", "past_due"):
+                sub.status = "active"
         elif event_type == "invoice.payment_failed":
             sub.status = "past_due"
 

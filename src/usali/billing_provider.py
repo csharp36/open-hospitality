@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import hashlib
 import hmac
 import json
+import logging
 import time
 from typing import Any, Literal, Protocol
 
@@ -19,8 +20,23 @@ import httpx
 
 from usali.config import Settings
 
+logger = logging.getLogger("usali.billing")
+
 BillingProviderName = Literal["none", "mock", "stripe"]
 _WEBHOOK_TOLERANCE_SECONDS = 300
+
+REGIONAL_PAYMENT_METHOD_TYPES: dict[str, tuple[str, ...]] = {
+    "USD": ("card",),
+    "CAD": ("card", "acss_debit"),
+    "GBP": ("card", "bacs_debit"),
+    "AUD": ("card", "au_becs_debit"),
+    "EUR": ("card", "sepa_debit"),
+}
+
+
+def payment_method_types_for_currency(currency: str) -> tuple[str, ...]:
+    """Return Stripe Checkout payment_method_types for an ISO-4217 currency."""
+    return REGIONAL_PAYMENT_METHOD_TYPES.get((currency or "USD").strip().upper(), ("card",))
 
 
 class BillingError(RuntimeError):
@@ -59,6 +75,7 @@ class BillingProvider(Protocol):
         trial_days: int,
         success_url: str,
         cancel_url: str,
+        currency: str = "USD",
     ) -> CheckoutSessionResult: ...
 
     def create_portal_session(
@@ -151,6 +168,10 @@ class StripeBillingProvider:
         base_url: str = "https://api.stripe.com",
         transport: httpx.BaseTransport | None = None,
         timeout: float = 15.0,
+        price_ids_by_currency: dict[str, str] | None = None,
+        automatic_tax_enabled: bool = False,
+        tax_id_collection_enabled: bool = False,
+        local_payment_methods_enabled: bool = False,
     ) -> None:
         self._secret_key = secret_key.strip()
         self._webhook_secret = webhook_secret.strip()
@@ -158,6 +179,14 @@ class StripeBillingProvider:
         self._base_url = base_url.rstrip("/")
         self._transport = transport
         self._timeout = timeout
+        self._price_ids_by_currency: dict[str, str] = {
+            k.strip().upper(): v.strip()
+            for k, v in (price_ids_by_currency or {}).items()
+            if k.strip() and v.strip()
+        }
+        self._automatic_tax_enabled = automatic_tax_enabled
+        self._tax_id_collection_enabled = tax_id_collection_enabled
+        self._local_payment_methods_enabled = local_payment_methods_enabled
 
     @property
     def provider_name(self) -> BillingProviderName:
@@ -165,7 +194,7 @@ class StripeBillingProvider:
 
     @property
     def is_configured(self) -> bool:
-        return bool(self._secret_key and self._price_id)
+        return bool(self._secret_key and (self._price_id or self._price_ids_by_currency))
 
     def _request(
         self, method: str, path: str, *, data: dict[str, str] | None = None
@@ -226,14 +255,19 @@ class StripeBillingProvider:
         trial_days: int,
         success_url: str,
         cancel_url: str,
+        currency: str = "USD",
     ) -> CheckoutSessionResult:
-        if not self._price_id:
+        norm_currency = (currency or "USD").strip().upper()
+        resolved_price_id = (
+            self._price_ids_by_currency.get(norm_currency) or self._price_id
+        )
+        if not resolved_price_id:
             raise BillingError("Stripe price_id is not configured")
         seats = max(1, quantity)
         form: dict[str, str] = {
             "mode": "subscription",
             "customer": customer_id,
-            "line_items[0][price]": self._price_id,
+            "line_items[0][price]": resolved_price_id,
             "line_items[0][quantity]": str(seats),
             "payment_method_collection": "always",
             "allow_promotion_codes": "true",
@@ -245,6 +279,17 @@ class StripeBillingProvider:
         }
         if trial_days > 0:
             form["subscription_data[trial_period_days]"] = str(trial_days)
+        if self._automatic_tax_enabled:
+            form["automatic_tax[enabled]"] = "true"
+            form["customer_update[address]"] = "auto"
+        if self._tax_id_collection_enabled:
+            form["tax_id_collection[enabled]"] = "true"
+            form["customer_update[name]"] = "auto"
+        if self._local_payment_methods_enabled:
+            for idx, pm_type in enumerate(
+                payment_method_types_for_currency(norm_currency)
+            ):
+                form[f"payment_method_types[{idx}]"] = pm_type
 
         body = self._request("POST", "/v1/checkout/sessions", data=form)
         url = body.get("url")
@@ -344,6 +389,7 @@ class LocalMockBillingProvider:
         trial_days: int,
         success_url: str,
         cancel_url: str,
+        currency: str = "USD",
     ) -> CheckoutSessionResult:
         self._checkout_counter += 1
         session_id = f"cs_mock_{org_id}_{self._checkout_counter}"
@@ -357,6 +403,7 @@ class LocalMockBillingProvider:
                 "trial_days": trial_days,
                 "success_url": success_url,
                 "cancel_url": cancel_url,
+                "currency": (currency or "USD").strip().upper(),
             }
         )
         return CheckoutSessionResult(
@@ -404,6 +451,7 @@ class DisabledBillingProvider:
         trial_days: int,
         success_url: str,
         cancel_url: str,
+        currency: str = "USD",
     ) -> CheckoutSessionResult:
         raise BillingError("billing is not configured")
 
@@ -421,6 +469,29 @@ class DisabledBillingProvider:
         raise BillingError("billing is not configured")
 
 
+def _parse_price_ids_by_currency(raw: str) -> dict[str, str]:
+    text_val = (raw or "").strip()
+    if not text_val:
+        return {}
+    try:
+        parsed = json.loads(text_val)
+    except json.JSONDecodeError:
+        logger.warning(
+            "Ignoring malformed USALI_STRIPE_PRICE_IDS_BY_CURRENCY JSON"
+        )
+        return {}
+    if not isinstance(parsed, dict):
+        logger.warning(
+            "Ignoring non-object USALI_STRIPE_PRICE_IDS_BY_CURRENCY JSON"
+        )
+        return {}
+    out: dict[str, str] = {}
+    for k, v in parsed.items():
+        if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip():
+            out[k.strip().upper()] = v.strip()
+    return out
+
+
 def billing_provider_from_settings(settings: Settings) -> BillingProvider:
     if settings.billing_provider == "stripe":
         return StripeBillingProvider(
@@ -428,6 +499,12 @@ def billing_provider_from_settings(settings: Settings) -> BillingProvider:
             webhook_secret=settings.stripe_webhook_secret,
             price_id=settings.stripe_price_id,
             base_url=settings.stripe_base_url,
+            price_ids_by_currency=_parse_price_ids_by_currency(
+                settings.stripe_price_ids_by_currency
+            ),
+            automatic_tax_enabled=settings.stripe_automatic_tax_enabled,
+            tax_id_collection_enabled=settings.stripe_tax_id_collection_enabled,
+            local_payment_methods_enabled=settings.stripe_local_payment_methods_enabled,
         )
     if settings.billing_provider == "mock":
         return LocalMockBillingProvider(

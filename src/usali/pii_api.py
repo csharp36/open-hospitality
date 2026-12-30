@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -20,6 +20,8 @@ from usali.auth import PAYROLL_ADMIN, Principal, request_session_factory, requir
 from usali.config import get_settings
 from usali.deposit_accounts import AllocationSpec, allocation_violation
 from usali.models import (
+    DEPOSIT_RAIL_SCHEMES,
+    TAX_ID_TYPES,
     AuditEvent,
     DepositAccount,
     Employee,
@@ -71,12 +73,23 @@ def pii_public_key(request: Request) -> PublicKeyModel:
 
 class ProfileBody(BaseModel):
     ssn: str | None = None
+    tax_id_type: str | None = None
     tax_elections: str | None = None
+
+    @field_validator("tax_id_type")
+    @classmethod
+    def _valid_tax_id_type(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        if v not in TAX_ID_TYPES:
+            raise ValueError(f"tax_id_type must be one of {list(TAX_ID_TYPES)}")
+        return v
 
 
 class ProfileStatus(BaseModel):
     employee_id: int
     ssn_on_file: bool
+    tax_id_type: str = "us_ssn"
     tax_elections_on_file: bool
 
 
@@ -84,6 +97,7 @@ def _status(profile: EmployeePayrollProfile) -> ProfileStatus:
     return ProfileStatus(
         employee_id=profile.employee_id,
         ssn_on_file=profile.ssn_sealed is not None,
+        tax_id_type=profile.tax_id_type,
         tax_elections_on_file=profile.tax_elections_sealed is not None,
     )
 
@@ -139,6 +153,8 @@ def put_profile(
             session.add(profile)
         for field, sealed in validated.items():
             setattr(profile, f"{field}_sealed", sealed)
+        if body.tax_id_type is not None:
+            profile.tax_id_type = body.tax_id_type
         session.add(
             AuditEvent(
                 actor_subject=principal.subject,
@@ -184,6 +200,7 @@ def get_profile(
         if profile is None:
             status = ProfileStatus(
                 employee_id=employee_id, ssn_on_file=False,
+                tax_id_type="us_ssn",
                 tax_elections_on_file=False,
             )
         else:
@@ -195,12 +212,23 @@ def get_profile(
 class DepositAccountBody(BaseModel):
     allocation_type: str
     allocation_value: Decimal | None = None
+    rail_scheme: str = "us_ach"
     # Constrained at the boundary so a bad value is a 422, never a DB 500.
-    # (NULL account_type exists only on backfilled rows; every NEW write
-    # states a real type.)
-    account_type: Literal["checking", "savings"]
-    sealed_account: str
-    sealed_routing: str
+    # (NULL account_type exists only on backfilled rows and non-us_ach rails;
+    # every NEW us_ach write states a real type.)
+    account_type: Literal["checking", "savings"] | None = None
+    sealed_account: str = ""
+    sealed_routing: str = ""
+    sealed_payload: str | None = None
+
+    @field_validator("rail_scheme")
+    @classmethod
+    def _valid_rail_scheme(cls, v: str) -> str:
+        if v not in DEPOSIT_RAIL_SCHEMES:
+            raise ValueError(
+                f"rail_scheme must be one of {list(DEPOSIT_RAIL_SCHEMES)}"
+            )
+        return v
 
     @field_validator("allocation_value")
     @classmethod
@@ -222,6 +250,24 @@ class DepositAccountBody(BaseModel):
             raise ValueError("allocation_value is out of range")
         return v
 
+    @model_validator(mode="after")
+    def _validate_rail_fields(self) -> "DepositAccountBody":
+        if self.rail_scheme == "us_ach":
+            if self.account_type not in ("checking", "savings"):
+                raise ValueError(
+                    "account_type must be 'checking' or 'savings' for us_ach"
+                )
+            if not self.sealed_account or not self.sealed_routing:
+                raise ValueError(
+                    "sealed_account and sealed_routing are required for us_ach"
+                )
+        else:
+            if not self.sealed_payload:
+                raise ValueError(
+                    "sealed_payload is required for non-us_ach deposit rails"
+                )
+        return self
+
 
 class DepositAccountsBody(BaseModel):
     accounts: list[DepositAccountBody]
@@ -236,10 +282,12 @@ class DepositAccountStatus(BaseModel):
     ordinal: int
     allocation_type: str
     allocation_value: str | None
-    # None only on backfilled rows whose pre-E5 profile never stated a type.
+    rail_scheme: str = "us_ach"
+    # None on backfilled rows whose pre-E5 profile never stated a type, or non-us_ach rails.
     account_type: str | None
     account_on_file: bool
     routing_on_file: bool
+    payload_on_file: bool = False
 
 
 class DepositAccountsStatus(BaseModel):
@@ -261,12 +309,14 @@ def _deposit_status(employee_id: int, rows: list[DepositAccount]) -> DepositAcco
                     str(r.allocation_value.quantize(Decimal("0.01")))
                     if r.allocation_value is not None else None
                 ),
+                rail_scheme=r.rail_scheme,
                 account_type=r.account_type,
                 # A backfilled half-entered profile holds '' in the never-
                 # sealed slot; it is not on file, exactly as the missing
                 # COLUMN was not before E5.
                 account_on_file=r.sealed_account != "",
                 routing_on_file=r.sealed_routing != "",
+                payload_on_file=bool(r.sealed_payload),
             )
             for r in sorted(rows, key=lambda r: r.ordinal)
         ],
@@ -306,8 +356,12 @@ def put_deposit_accounts(
         raise HTTPException(status_code=422, detail=violation)
     current_key_id = _opener(request).public_key().key_id
     for account in body.accounts:
-        _validate_sealed(account.sealed_account, current_key_id)
-        _validate_sealed(account.sealed_routing, current_key_id)
+        if account.rail_scheme == "us_ach":
+            _validate_sealed(account.sealed_account, current_key_id)
+            _validate_sealed(account.sealed_routing, current_key_id)
+        else:
+            assert account.sealed_payload is not None
+            _validate_sealed(account.sealed_payload, current_key_id)
     with _session(request) as session:
         if session.get(Employee, employee_id) is None:
             raise HTTPException(status_code=404, detail="employee not found")
@@ -322,9 +376,11 @@ def put_deposit_accounts(
                 ordinal=i,
                 allocation_type=a.allocation_type,
                 allocation_value=a.allocation_value,
-                account_type=a.account_type,
-                sealed_account=a.sealed_account,
-                sealed_routing=a.sealed_routing,
+                rail_scheme=a.rail_scheme,
+                account_type=a.account_type if a.rail_scheme == "us_ach" else None,
+                sealed_account=a.sealed_account if a.rail_scheme == "us_ach" else "",
+                sealed_routing=a.sealed_routing if a.rail_scheme == "us_ach" else "",
+                sealed_payload=None if a.rail_scheme == "us_ach" else a.sealed_payload,
                 legacy_sealed=False,
             )
             for i, a in enumerate(body.accounts, start=1)
