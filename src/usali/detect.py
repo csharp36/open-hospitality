@@ -71,17 +71,22 @@ _REPORT_SIGNATURES: list[_Signature] = [
 # of table bodies further down the page.
 _HEADER_WORD_LIMIT = 120
 
+# Direct Cloud PMS API sources (Phase 1C): ingested via native API connectors
+# (`pms_sync`) rather than PDF/XLSX file signatures.
+_API_PMS_SOURCES: frozenset[str] = frozenset({"mews", "cloudbeds"})
+
 
 def supported_pms_sources() -> frozenset[str]:
     """The PMS sources with a registered ingestion pipeline, lowercased.
 
-    Derived from `_REPORT_SIGNATURES` so there is ONE source of truth: signup
-    offers exactly the sources this repo can actually detect and parse. A
-    hand-maintained parallel list drifts the moment an adapter is registered (or
-    un-registered), and the failure is silent -- either a source is advertised
-    whose pack quarantines on ingest, or a working one is never offered.
+    Derived from `_REPORT_SIGNATURES` unioned with `_API_PMS_SOURCES` so there
+    is ONE source of truth: signup offers exactly the sources this repo can
+    actually detect/parse or sync via direct API. A hand-maintained parallel
+    list drifts the moment an adapter is registered (or un-registered), and the
+    failure is silent -- either a source is advertised whose pack quarantines
+    on ingest, or a working one is never offered.
     """
-    return frozenset(sig.pms_source.lower() for sig in _REPORT_SIGNATURES)
+    return frozenset(sig.pms_source.lower() for sig in _REPORT_SIGNATURES) | _API_PMS_SOURCES
 
 
 # Sources that ingest statistics and ledger balances but do not back the

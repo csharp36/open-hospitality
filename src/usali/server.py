@@ -62,6 +62,13 @@ from usali.otp import OtpService
 from usali.payroll_run_api import router as payroll_run_router
 from usali.photo_store import PhotoStore, photo_store_from_settings
 from usali.pii_api import router as pii_router
+from usali.pms_api import (
+    build_pms_provider_from_settings,
+    exchange_cloudbeds_code_from_settings,
+    pms_callback_router,
+)
+from usali.pms_api import router as pms_router
+from usali.pms_provider import PmsProvider, PmsTokenUpdate
 from usali.preview import PreviewPayload, build_financial_preview
 from usali.intake_address_api import router as intake_address_router
 from usali.intake_api import router as intake_router
@@ -356,6 +363,8 @@ def create_app(
     ) = None,
     exchange_qbo_code: Callable[[str], str] | None = None,
     exchange_xero_code: Callable[[str], tuple[str, str]] | None = None,
+    pms_provider_factory: Callable[..., PmsProvider] | None = None,
+    exchange_cloudbeds_code: Callable[[str], PmsTokenUpdate] | None = None,
     bank_provider: BankFeedProvider | None = None,
     billing_provider: BillingProvider | None = None,
     llm_provider: LLMProvider | None = None,
@@ -523,6 +532,16 @@ def create_app(
     # `verify_integration` above closes for D-OH17.8.
     app.state.exchange_qbo_code = exchange_qbo_code or _exchange_qbo_code_from_settings
     app.state.exchange_xero_code = exchange_xero_code or _exchange_xero_code_from_settings
+    app.state.build_pms_provider = pms_provider_factory or build_pms_provider_from_settings
+    if exchange_cloudbeds_code is not None:
+        app.state.exchange_cloudbeds_code = exchange_cloudbeds_code
+    else:
+        _pub_base = str(app.state.public_base_url)
+        app.state.exchange_cloudbeds_code = (
+            lambda code, _base=_pub_base: exchange_cloudbeds_code_from_settings(
+                code, public_base_url=_base
+            )
+        )
     # Face engine seam (F3). Tests inject a fake; the default loads the ONNX
     # models lazily on the first face route and is SHARED for the app's
     # lifetime (two onnxruntime sessions per process, not per request).
@@ -584,6 +603,11 @@ def create_app(
     # adding `dependencies=` here. Do not merge it back into
     # `integrations_router`; do not add gates to it.
     app.include_router(integrations_callback_router)
+    # Direct Cloud PMS API connectors (Phase 1C — Mews & Cloudbeds):
+    # authenticated management/sync rides operator_gates; Cloudbeds OAuth2
+    # callback is mounted ungated and verifies domain-tagged `pms_cloudbeds:` HMAC state.
+    app.include_router(pms_router, dependencies=operator_gates)
+    app.include_router(pms_callback_router)
     # Face-template enrollment (F3). Route-level require_onboarder narrows to
     # org_admin/property_gm — require_operator is only the outer gate.
     app.include_router(face_enrollment_router, dependencies=operator_gates)

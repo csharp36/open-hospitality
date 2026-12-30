@@ -30,8 +30,14 @@ _HEADER_WORD_LIMIT = 120
 
 # One entry per registered source, pinned in tests/test_recognition.py by
 # test_every_supported_source_has_a_display_name.
-_DISPLAY_NAMES = {"OPERA": "Opera", "AUTOCLERK": "AutoClerk",
-                  "CHOICEADVANTAGE": "choiceADVANTAGE", "HOTELKEY": "HotelKey"}
+_DISPLAY_NAMES = {
+    "OPERA": "Opera",
+    "AUTOCLERK": "AutoClerk",
+    "CHOICEADVANTAGE": "choiceADVANTAGE",
+    "HOTELKEY": "HotelKey",
+    "MEWS": "Mews",
+    "CLOUDBEDS": "Cloudbeds",
+}
 
 
 def display_name(pms_source: str) -> str:

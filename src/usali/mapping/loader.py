@@ -39,6 +39,8 @@ BASE_MAPPING_FILES: dict[str, Path] = {
     "AUTOCLERK": _MAPPING_DIR / "autoclerk.yaml",
     "CHOICEADVANTAGE": _MAPPING_DIR / "choiceadvantage.yaml",
     "HOTELKEY": _MAPPING_DIR / "hotelkey.yaml",
+    "MEWS": _MAPPING_DIR / "mews.yaml",
+    "CLOUDBEDS": _MAPPING_DIR / "cloudbeds.yaml",
 }
 
 

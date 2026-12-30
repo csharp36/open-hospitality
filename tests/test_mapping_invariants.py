@@ -23,7 +23,14 @@ _DICTIONARY_KEYS = frozenset(
     {"source", "code", "edition", "major", "sub", "line_item"}
 )
 
-_KNOWN_DICTIONARIES = {"opera.yaml", "choiceadvantage.yaml", "autoclerk.yaml", "hotelkey.yaml"}
+_KNOWN_DICTIONARIES = {
+    "opera.yaml",
+    "choiceadvantage.yaml",
+    "autoclerk.yaml",
+    "hotelkey.yaml",
+    "mews.yaml",
+    "cloudbeds.yaml",
+}
 
 
 def _discover_dictionaries() -> dict[str, list[MappingEntry]]:

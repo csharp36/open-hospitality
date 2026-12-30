@@ -236,6 +236,8 @@ def test_l1_round_trips_on_an_empty_database():
                 # z1a0str (OH-13): STR / Weekly STAR benchmark runs & facts.
                 "ix_str_report_run_org_id",
                 "ix_str_benchmark_fact_org_id",
+                # e2e0pmsapi (Phase 1C): direct Cloud PMS API connections.
+                "ix_pms_connection_org_id",
             }
             assert set(_l1._ORG_TABLES) | {"property"} <= org_id_tables()
 

@@ -2759,3 +2759,52 @@ export interface StrUploadResponse {
   duplicate: boolean
   inbox_item_id: number
 }
+
+// --- Direct Cloud PMS API connectors (Phase 1C) ------------------------------
+
+export type PmsApiProvider = 'mews' | 'cloudbeds'
+
+export interface PmsConnectionStatus {
+  property_id: string
+  provider: PmsApiProvider
+  external_property_id: string | null
+  api_base_url: string | null
+  has_access_token: boolean
+  has_refresh_token: boolean
+  token_expires_at: string | null
+  last_synced_at: string | null
+  last_sync_business_date: string | null
+  last_sync_status: 'ok' | 'error' | null
+  last_sync_error: string | null
+  connected_at: string
+  connected_by: string
+}
+
+export interface PmsConnectionsResponse {
+  connections: PmsConnectionStatus[]
+}
+
+export interface PropertyPmsConnectionResponse {
+  connection: PmsConnectionStatus | null
+}
+
+export interface SavePmsConnectionRequest {
+  provider: PmsApiProvider
+  access_token: string
+  external_property_id?: string | null
+  api_base_url?: string | null
+}
+
+export interface PmsSyncResult {
+  property_id: string
+  provider: PmsApiProvider
+  business_date: string
+  batch_id: number
+  financial_rows: number
+  statistic_rows: number
+  promoted_facts: number
+  mapping_exceptions: number
+  journal_entry_id: number | null
+  retained_report_id: number | null
+  idempotent_replay: boolean
+}

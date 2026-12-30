@@ -50,6 +50,10 @@ _CREDENTIAL_URL_FIELDS = (
     "kc_admin_base_url",
     "llm_base_url",
     "stripe_base_url",
+    "mews_base_url",
+    "cloudbeds_base_url",
+    "cloudbeds_authorize_url",
+    "cloudbeds_token_url",
 )
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
@@ -329,6 +333,17 @@ class Settings(BaseSettings):
     stripe_automatic_tax_enabled: bool = False
     stripe_tax_id_collection_enabled: bool = False
     stripe_local_payment_methods_enabled: bool = False
+
+    # Direct Cloud PMS API connectors (Phase 1C — Mews & Cloudbeds).
+    # All optional with safe HTTPS defaults; credential URLs are enforced
+    # HTTPS-only for non-loopback hosts in production via _CREDENTIAL_URL_FIELDS.
+    mews_base_url: str = "https://api.mews.com"
+    mews_client_token: str = ""
+    cloudbeds_base_url: str = "https://api.cloudbeds.com/api/v1.2"
+    cloudbeds_authorize_url: str = "https://hotels.cloudbeds.com/api/v1.1/oauth"
+    cloudbeds_token_url: str = "https://hotels.cloudbeds.com/api/v1.1/access_token"
+    cloudbeds_client_id: str = ""
+    cloudbeds_client_secret: str = ""
 
     @property
     def is_production(self) -> bool:

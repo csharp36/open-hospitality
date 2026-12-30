@@ -13,9 +13,11 @@ vi.mock('../api/client', async (importOriginal) => ({
   disconnectIntegration: vi.fn(),
   getAuthorizeUrl: vi.fn(),
   getMe: vi.fn(),
+  getPmsConnections: vi.fn(),
 }))
 import {
   ApiError, connectIntegration, disconnectIntegration, getAuthorizeUrl, getIntegrations, getMe,
+  getPmsConnections,
 } from '../api/client'
 import type { Integration } from '../api/types'
 
@@ -79,6 +81,7 @@ function renderPage(entry = '/integrations') {
 describe('IntegrationsPage', () => {
   beforeEach(() => {
     vi.mocked(getMe).mockResolvedValue({ subject: 's', username: 'u', roles: ['org_admin'] })
+    vi.mocked(getPmsConnections).mockResolvedValue({ connections: [] })
   })
 
   it('shows a connected integration with its identifier', async () => {
@@ -443,5 +446,64 @@ describe('IntegrationsPage', () => {
     await waitFor(() => {
       expect(router.state.location.search).not.toHaveProperty('connected')
     })
+  })
+
+  it('shows Cloud PMS Connectors card with unconnected summary and link to /property-config', async () => {
+    vi.mocked(getIntegrations).mockResolvedValue({ items: [] })
+    vi.mocked(getPmsConnections).mockResolvedValue({ connections: [] })
+
+    renderPage()
+
+    const card = await screen.findByRole('region', { name: 'Cloud PMS Connectors' })
+    expect(card).toHaveTextContent(/Connect Mews or Cloudbeds per property/i)
+    const link = card.querySelector('a[href="/property-config"]')
+    expect(link).not.toBeNull()
+  })
+
+  it('shows Cloud PMS Connectors card with connected property count and provider names', async () => {
+    vi.mocked(getIntegrations).mockResolvedValue({ items: [] })
+    vi.mocked(getPmsConnections).mockResolvedValue({
+      connections: [
+        {
+          property_id: 'HISJ',
+          provider: 'mews',
+          external_property_id: 'ent-1',
+          api_base_url: null,
+          has_access_token: true,
+          has_refresh_token: false,
+          token_expires_at: null,
+          last_synced_at: '2026-12-29T06:00:00Z',
+          last_sync_business_date: '2026-12-28',
+          last_sync_status: 'ok',
+          last_sync_error: null,
+          connected_at: '2026-12-20T10:00:00Z',
+          connected_by: 'u',
+        },
+        {
+          property_id: 'LON1',
+          provider: 'cloudbeds',
+          external_property_id: 'cb-2',
+          api_base_url: null,
+          has_access_token: true,
+          has_refresh_token: true,
+          token_expires_at: '2026-12-31T00:00:00Z',
+          last_synced_at: null,
+          last_sync_business_date: null,
+          last_sync_status: null,
+          last_sync_error: null,
+          connected_at: '2026-12-29T10:00:00Z',
+          connected_by: 'u',
+        },
+      ],
+    })
+
+    renderPage()
+
+    const card = await screen.findByRole('region', { name: 'Cloud PMS Connectors' })
+    await waitFor(() => {
+      expect(card).toHaveTextContent('2 properties connected (Mews, Cloudbeds)')
+    })
+    const link = card.querySelector('a[href="/property-config"]')
+    expect(link).not.toBeNull()
   })
 })

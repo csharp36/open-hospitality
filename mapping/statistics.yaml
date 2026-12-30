@@ -54,3 +54,33 @@
 - {source: HOTELKEY, label: "Arrivals", code: ARRIVALS}
 - {source: HOTELKEY, label: "Departures", code: DEPARTURES}
 - {source: HOTELKEY, label: "No Shows", code: NO_SHOWS}
+# Mews Connector API (Phase 1C)
+- {source: MEWS, label: "Total Rooms", code: TOTAL_ROOMS}
+- {source: MEWS, label: "Rooms Available", code: ROOMS_AVAILABLE}
+- {source: MEWS, label: "Rooms Occupied", code: ROOMS_OCCUPIED}
+- {source: MEWS, label: "Occupancy %", code: OCCUPANCY_PCT}
+- {source: MEWS, label: "ADR", code: ADR}
+- {source: MEWS, label: "RevPAR", code: REVPAR}
+- {source: MEWS, label: "Room Revenue", code: ROOM_REVENUE}
+- {source: MEWS, label: "F&B Revenue", code: FB_REVENUE}
+- {source: MEWS, label: "Other Revenue", code: OTHER_REVENUE}
+- {source: MEWS, label: "Total Revenue", code: TOTAL_REVENUE}
+- {source: MEWS, label: "Arrivals", code: ARRIVALS}
+- {source: MEWS, label: "Departures", code: DEPARTURES}
+- {source: MEWS, label: "No Shows", code: NO_SHOWS}
+- {source: MEWS, label: "In-House Guests", code: IN_HOUSE_PERSONS}
+# Cloudbeds REST API (Phase 1C)
+- {source: CLOUDBEDS, label: "Total Rooms", code: TOTAL_ROOMS}
+- {source: CLOUDBEDS, label: "Rooms Available", code: ROOMS_AVAILABLE}
+- {source: CLOUDBEDS, label: "Rooms Occupied", code: ROOMS_OCCUPIED}
+- {source: CLOUDBEDS, label: "Occupancy %", code: OCCUPANCY_PCT}
+- {source: CLOUDBEDS, label: "ADR", code: ADR}
+- {source: CLOUDBEDS, label: "RevPAR", code: REVPAR}
+- {source: CLOUDBEDS, label: "Room Revenue", code: ROOM_REVENUE}
+- {source: CLOUDBEDS, label: "F&B Revenue", code: FB_REVENUE}
+- {source: CLOUDBEDS, label: "Other Revenue", code: OTHER_REVENUE}
+- {source: CLOUDBEDS, label: "Total Revenue", code: TOTAL_REVENUE}
+- {source: CLOUDBEDS, label: "Arrivals", code: ARRIVALS}
+- {source: CLOUDBEDS, label: "Departures", code: DEPARTURES}
+- {source: CLOUDBEDS, label: "No Shows", code: NO_SHOWS}
+- {source: CLOUDBEDS, label: "In-House Guests", code: IN_HOUSE_PERSONS}

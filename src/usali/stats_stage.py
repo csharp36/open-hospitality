@@ -20,20 +20,26 @@ def _row_hash(rec: StatisticRecord, file_hash: str, index: int) -> str:
 
 
 def stage_statistics(
-    session: Session, records: Sequence[StatisticRecord], *, source_file: str, file_hash: str
+    session: Session,
+    records: Sequence[StatisticRecord],
+    *,
+    source_file: str,
+    file_hash: str,
+    batch: IngestBatch | None = None,
 ) -> IngestBatch:
-    source = records[0].pms_source if records else "UNKNOWN"
-    report_type = records[0].report_type if records else "unknown"
-    batch = IngestBatch(
-        pms_source=source,
-        report_type=report_type,
-        source_file=source_file,
-        file_hash=file_hash,
-        status="staged",
-        row_count=len(records),
-    )
-    session.add(batch)
-    session.flush()
+    if batch is None:
+        source = records[0].pms_source if records else "UNKNOWN"
+        report_type = records[0].report_type if records else "unknown"
+        batch = IngestBatch(
+            pms_source=source,
+            report_type=report_type,
+            source_file=source_file,
+            file_hash=file_hash,
+            status="staged",
+            row_count=len(records),
+        )
+        session.add(batch)
+        session.flush()
 
     # L8-F3/F4: stamp org_id (the Core insert bypasses the write-wall) and add
     # it to the on_conflict target — see usali.stage.stage_records.

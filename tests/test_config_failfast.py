@@ -22,6 +22,10 @@ _CREDENTIAL_URL_FIELDS = (
     "delphi_base_url",
     "tripleseat_base_url",
     "kc_admin_base_url",
+    "mews_base_url",
+    "cloudbeds_base_url",
+    "cloudbeds_authorize_url",
+    "cloudbeds_token_url",
 )
 
 

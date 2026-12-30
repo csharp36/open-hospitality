@@ -262,12 +262,16 @@ def _is_support_blocked_surface(method: str, path: str) -> bool:
         return True
     if norm == "/api/integrations/accounting/authorize":
         return True
+    if norm.endswith("/pms-connection/authorize"):
+        return True
     if norm.startswith("/api/inbox/") and norm.endswith("/download"):
         return True
     if m not in _READ_ONLY_METHODS:
         if norm == "/api/payroll" or norm.startswith("/api/payroll/"):
             return True
         if norm == "/api/integrations" or norm.startswith("/api/integrations/"):
+            return True
+        if norm.endswith("/pms-connection") or "/pms-connection/" in norm:
             return True
         if norm == "/api/inbox" or norm.startswith("/api/inbox/"):
             return True

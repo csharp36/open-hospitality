@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import {
   ApiError, connectIntegration, disconnectIntegration, getAuthorizeUrl, getIntegrations,
+  getPmsConnections,
 } from '../api/client'
 import type { Integration, IntegrationProvider } from '../api/types'
 import { Card, PageHeader, controlClass } from '../components/ui'
@@ -253,6 +254,10 @@ export default function IntegrationsPage() {
     queryKey: ['integrations'],
     queryFn: getIntegrations,
   })
+  const pmsConnections = useQuery({
+    queryKey: ['pms-connections'],
+    queryFn: getPmsConnections,
+  })
 
   const search = route.useSearch()
   const navigate = route.useNavigate()
@@ -284,6 +289,23 @@ export default function IntegrationsPage() {
       </>
     )
   }
+
+  const connectedPms = pmsConnections.data?.connections ?? []
+  const connectedPmsProviders = Array.from(
+    new Set(
+      connectedPms.map((c) =>
+        c.provider === 'mews'
+          ? 'Mews'
+          : c.provider === 'cloudbeds'
+            ? 'Cloudbeds'
+            : c.provider,
+      ),
+    ),
+  )
+  const pmsConnectorSummary =
+    connectedPms.length > 0
+      ? `${connectedPms.length} ${connectedPms.length === 1 ? 'property' : 'properties'} connected (${connectedPmsProviders.join(', ')})`
+      : 'Connect Mews or Cloudbeds per property for direct automated night-audit sync.'
 
   return (
     <>
@@ -321,6 +343,20 @@ export default function IntegrationsPage() {
               className="rounded-control border border-line bg-surface px-3 py-1.5 text-sm font-medium text-ink hover:bg-surface-sunken"
             >
               Manage bank connections
+            </Link>
+          </div>
+        </Card>
+        <Card role="region" aria-label="Cloud PMS Connectors">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-medium text-ink">Cloud PMS Connectors</h2>
+              <p className="mt-1 text-sm text-ink-muted">{pmsConnectorSummary}</p>
+            </div>
+            <Link
+              to="/property-config"
+              className="rounded-control border border-line bg-surface px-3 py-1.5 text-sm font-medium text-ink hover:bg-surface-sunken"
+            >
+              Configure per property
             </Link>
           </div>
         </Card>

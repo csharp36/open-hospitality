@@ -24,14 +24,21 @@ vi.mock('../api/client', async (importOriginal) => ({
   // resolve so the rest of the page is exercised against a quiet section.
   getIntakeAddress: vi.fn(),
   getIntakeEvents: vi.fn(),
+  getPropertyPmsConnection: vi.fn(),
+  savePropertyPmsConnection: vi.fn(),
+  getCloudbedsAuthorizeUrl: vi.fn(),
+  deletePropertyPmsConnection: vi.fn(),
+  syncPropertyPms: vi.fn(),
 }))
 import {
-  ApiError, createProperty, getFiscalPeriods, getIntakeAddress, getIntakeEvents, getMe,
-  getProperties, getPropertyConfig, setCrmRef, updateProperty,
+  ApiError, createProperty, deletePropertyPmsConnection, getCloudbedsAuthorizeUrl,
+  getFiscalPeriods, getIntakeAddress, getIntakeEvents, getMe, getProperties,
+  getPropertyConfig, getPropertyPmsConnection, savePropertyPmsConnection, setCrmRef,
+  syncPropertyPms, updateProperty,
 } from '../api/client'
 
-function renderPage() {
-  const router = createAppRouter(createMemoryHistory({ initialEntries: ['/property-config'] }))
+function renderPage(entry = '/property-config') {
+  const router = createAppRouter(createMemoryHistory({ initialEntries: [entry] }))
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={qc}>
@@ -40,6 +47,7 @@ function renderPage() {
       </AuthContext.Provider>
     </QueryClientProvider>,
   )
+  return { router, qc }
 }
 
 beforeEach(() => {
@@ -57,6 +65,7 @@ beforeEach(() => {
     address: null, local_part: null, created_at: null, sender_domains: null,
   })
   vi.mocked(getIntakeEvents).mockResolvedValue({ events: [] })
+  vi.mocked(getPropertyPmsConnection).mockResolvedValue({ connection: null })
 })
 
 describe('PropertyConfigPage', () => {
@@ -665,5 +674,186 @@ describe('PropertyConfigPage', () => {
     expect(within(section).getByText(/written release required/i)).toBeInTheDocument()
     expect(within(section).getByText(/60-day cai declaration required/i)).toBeInTheDocument()
     expect(within(section).getByLabelText(/cai declaration date/i)).toHaveValue('2026-01-15')
+  })
+
+  it('offers MEWS and CLOUDBEDS in the PMS source selector', async () => {
+    renderPage()
+
+    const section = await screen.findByRole('region', { name: /pms and report detection/i })
+    const select = within(section).getByLabelText(/pms source/i)
+    const values = Array.from(select.querySelectorAll('option')).map(
+      (o) => (o as HTMLOptionElement).value,
+    )
+    expect(values).toContain('MEWS')
+    expect(values).toContain('CLOUDBEDS')
+  })
+
+  it('connects Mews Connector API with access token and optional enterprise ID', async () => {
+    vi.mocked(savePropertyPmsConnection).mockResolvedValue({
+      connection: {
+        property_id: 'HISJ',
+        provider: 'mews',
+        external_property_id: 'ent-mews-1',
+        api_base_url: null,
+        has_access_token: true,
+        has_refresh_token: false,
+        token_expires_at: null,
+        last_synced_at: null,
+        last_sync_business_date: null,
+        last_sync_status: null,
+        last_sync_error: null,
+        connected_at: '2026-12-30T10:00:00Z',
+        connected_by: 'u',
+      },
+    })
+
+    renderPage()
+
+    const section = await screen.findByRole('region', { name: /direct cloud pms api connector/i })
+    const tokenInput = await within(section).findByLabelText(/access token/i)
+    expect(tokenInput).toHaveAttribute('type', 'password')
+    fireEvent.change(tokenInput, { target: { value: 'mews-secret-token' } })
+    fireEvent.change(within(section).getByLabelText(/enterprise id/i), {
+      target: { value: 'ent-mews-1' },
+    })
+    fireEvent.click(within(section).getByRole('button', { name: /verify & connect/i }))
+
+    await waitFor(() => {
+      expect(savePropertyPmsConnection).toHaveBeenCalledWith('HISJ', {
+        provider: 'mews',
+        access_token: 'mews-secret-token',
+        external_property_id: 'ent-mews-1',
+      })
+    })
+  })
+
+  it('starts Cloudbeds OAuth authorization and redirects to returned URL', async () => {
+    vi.mocked(getCloudbedsAuthorizeUrl).mockResolvedValue({
+      url: 'https://hotels.cloudbeds.com/api/v1.1/oauth?state=pms_cloudbeds%3A1',
+    })
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+
+    renderPage()
+
+    const section = await screen.findByRole('region', { name: /direct cloud pms api connector/i })
+    const providerSelect = await within(section).findByLabelText(/cloud pms provider/i)
+    fireEvent.change(providerSelect, { target: { value: 'cloudbeds' } })
+
+    fireEvent.click(within(section).getByRole('button', { name: /connect cloudbeds \(oauth\)/i }))
+
+    await waitFor(() => {
+      expect(getCloudbedsAuthorizeUrl).toHaveBeenCalledWith('HISJ')
+      expect(assign).toHaveBeenCalledWith(
+        'https://hotels.cloudbeds.com/api/v1.1/oauth?state=pms_cloudbeds%3A1',
+      )
+    })
+    vi.unstubAllGlobals()
+  })
+
+  it('triggers Sync Night Audit and displays inline result summary', async () => {
+    vi.mocked(getPropertyPmsConnection).mockResolvedValue({
+      connection: {
+        property_id: 'HISJ',
+        provider: 'mews',
+        external_property_id: 'ent-mews-1',
+        api_base_url: null,
+        has_access_token: true,
+        has_refresh_token: false,
+        token_expires_at: null,
+        last_synced_at: '2026-12-29T06:00:00Z',
+        last_sync_business_date: '2026-12-28',
+        last_sync_status: 'ok',
+        last_sync_error: null,
+        connected_at: '2026-12-20T10:00:00Z',
+        connected_by: 'u',
+      },
+    })
+    vi.mocked(syncPropertyPms).mockResolvedValue({
+      property_id: 'HISJ',
+      provider: 'mews',
+      business_date: '2026-12-29',
+      batch_id: 42,
+      financial_rows: 10,
+      statistic_rows: 14,
+      promoted_facts: 10,
+      mapping_exceptions: 0,
+      journal_entry_id: 99,
+      retained_report_id: 12,
+      idempotent_replay: false,
+    })
+
+    renderPage()
+
+    const section = await screen.findByRole('region', { name: /direct cloud pms api connector/i })
+    expect(await within(section).findByText('ent-mews-1')).toBeInTheDocument()
+    expect(within(section).getByText(/access token stored/i)).toBeInTheDocument()
+
+    const dateInput = within(section).getByLabelText(/business date/i)
+    fireEvent.change(dateInput, { target: { value: '2026-12-29' } })
+    fireEvent.click(within(section).getByRole('button', { name: /sync night audit/i }))
+
+    await waitFor(() => {
+      expect(syncPropertyPms).toHaveBeenCalledWith('HISJ', '2026-12-29')
+    })
+    expect(await within(section).findByRole('status')).toHaveTextContent(
+      /Synced 2026-12-29: 10 financial rows, 14 KPIs, 10 facts promoted/i,
+    )
+  })
+
+  it('disconnects a Cloud PMS connection after confirmation', async () => {
+    vi.mocked(getPropertyPmsConnection).mockResolvedValue({
+      connection: {
+        property_id: 'HISJ',
+        provider: 'cloudbeds',
+        external_property_id: 'cb-prop-7',
+        api_base_url: null,
+        has_access_token: true,
+        has_refresh_token: true,
+        token_expires_at: '2026-12-31T00:00:00Z',
+        last_synced_at: null,
+        last_sync_business_date: null,
+        last_sync_status: null,
+        last_sync_error: null,
+        connected_at: '2026-12-30T10:00:00Z',
+        connected_by: 'u',
+      },
+    })
+    vi.mocked(deletePropertyPmsConnection).mockResolvedValue({
+      disconnected: true,
+      property_id: 'HISJ',
+    })
+
+    renderPage()
+
+    const section = await screen.findByRole('region', { name: /direct cloud pms api connector/i })
+    expect(await within(section).findByText(/oauth refresh token stored/i)).toBeInTheDocument()
+
+    fireEvent.click(within(section).getByRole('button', { name: /^disconnect$/i }))
+    expect(deletePropertyPmsConnection).not.toHaveBeenCalled()
+    expect(within(section).getByText(/disconnect cloudbeds for hisj\?/i)).toBeInTheDocument()
+
+    fireEvent.click(within(section).getByRole('button', { name: /confirm disconnect/i }))
+    await waitFor(() => {
+      expect(deletePropertyPmsConnection).toHaveBeenCalledWith('HISJ')
+    })
+  })
+
+  it('shows Cloudbeds OAuth callback banner and clears URL search params', async () => {
+    const { router } = renderPage('/property-config?pms_connected=cloudbeds&property=HISJ')
+    const status = await screen.findByRole('status')
+    expect(status).toHaveTextContent(/Cloudbeds connected for HISJ/i)
+    await waitFor(() => {
+      expect(router.state.location.search).not.toHaveProperty('pms_connected')
+    })
+  })
+
+  it('shows Cloudbeds OAuth error banner when callback fails', async () => {
+    const { router } = renderPage('/property-config?pms_error=access_denied')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/PMS connection failed: access_denied/i)
+    await waitFor(() => {
+      expect(router.state.location.search).not.toHaveProperty('pms_error')
+    })
   })
 })

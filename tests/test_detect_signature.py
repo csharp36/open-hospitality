@@ -181,7 +181,14 @@ def test_a_generic_all_payments_title_without_the_stamp_is_nobody():
 
 def test_hotelkey_is_now_a_supported_source():
     from usali.detect import supported_pms_sources
-    assert supported_pms_sources() == {"opera", "autoclerk", "choiceadvantage", "hotelkey"}
+    assert supported_pms_sources() == {
+        "opera",
+        "autoclerk",
+        "choiceadvantage",
+        "hotelkey",
+        "mews",
+        "cloudbeds",
+    }
 
 
 def test_every_notice_source_is_a_supported_source():

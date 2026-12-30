@@ -92,6 +92,13 @@ RETENTION: dict[tuple[str, str], Policy] = {
     ),
 }
 
+# Retention policies for direct Cloud PMS API sync extracts (Phase 1C).
+# Kept separate from `RETENTION` so `RETENTION` remains 1:1 pinned to file `_PIPELINES`.
+_API_RETENTION: dict[tuple[str, str], Policy] = {
+    ("MEWS", "pms_api_sync"): KEEP_ALL,
+    ("CLOUDBEDS", "pms_api_sync"): KEEP_ALL,
+}
+
 _XLSX_HEADER_DROP_PREFIXES = ("User:",)
 _ORDINAL_COLUMN = 1  # column A: the row ordinal split_report classifies rows by
 _CAPTION_COLUMN = 2  # column B: a row holding only this cell opens a section
@@ -180,7 +187,8 @@ def _drop_header_cells(words: list[Word]) -> tuple[list[Word], int]:
 
 
 def retain_section(section: RetainedSection) -> tuple[RetainedSection, RedactionStats]:
-    policy = RETENTION[(section.pms_source, section.report_type)]
+    key = (section.pms_source, section.report_type)
+    policy = _API_RETENTION[key] if key in _API_RETENTION else RETENTION[key]
     words = section.words
     cells_dropped = 0
     header_cells_dropped = 0

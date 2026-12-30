@@ -77,7 +77,15 @@ class CompleteRequest(BaseModel):
     # source, and `usali.detect.SOURCE_NOTICES` carries what the statement says
     # about that. Keep this set and `_SUPPORTED_PMS` in step -- a member that is
     # not supported silently takes the pms_interest branch instead.
-    pms_source: Literal["opera", "autoclerk", "choiceadvantage", "hotelkey", "other"]
+    pms_source: Literal[
+        "opera",
+        "autoclerk",
+        "choiceadvantage",
+        "hotelkey",
+        "mews",
+        "cloudbeds",
+        "other",
+    ]
     pms_other_name: str | None = Field(default=None, min_length=1, max_length=60)
     wage_jurisdiction: str = Field(min_length=1, max_length=20)
     timezone: str | None = Field(default=None, min_length=1, max_length=50)

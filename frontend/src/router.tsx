@@ -222,10 +222,21 @@ const nightAuditRoute = createRoute({
   component: NightAuditPage,
 })
 
+export type PropertyConfigSearch = {
+  pms_connected?: string
+  property?: string
+  pms_error?: string
+}
+
 const propertyConfigRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/property-config',
   component: PropertyConfigPage,
+  validateSearch: (search: Record<string, unknown>): PropertyConfigSearch => ({
+    pms_connected: optionalString(search.pms_connected),
+    property: optionalString(search.property),
+    pms_error: optionalString(search.pms_error),
+  }),
 })
 
 const checklistRoute = createRoute({

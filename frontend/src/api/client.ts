@@ -141,6 +141,10 @@ import type {
   InboxStatusFilter,
   StrBenchmarksResponse,
   StrUploadResponse,
+  PmsConnectionsResponse,
+  PropertyPmsConnectionResponse,
+  SavePmsConnectionRequest,
+  PmsSyncResult,
 } from './types'
 import { getAccessToken, login } from '../auth/oidc'
 import { orgAliasesFromToken, resolveActiveOrg } from '../auth/activeOrg'
@@ -2339,4 +2343,60 @@ export async function uploadStrReport(
   }
   if (!res.ok) await raiseApiError(res)
   return res.json() as Promise<StrUploadResponse>
+}
+
+// --- Direct Cloud PMS API connectors (Phase 1C) ------------------------------
+
+export function getPmsConnections(): Promise<PmsConnectionsResponse> {
+  return getJson('/api/pms/connections')
+}
+
+export function getPropertyPmsConnection(
+  propertyId: string,
+): Promise<PropertyPmsConnectionResponse> {
+  return getJson(`/api/properties/${encodeURIComponent(propertyId)}/pms-connection`)
+}
+
+export async function savePropertyPmsConnection(
+  propertyId: string,
+  body: SavePmsConnectionRequest,
+): Promise<PropertyPmsConnectionResponse> {
+  const res = await fetch(`/api/properties/${encodeURIComponent(propertyId)}/pms-connection`, {
+    method: 'PUT',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<PropertyPmsConnectionResponse>
+}
+
+export function getCloudbedsAuthorizeUrl(propertyId: string): Promise<AuthorizeUrl> {
+  return getJson(`/api/properties/${encodeURIComponent(propertyId)}/pms-connection/authorize`)
+}
+
+export async function deletePropertyPmsConnection(
+  propertyId: string,
+): Promise<{ disconnected: boolean; property_id: string }> {
+  const res = await fetch(`/api/properties/${encodeURIComponent(propertyId)}/pms-connection`, {
+    method: 'DELETE',
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<{ disconnected: boolean; property_id: string }>
+}
+
+export async function syncPropertyPms(
+  propertyId: string,
+  businessDate?: string,
+): Promise<PmsSyncResult> {
+  const res = await fetch(`/api/properties/${encodeURIComponent(propertyId)}/pms-connection/sync`, {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(businessDate ? { business_date: businessDate } : {}),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<PmsSyncResult>
 }

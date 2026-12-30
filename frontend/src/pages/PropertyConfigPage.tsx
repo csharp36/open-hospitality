@@ -1,20 +1,40 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { getRouteApi } from '@tanstack/react-router'
 
 import { Badge, Card, PageHeader, cellClass, controlClass, controlLargeClass, headCellClass, tableClass } from '../components/ui'
 import Modal from '../components/Modal'
 import {
-  addOoo, createProperty, getFiscalPeriods, getMe, getPropertyConfig, removeOoo, setCrmRef,
-  setFiscalCalendar, setInventory, updateProperty,
+  addOoo, createProperty, deletePropertyPmsConnection, getCloudbedsAuthorizeUrl,
+  getFiscalPeriods, getMe, getPropertyConfig, getPropertyPmsConnection, removeOoo,
+  savePropertyPmsConnection, setCrmRef, setFiscalCalendar, setInventory, syncPropertyPms,
+  updateProperty,
 } from '../api/client'
 import {
   OOO_REASONS, type BiometricPosture, type CreatePropertyRequest, type CreatePropertyResponse,
-  type FiscalConfig, type KioskAuthMode, type PropertyInfo, type UpdatePropertyRequest,
+  type FiscalConfig, type KioskAuthMode, type PmsApiProvider, type PmsSyncResult,
+  type PropertyInfo, type SavePmsConnectionRequest, type UpdatePropertyRequest,
 } from '../api/types'
 import { useGlobalProperty } from '../lib/propertyContext'
 import { hasRole } from '../lib/roles'
 import { errorMessage } from '../lib/errors'
 import { IntakeSection } from './IntakeSection'
+
+// getRouteApi avoids the router.tsx <-> PropertyConfigPage.tsx circular value
+// import — see IntegrationsPage.tsx for the same pattern.
+const route = getRouteApi('/property-config')
+
+function pmsProviderLabel(provider: string): string {
+  if (provider === 'mews') return 'Mews'
+  if (provider === 'cloudbeds') return 'Cloudbeds'
+  return provider
+}
+
+function yesterdayIso(): string {
+  const d = new Date()
+  d.setDate(d.getDate() - 1)
+  return d.toLocaleDateString('en-CA')
+}
 
 /**
  * Property configuration: the authoritative, effective-dated record of a
@@ -29,14 +49,50 @@ import { IntakeSection } from './IntakeSection'
 export default function PropertyConfigPage() {
   const qc = useQueryClient()
   const { property, selected, setProperty } = useGlobalProperty()
+  const search = route.useSearch()
+  const navigate = route.useNavigate()
   const [addOpen, setAddOpen] = useState(false)
   const [createdBanner, setCreatedBanner] = useState<{ property_id: string; name: string } | null>(null)
+  const [pmsBanner, setPmsBanner] = useState<{
+    kind: 'connected' | 'error'
+    message: string
+  } | null>(() => {
+    if (search.pms_connected) {
+      const label = pmsProviderLabel(search.pms_connected)
+      const propNote = search.property ? ` for ${search.property}` : ''
+      return {
+        kind: 'connected',
+        message: `${label} connected${propNote}. You can now sync night-audit data below.`,
+      }
+    }
+    if (search.pms_error) {
+      return {
+        kind: 'error',
+        message: `PMS connection failed: ${search.pms_error}`,
+      }
+    }
+    return null
+  })
   const [pmsSavedFor, setPmsSavedFor] = useState<string | null>(null)
   const [regionSavedFor, setRegionSavedFor] = useState<string | null>(null)
   const [timeClockSavedFor, setTimeClockSavedFor] = useState<string | null>(null)
 
+  useEffect(() => {
+    if (
+      search.pms_connected !== undefined ||
+      search.property !== undefined ||
+      search.pms_error !== undefined
+    ) {
+      if (search.property) {
+        setProperty(search.property)
+      }
+      void navigate({ search: {}, replace: true })
+    }
+  }, [search.pms_connected, search.property, search.pms_error, navigate, setProperty])
+
   const me = useQuery({ queryKey: ['me'], queryFn: getMe })
   const canAddProperty = hasRole(me.data, 'org_admin')
+  const canSyncPms = hasRole(me.data, 'org_admin', 'property_gm')
 
   const config = useQuery({
     queryKey: ['property-config', property],
@@ -61,6 +117,27 @@ export default function PropertyConfigPage() {
           ) : undefined
         }
       />
+
+      {pmsBanner !== null && (
+        <div
+          role={pmsBanner.kind === 'error' ? 'alert' : 'status'}
+          className={
+            pmsBanner.kind === 'error'
+              ? 'flex items-center justify-between gap-3 rounded-card border border-danger-red/25 bg-danger-red-soft px-4 py-3 text-sm text-danger-red'
+              : 'flex items-center justify-between gap-3 rounded-card border border-ok-green/25 bg-ok-green-soft px-4 py-3 text-sm text-ok-green'
+          }
+        >
+          <p>{pmsBanner.message}</p>
+          <button
+            type="button"
+            aria-label="Dismiss PMS notice"
+            onClick={() => setPmsBanner(null)}
+            className="shrink-0 rounded-control px-2 py-0.5 text-xs font-medium hover:opacity-80"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {createdBanner !== null && (
         <div
@@ -117,6 +194,12 @@ export default function PropertyConfigPage() {
               void qc.invalidateQueries({ queryKey: ['property-config', property] })
               void qc.invalidateQueries({ queryKey: ['properties'] })
             }}
+          />
+          <PmsConnectorSection
+            key={`${property}:pms-connector`}
+            propertyId={property}
+            canManage={canAddProperty}
+            canSync={canSyncPms}
           />
           <RegionAndCurrencySection
             key={`${property}:region:${config.data.country_code ?? ''}:${config.data.currency ?? ''}:${config.data.locale ?? ''}:${config.data.timezone ?? ''}`}
@@ -273,7 +356,7 @@ function matchRegionPreset(
 
 // --- Add property modal ------------------------------------------------------
 
-const PMS_SOURCES = ['OPERA', 'AUTOCLERK', 'CHOICEADVANTAGE', 'HOTELKEY'] as const
+const PMS_SOURCES = ['OPERA', 'AUTOCLERK', 'CHOICEADVANTAGE', 'HOTELKEY', 'MEWS', 'CLOUDBEDS'] as const
 
 function AddPropertyModal({
   onClose,
@@ -1738,6 +1821,463 @@ function CrmRefSection({
 
       {save.isError && (
         <p className="mt-2 text-sm text-danger-red">Save failed: {errorMessage(save.error)}</p>
+      )}
+    </Card>
+  )
+}
+
+// --- Direct Cloud PMS API connector (Phase 1C) -------------------------------
+
+function PmsConnectorSection({
+  propertyId,
+  canManage,
+  canSync,
+}: {
+  propertyId: string
+  canManage: boolean
+  canSync: boolean
+}) {
+  const qc = useQueryClient()
+  const [providerChoice, setProviderChoice] = useState<PmsApiProvider>('mews')
+  const [accessToken, setAccessToken] = useState('')
+  const [externalPropertyId, setExternalPropertyId] = useState('')
+  const [apiBaseUrl, setApiBaseUrl] = useState('')
+  const [showCloudbedsDirect, setShowCloudbedsDirect] = useState(false)
+  const [editingCredentials, setEditingCredentials] = useState(false)
+  const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
+  const [businessDate, setBusinessDate] = useState<string>(() => yesterdayIso())
+  const [lastSyncResult, setLastSyncResult] = useState<PmsSyncResult | null>(null)
+
+  const connQuery = useQuery({
+    queryKey: ['property-pms-connection', propertyId],
+    queryFn: () => getPropertyPmsConnection(propertyId),
+  })
+
+  const saveMutation = useMutation({
+    mutationFn: (body: SavePmsConnectionRequest) => savePropertyPmsConnection(propertyId, body),
+    onSuccess: () => {
+      setAccessToken('')
+      setExternalPropertyId('')
+      setApiBaseUrl('')
+      setEditingCredentials(false)
+      setShowCloudbedsDirect(false)
+      void qc.invalidateQueries({ queryKey: ['property-pms-connection', propertyId] })
+      void qc.invalidateQueries({ queryKey: ['pms-connections'] })
+    },
+  })
+
+  const oauthMutation = useMutation({
+    mutationFn: () => getCloudbedsAuthorizeUrl(propertyId),
+    onSuccess: (res) => {
+      window.location.assign(res.url)
+    },
+  })
+
+  const syncMutation = useMutation({
+    mutationFn: () => syncPropertyPms(propertyId, businessDate.trim() || undefined),
+    onSuccess: (res) => {
+      setLastSyncResult(res)
+      void qc.invalidateQueries({ queryKey: ['property-pms-connection', propertyId] })
+      void qc.invalidateQueries({ queryKey: ['pms-connections'] })
+    },
+  })
+
+  const disconnectMutation = useMutation({
+    mutationFn: () => deletePropertyPmsConnection(propertyId),
+    onSuccess: () => {
+      setConfirmingDisconnect(false)
+      setEditingCredentials(false)
+      setLastSyncResult(null)
+      void qc.invalidateQueries({ queryKey: ['property-pms-connection', propertyId] })
+      void qc.invalidateQueries({ queryKey: ['pms-connections'] })
+    },
+  })
+
+  const connection = connQuery.data?.connection ?? null
+
+  function handleDirectSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    if (accessToken.trim() === '') return
+    const payload: SavePmsConnectionRequest = {
+      provider: providerChoice,
+      access_token: accessToken.trim(),
+      ...(externalPropertyId.trim() !== ''
+        ? { external_property_id: externalPropertyId.trim() }
+        : {}),
+      ...(apiBaseUrl.trim() !== '' ? { api_base_url: apiBaseUrl.trim() } : {}),
+    }
+    saveMutation.mutate(payload)
+  }
+
+  return (
+    <Card role="region" aria-label="Direct Cloud PMS API connector">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-semibold text-ink">Direct Cloud PMS API connector</h2>
+          <p className="mt-0.5 text-xs text-ink-muted">
+            Pull daily revenue, taxes, settlements, and KPIs directly from Mews or Cloudbeds into
+            the USALI ledger without manual file exports.
+          </p>
+        </div>
+        {connection !== null && (
+          <Badge tone="ok">{pmsProviderLabel(connection.provider)}</Badge>
+        )}
+      </div>
+
+      {connQuery.isPending && <p className="text-sm text-ink-muted">Loading PMS connection…</p>}
+
+      {connQuery.isError && (
+        <p role="alert" className="text-sm text-danger-red">
+          Failed to load PMS connection: {errorMessage(connQuery.error)}
+        </p>
+      )}
+
+      {!connQuery.isPending && !connQuery.isError && connection !== null && (
+        <div className="flex flex-col gap-4">
+          <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
+            <div>
+              <dt className="text-xs font-medium text-ink-muted">Provider</dt>
+              <dd className="mt-1 flex flex-wrap items-center gap-1.5">
+                <Badge tone="ok">{pmsProviderLabel(connection.provider)}</Badge>
+                {connection.external_property_id && (
+                  <span className="font-mono text-xs text-ink-muted">
+                    {connection.external_property_id}
+                  </span>
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs font-medium text-ink-muted">Credentials</dt>
+              <dd className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-ink">
+                {connection.has_access_token && (
+                  <Badge tone="neutral">Access token stored</Badge>
+                )}
+                {connection.has_refresh_token && (
+                  <Badge tone="neutral">OAuth refresh token stored</Badge>
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs font-medium text-ink-muted">Last sync</dt>
+              <dd className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-ink">
+                {connection.last_synced_at ? (
+                  <>
+                    <span>{connection.last_sync_business_date ?? '—'}</span>
+                    <span className="text-ink-muted">({connection.last_synced_at})</span>
+                    {connection.last_sync_status && (
+                      <Badge tone={connection.last_sync_status === 'ok' ? 'ok' : 'danger'}>
+                        {connection.last_sync_status}
+                      </Badge>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-ink-muted">Not synced yet</span>
+                )}
+              </dd>
+            </div>
+          </dl>
+
+          {connection.last_sync_error && (
+            <p
+              role="alert"
+              className="rounded-control bg-danger-red-soft px-3 py-2 text-xs text-danger-red"
+            >
+              Last sync error: {connection.last_sync_error}
+            </p>
+          )}
+
+          {canSync && (
+            <div className="flex flex-wrap items-end gap-3 border-t border-line pt-3">
+              <label className="flex flex-col gap-1 text-sm" htmlFor="pms-sync-business-date">
+                <span className="text-xs font-medium text-ink-muted">Business date</span>
+                <input
+                  id="pms-sync-business-date"
+                  type="date"
+                  className={controlClass}
+                  value={businessDate}
+                  onChange={(e) => setBusinessDate(e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                disabled={syncMutation.isPending}
+                onClick={() => syncMutation.mutate()}
+                className="rounded-control bg-accent px-3 py-2 text-sm font-medium text-accent-contrast disabled:opacity-50"
+              >
+                {syncMutation.isPending ? 'Syncing…' : 'Sync Night Audit'}
+              </button>
+            </div>
+          )}
+
+          {lastSyncResult !== null && (
+            <p
+              role="status"
+              className="rounded-control border border-ok-green/25 bg-ok-green-soft px-3 py-2 text-sm text-ok-green"
+            >
+              Synced {lastSyncResult.business_date}: {lastSyncResult.financial_rows} financial
+              rows, {lastSyncResult.statistic_rows} KPIs, {lastSyncResult.promoted_facts} facts
+              promoted
+              {lastSyncResult.mapping_exceptions > 0
+                ? `, ${lastSyncResult.mapping_exceptions} mapping exceptions`
+                : ''}
+              {lastSyncResult.idempotent_replay ? ' (already up to date)' : ''}.
+            </p>
+          )}
+
+          {syncMutation.isError && (
+            <p
+              role="alert"
+              className="rounded-control bg-danger-red-soft px-3 py-2 text-sm text-danger-red"
+            >
+              Sync failed: {errorMessage(syncMutation.error)}
+            </p>
+          )}
+
+          {canManage && (
+            <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setProviderChoice(connection.provider)
+                  setEditingCredentials((prev) => !prev)
+                }}
+                className="rounded-control border border-line px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-sunken"
+              >
+                {editingCredentials ? 'Cancel update' : 'Update credentials'}
+              </button>
+
+              {confirmingDisconnect ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-ink">
+                    Disconnect {pmsProviderLabel(connection.provider)} for {propertyId}?
+                  </span>
+                  <button
+                    type="button"
+                    disabled={disconnectMutation.isPending}
+                    onClick={() => disconnectMutation.mutate()}
+                    className="rounded-control border border-danger-red/40 bg-danger-red-soft px-2.5 py-1 text-xs font-medium text-danger-red disabled:opacity-50"
+                  >
+                    {disconnectMutation.isPending ? 'Disconnecting…' : 'Confirm disconnect'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingDisconnect(false)}
+                    className="rounded-control border border-line px-2.5 py-1 text-xs font-medium text-ink hover:bg-surface-sunken"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmingDisconnect(true)}
+                  className="rounded-control border border-line px-3 py-1.5 text-xs font-medium text-danger-red hover:bg-surface-sunken"
+                >
+                  Disconnect
+                </button>
+              )}
+            </div>
+          )}
+
+          {disconnectMutation.isError && (
+            <p
+              role="alert"
+              className="rounded-control bg-danger-red-soft px-3 py-2 text-sm text-danger-red"
+            >
+              Disconnect failed: {errorMessage(disconnectMutation.error)}
+            </p>
+          )}
+        </div>
+      )}
+
+      {!connQuery.isPending && !connQuery.isError && (connection === null || editingCredentials) && (
+        <div className={connection !== null ? 'mt-4 border-t border-line pt-4' : ''}>
+          {!canManage ? (
+            <p className="text-sm text-ink-muted">
+              No direct Cloud PMS API connection configured. Ask an organization admin to connect
+              Mews or Cloudbeds.
+            </p>
+          ) : (
+            <div className="flex flex-col gap-4">
+              <label className="flex flex-col gap-1 text-sm" htmlFor="pms-api-provider">
+                <span className="text-xs font-medium text-ink-muted">Cloud PMS provider</span>
+                <select
+                  id="pms-api-provider"
+                  className={`${controlClass} w-64`}
+                  value={providerChoice}
+                  onChange={(e) => {
+                    setProviderChoice(e.target.value as PmsApiProvider)
+                    saveMutation.reset()
+                    oauthMutation.reset()
+                  }}
+                >
+                  <option value="mews">Mews Connector API</option>
+                  <option value="cloudbeds">Cloudbeds REST API</option>
+                </select>
+              </label>
+
+              {providerChoice === 'mews' ? (
+                <form className="flex flex-col gap-3" onSubmit={handleDirectSubmit}>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <label className="flex flex-col gap-1 text-sm" htmlFor="pms-mews-access-token">
+                      <span className="text-xs font-medium text-ink-muted">Access token</span>
+                      <input
+                        id="pms-mews-access-token"
+                        type="password"
+                        required
+                        autoComplete="off"
+                        className={controlClass}
+                        value={accessToken}
+                        onChange={(e) => setAccessToken(e.target.value)}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-sm" htmlFor="pms-mews-external-id">
+                      <span className="text-xs font-medium text-ink-muted">
+                        Enterprise ID (optional)
+                      </span>
+                      <input
+                        id="pms-mews-external-id"
+                        type="text"
+                        placeholder="Auto-detected on verify"
+                        className={controlClass}
+                        value={externalPropertyId}
+                        onChange={(e) => setExternalPropertyId(e.target.value)}
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-sm" htmlFor="pms-mews-base-url">
+                      <span className="text-xs font-medium text-ink-muted">
+                        API base URL (optional)
+                      </span>
+                      <input
+                        id="pms-mews-base-url"
+                        type="url"
+                        placeholder="https://api.mews.com"
+                        className={controlClass}
+                        value={apiBaseUrl}
+                        onChange={(e) => setApiBaseUrl(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <div>
+                    <button
+                      type="submit"
+                      disabled={saveMutation.isPending || accessToken.trim() === ''}
+                      className="rounded-control bg-accent px-3 py-2 text-sm font-medium text-accent-contrast disabled:opacity-50"
+                    >
+                      {saveMutation.isPending ? 'Verifying…' : 'Verify & Connect'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={oauthMutation.isPending}
+                      onClick={() => oauthMutation.mutate()}
+                      className="rounded-control bg-accent px-3 py-2 text-sm font-medium text-accent-contrast disabled:opacity-50"
+                    >
+                      {oauthMutation.isPending ? 'Redirecting…' : 'Connect Cloudbeds (OAuth)'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowCloudbedsDirect((prev) => !prev)}
+                      className="rounded-control border border-line px-3 py-2 text-xs font-medium text-ink hover:bg-surface-sunken"
+                    >
+                      {showCloudbedsDirect
+                        ? 'Hide direct API token form'
+                        : 'Use direct API token instead'}
+                    </button>
+                  </div>
+
+                  {oauthMutation.isError && (
+                    <p
+                      role="alert"
+                      className="rounded-control bg-danger-red-soft px-3 py-2 text-sm text-danger-red"
+                    >
+                      {errorMessage(oauthMutation.error)}
+                    </p>
+                  )}
+
+                  {showCloudbedsDirect && (
+                    <form
+                      className="flex flex-col gap-3 border-t border-line pt-3"
+                      onSubmit={handleDirectSubmit}
+                    >
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        <label
+                          className="flex flex-col gap-1 text-sm"
+                          htmlFor="pms-cloudbeds-access-token"
+                        >
+                          <span className="text-xs font-medium text-ink-muted">API token</span>
+                          <input
+                            id="pms-cloudbeds-access-token"
+                            type="password"
+                            required
+                            autoComplete="off"
+                            className={controlClass}
+                            value={accessToken}
+                            onChange={(e) => setAccessToken(e.target.value)}
+                          />
+                        </label>
+                        <label
+                          className="flex flex-col gap-1 text-sm"
+                          htmlFor="pms-cloudbeds-external-id"
+                        >
+                          <span className="text-xs font-medium text-ink-muted">
+                            Property ID (optional)
+                          </span>
+                          <input
+                            id="pms-cloudbeds-external-id"
+                            type="text"
+                            placeholder="Auto-detected on verify"
+                            className={controlClass}
+                            value={externalPropertyId}
+                            onChange={(e) => setExternalPropertyId(e.target.value)}
+                          />
+                        </label>
+                        <label
+                          className="flex flex-col gap-1 text-sm"
+                          htmlFor="pms-cloudbeds-base-url"
+                        >
+                          <span className="text-xs font-medium text-ink-muted">
+                            API base URL (optional)
+                          </span>
+                          <input
+                            id="pms-cloudbeds-base-url"
+                            type="url"
+                            placeholder="https://api.cloudbeds.com/api/v1.2"
+                            className={controlClass}
+                            value={apiBaseUrl}
+                            onChange={(e) => setApiBaseUrl(e.target.value)}
+                          />
+                        </label>
+                      </div>
+                      <div>
+                        <button
+                          type="submit"
+                          disabled={saveMutation.isPending || accessToken.trim() === ''}
+                          className="rounded-control bg-accent px-3 py-2 text-sm font-medium text-accent-contrast disabled:opacity-50"
+                        >
+                          {saveMutation.isPending ? 'Verifying…' : 'Verify & Connect'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              )}
+
+              {saveMutation.isError && (
+                <p
+                  role="alert"
+                  className="rounded-control bg-danger-red-soft px-3 py-2 text-sm text-danger-red"
+                >
+                  {errorMessage(saveMutation.error)}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
       )}
     </Card>
   )

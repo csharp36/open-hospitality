@@ -2784,7 +2784,13 @@ class BankMatch(OrgScoped, Base):
 # --- Night-audit report repository with sign-off (OH-24) ---------------------
 
 REPORT_KINDS: tuple[str, ...] = ("single", "pack")
-REPORT_INTAKE_CHANNELS: tuple[str, ...] = ("upload", "night_audit", "email", "cli")
+REPORT_INTAKE_CHANNELS: tuple[str, ...] = (
+    "upload",
+    "night_audit",
+    "email",
+    "cli",
+    "pms_api",
+)
 REPORT_REVIEW_STATUSES: tuple[str, ...] = ("approved", "flagged")
 
 
@@ -2815,7 +2821,7 @@ class NightAuditReport(OrgScoped, Base):
             name="ck_night_audit_report_kind",
         ),
         CheckConstraint(
-            "intake_channel IN ('upload', 'night_audit', 'email', 'cli')",
+            "intake_channel IN ('upload', 'night_audit', 'email', 'cli', 'pms_api')",
             name="ck_night_audit_report_intake_channel",
         ),
         ForeignKeyConstraint(
@@ -3911,6 +3917,72 @@ class StrBenchmarkFact(OrgScoped, Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+# =============================================================================
+# DIRECT CLOUD PMS API CONNECTORS (Phase 1C — Mews & Cloudbeds)
+# =============================================================================
+
+PMS_API_PROVIDERS: tuple[str, ...] = ("mews", "cloudbeds")
+PMS_SYNC_STATUSES: tuple[str, ...] = ("ok", "error")
+
+
+class PmsConnection(OrgScoped, Base):
+    """Per-property direct Cloud PMS API connection (Mews or Cloudbeds).
+
+    Tokens (`access_token`, `refresh_token`) are AES-256-GCM encrypted at rest
+    via `EncryptedString` and never returned over any API response. Strictly
+    isolated behind the L2 `org_wall` FORCE-RLS policy and bound to a single
+    property via composite FK `(org_id, property_id) -> property`.
+    """
+
+    __tablename__ = "pms_connection"
+    __table_args__ = (
+        CheckConstraint(
+            "provider IN ('mews', 'cloudbeds')",
+            name="ck_pms_connection_provider",
+        ),
+        CheckConstraint(
+            "last_sync_status IS NULL OR last_sync_status IN ('ok', 'error')",
+            name="ck_pms_connection_last_sync_status",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "property_id"],
+            ["property.org_id", "property.property_id"],
+            name="fk_pms_connection_property",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint(
+            "org_id",
+            "property_id",
+            name="uq_pms_connection_org_property",
+        ),
+    )
+
+    connection_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, autoincrement=True
+    )
+    property_id: Mapped[str] = mapped_column(String(50))
+    provider: Mapped[str] = mapped_column(String(20))
+    external_property_id: Mapped[str | None] = mapped_column(
+        String(128), nullable=True
+    )
+    access_token: Mapped[str | None] = mapped_column(EncryptedString, nullable=True)
+    refresh_token: Mapped[str | None] = mapped_column(EncryptedString, nullable=True)
+    token_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    api_base_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_sync_business_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    last_sync_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    last_sync_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    connected_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    connected_by: Mapped[str] = mapped_column(String(64))
 
 
 
