@@ -15,6 +15,8 @@ deterred by the live photo + GM review at approval (B2), not by a secret.
 """
 
 import hashlib
+import hmac
+import re
 import secrets
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
@@ -34,11 +36,18 @@ from usali.auth import (
     request_session_factory,
     require_grants,
 )
-from usali.biometric_rules import UnknownBiometricJurisdiction, biometric_rules_for
+from usali.biometric_rules import (
+    BiometricProhibitedError,
+    UnknownBiometricJurisdiction,
+    biometric_rules_for,
+    cai_declaration_satisfied,
+    property_biometric_effective,
+)
 from usali.config import get_settings
 from usali.assignments import (
     employee_ids_serving_property,
     employee_serves_property,
+    property_ids_on,
 )
 from usali.face_match import (
     FaceEmbedder,
@@ -59,7 +68,12 @@ from usali.models import (
     Shift,
 )
 from usali.photo_store import JPEG_MAGIC, PhotoStore, org_prefixed_key
-from usali.tenancy import SessionFactory, current_org_id
+from usali.tenancy import (
+    OrgBoundSessionFactory,
+    SessionFactory,
+    current_org_id,
+    resolve_kiosk_device_org,
+)
 from usali.timecards import (
     assemble_timecard,
     punch_state,
@@ -82,10 +96,16 @@ def _operator_session(request: Request) -> Session:
 
 
 def _device_session(request: Request) -> Session:
-    """A session for the DEVICE-authenticated kiosk routes: X-Kiosk-Token
-    carries no OIDC claim to resolve an org from, so the device surface
-    stays founding-org-bound — kiosk multi-org is deferred alongside the
-    provisioning work (L6+), where the device row itself can name its org."""
+    """A session for the DEVICE-authenticated kiosk routes, bound to the
+    org resolved from the device token (Phase 0B). Falls back to
+    `device_session_factory` when a synthetic test app omits
+    `db_session_factory` or no org has been stashed on `request.state`."""
+    kiosk_org_id: int | None = getattr(request.state, "kiosk_org_id", None)
+    base_factory: SessionFactory | None = getattr(
+        request.app.state, "db_session_factory", None
+    )
+    if kiosk_org_id is not None and base_factory is not None:
+        return OrgBoundSessionFactory(base_factory, kiosk_org_id)()
     factory: SessionFactory = request.app.state.device_session_factory
     return factory()
 
@@ -130,6 +150,38 @@ def mint_device_token() -> tuple[str, str]:
 
 def hash_device_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+_KIOSK_PIN_RE = re.compile(r"^\d{4,6}$")
+_KIOSK_PIN_ITERATIONS = 200_000
+
+
+def hash_kiosk_pin(pin: str) -> str:
+    """Hash a 4–6 digit numeric kiosk PIN using PBKDF2-SHA256 with a 16-byte random salt."""
+    if not isinstance(pin, str) or not _KIOSK_PIN_RE.match(pin):
+        raise ValueError("kiosk PIN must be 4 to 6 numeric digits")
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256", pin.encode("utf-8"), salt, _KIOSK_PIN_ITERATIONS
+    )
+    return f"pbkdf2_sha256${_KIOSK_PIN_ITERATIONS}${salt.hex()}${digest.hex()}"
+
+
+def verify_kiosk_pin(pin: str, stored_hash: str) -> bool:
+    """Constant-time verification of a kiosk PIN against a stored PBKDF2-SHA256 hash."""
+    if not isinstance(pin, str) or not isinstance(stored_hash, str):
+        return False
+    parts = stored_hash.split("$")
+    if len(parts) != 4 or parts[0] != "pbkdf2_sha256":
+        return False
+    try:
+        iterations = int(parts[1])
+        salt = bytes.fromhex(parts[2])
+        expected = bytes.fromhex(parts[3])
+    except ValueError:
+        return False
+    actual = hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), salt, iterations)
+    return hmac.compare_digest(actual, expected)
 
 
 class EnrollBody(BaseModel):
@@ -235,6 +287,82 @@ def revoke_device(
         )
 
 
+class SetKioskPinBody(BaseModel):
+    pin: str
+
+
+class KioskPinStatusModel(BaseModel):
+    employee_id: int
+    has_kiosk_pin: bool
+
+
+def _require_pin_employee_scope(
+    session: Session, employee_id: int, principal: Principal
+) -> Employee:
+    employee = session.get(Employee, employee_id)
+    if employee is None:
+        raise HTTPException(status_code=404, detail="employee not found")
+    if ORG_ADMIN not in effective_roles(session, principal.subject):
+        scope = assignment_scope(principal, session)
+        placements = property_ids_on(session, employee_id, date.today())
+        if not placements:
+            raise HTTPException(
+                status_code=409,
+                detail="employee has no active assignment to scope the kiosk PIN against",
+            )
+        if not all(scope.allows_property(p) for p in placements):
+            raise HTTPException(status_code=403, detail="property out of scope")
+    return employee
+
+
+@admin_router.put("/employees/{employee_id}/kiosk-pin")
+def set_employee_kiosk_pin(
+    employee_id: int,
+    body: SetKioskPinBody,
+    request: Request,
+    principal: Principal = Depends(require_kiosk_admin),
+) -> KioskPinStatusModel:
+    """Set or replace an employee's 4–6 digit kiosk PIN (stored PBKDF2-SHA256 hashed)."""
+    try:
+        pin_hash = hash_kiosk_pin(body.pin)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    with _operator_session(request) as session:
+        employee = _require_pin_employee_scope(session, employee_id, principal)
+        employee.kiosk_pin_hash = pin_hash
+        session.add(
+            AuditEvent(
+                actor_subject=principal.subject,
+                action="set_employee_kiosk_pin",
+                resource_type="employee",
+                resource_id=str(employee_id),
+            )
+        )
+        session.commit()
+        return KioskPinStatusModel(employee_id=employee_id, has_kiosk_pin=True)
+
+
+@admin_router.delete("/employees/{employee_id}/kiosk-pin", status_code=204)
+def clear_employee_kiosk_pin(
+    employee_id: int,
+    request: Request,
+    principal: Principal = Depends(require_kiosk_admin),
+) -> None:
+    """Clear an employee's kiosk PIN."""
+    with _operator_session(request) as session:
+        employee = _require_pin_employee_scope(session, employee_id, principal)
+        employee.kiosk_pin_hash = None
+        session.add(
+            AuditEvent(
+                actor_subject=principal.subject,
+                action="clear_employee_kiosk_pin",
+                resource_type="employee",
+                resource_id=str(employee_id),
+            )
+        )
+        session.commit()
+
+
 _PUNCH_ORDER = ("clock_in", "lunch_start", "lunch_end", "clock_out")
 _PUNCH_TYPES = frozenset(_PUNCH_ORDER)
 
@@ -251,14 +379,28 @@ def require_kiosk_device(
     x_kiosk_token: Annotated[str | None, Header(alias="X-Kiosk-Token")] = None,
 ) -> KioskDevice:
     """Authenticate the DEVICE (not a user). 401 when the token is missing or
-    unknown; 403 when the device has been revoked."""
+    unknown; 403 when the device has been revoked.
+
+    Resolves the device's `org_id` via the narrow `kiosk_token_lookup` RLS
+    policy (`resolve_kiosk_device_org`) before binding the request's device
+    session to that org, so every tenant's kiosks run strictly inside their
+    own org under FORCE RLS.
+    """
     if not x_kiosk_token:
         raise HTTPException(status_code=401, detail="missing kiosk token")
+    token_hash = hash_device_token(x_kiosk_token)
+    base_factory: SessionFactory | None = getattr(
+        request.app.state, "db_session_factory", None
+    )
+    if base_factory is not None:
+        with base_factory() as lookup_session:
+            org_id = resolve_kiosk_device_org(lookup_session, token_hash)
+        if org_id is None:
+            raise HTTPException(status_code=401, detail="unknown kiosk token")
+        request.state.kiosk_org_id = org_id
     with _device_session(request) as session:
         device = session.execute(
-            select(KioskDevice).where(
-                KioskDevice.token_hash == hash_device_token(x_kiosk_token)
-            )
+            select(KioskDevice).where(KioskDevice.token_hash == token_hash)
         ).scalar_one_or_none()
         if device is None:
             raise HTTPException(status_code=401, detail="unknown kiosk token")
@@ -279,23 +421,25 @@ def _photo_store(request: Request) -> PhotoStore:
 
 
 def _matching_available(session: Session, property_id: str) -> bool:
-    """Matching runs only where the flag is on AND the property's state has
-    an ENCODED biometric posture (F4). An unencoded state silently gets the
-    pre-F kiosk — the punch flow, never biometric processing."""
-    if not get_settings().biometric_matching_enabled:
+    """Matching runs only when the property's kiosk auth mode + biometric toggle
+    permit it AND the property's jurisdiction has an encoded, non-prohibited
+    biometric posture (plus any Quebec 60-day CAI waiting period)."""
+    prop = session.get(Property, property_id)
+    if prop is None:
         return False
-    jurisdiction = session.execute(
-        select(Property.wage_jurisdiction).where(
-            Property.property_id == property_id
-        )
-    ).scalar_one_or_none()
-    if jurisdiction is None:
+    if not property_biometric_effective(
+        prop.kiosk_auth_mode,
+        prop.biometric_enabled,
+        get_settings().biometric_matching_enabled,
+    ):
+        return False
+    if prop.wage_jurisdiction is None:
         return False
     try:
-        biometric_rules_for(jurisdiction)
-    except UnknownBiometricJurisdiction:
+        rules = biometric_rules_for(prop.wage_jurisdiction)
+    except (BiometricProhibitedError, UnknownBiometricJurisdiction):
         return False
-    return True
+    return cai_declaration_satisfied(rules, prop.biometric_cai_declaration_date)
 
 
 def _face_engine(request: Request) -> FaceEmbedder:
@@ -324,6 +468,11 @@ def _verify_punch_photo(
     blob raises in decode/cosine. Every one of those is 'matching could
     not run', never a blocked punch (the F8 money-lens Critical)."""
     if not _matching_available(session, property_id):
+        return None, None
+    opted_out = session.execute(
+        select(Employee.biometric_opt_out).where(Employee.employee_id == employee_id)
+    ).scalar_one_or_none()
+    if opted_out:
         return None, None
     try:
         template = session.execute(
@@ -559,10 +708,11 @@ def punch(
     request: Request,
     employee_id: Annotated[int, Form()],
     punch_type: Annotated[str, Form()],
-    photo: Annotated[UploadFile, File()],
+    photo: Annotated[UploadFile | None, File()] = None,
+    pin: Annotated[str | None, Form()] = None,
     device: KioskDevice = Depends(require_kiosk_device),
 ) -> PunchedModel:
-    """Record one immutable punch with its evidence photo."""
+    """Record one immutable punch (photo-free in PIN/badge modes, JPEG in photo modes)."""
     if punch_type not in _PUNCH_TYPES:
         raise HTTPException(status_code=422, detail=f"unknown punch_type {punch_type}")
     with _device_session(request) as session:
@@ -582,6 +732,19 @@ def punch(
             or employee.employment_status != "active"
         ):
             raise HTTPException(status_code=403, detail="employee out of kiosk scope")
+
+        prop = session.get(Property, device.property_id)
+        assert prop is not None
+        mode = prop.kiosk_auth_mode
+
+        if mode == "pin":
+            if employee.kiosk_pin_hash is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="kiosk PIN not configured for employee",
+                )
+            if not pin or not verify_kiosk_pin(pin, employee.kiosk_pin_hash):
+                raise HTTPException(status_code=401, detail="invalid kiosk PIN")
 
         recent = session.execute(
             select(Punch)
@@ -609,35 +772,51 @@ def punch(
         if refusal is not None:
             raise HTTPException(status_code=409, detail=refusal)
 
-        prop = session.get(Property, device.property_id)
-        assert prop is not None
         punched_at = datetime.now(UTC)
         business_date = business_date_for(
             punched_at, prop.timezone,
             cutoff_hour=get_settings().punch_business_day_cutoff_hour,
         )
 
-        # The key carries the org prefix (L5): the DEVICE surface is
-        # founding-org-bound today (current_org_id == FOUNDING_ORG_ID via
-        # device_session_factory), so this is org 1's key — per-org-CORRECT
-        # already, and the photo seals under org 1's key. The L6 seam is
-        # device->org tenancy: when the kiosk device row can name its own
-        # org, current_org_id here resolves that org and this key + its
-        # crypto follow with no change to the mechanism.
-        photo_key = org_prefixed_key(
-            current_org_id(session),
-            f"{device.property_id}/{business_date.isoformat()}/{uuid4().hex}.bin",
-        )
-        data = photo.file.read(_MAX_PHOTO_BYTES + 1)
-        if len(data) > _MAX_PHOTO_BYTES:
-            raise HTTPException(status_code=413, detail="photo too large")
-        if not data.startswith(JPEG_MAGIC):
-            raise HTTPException(status_code=422, detail="photo must be a JPEG")
-        _photo_store(request).put(photo_key, data)
+        photo_key: str | None = None
+        match_state: str | None = None
+        match_score: float | None = None
 
-        match_state, match_score = _verify_punch_photo(
-            request, session, employee_id, device.property_id, data
-        )
+        if mode == "pin":
+            # Photo-free PIN mode: never require or store a photo.
+            photo_key = None
+        elif mode == "badge_nfc":
+            if photo is not None:
+                data = photo.file.read(_MAX_PHOTO_BYTES + 1)
+                if len(data) > _MAX_PHOTO_BYTES:
+                    raise HTTPException(status_code=413, detail="photo too large")
+                if not data.startswith(JPEG_MAGIC):
+                    raise HTTPException(status_code=422, detail="photo must be a JPEG")
+                photo_key = org_prefixed_key(
+                    current_org_id(session),
+                    f"{device.property_id}/{business_date.isoformat()}/{uuid4().hex}.bin",
+                )
+                _photo_store(request).put(photo_key, data)
+        else:
+            if photo is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="photo is required for this kiosk mode",
+                )
+            data = photo.file.read(_MAX_PHOTO_BYTES + 1)
+            if len(data) > _MAX_PHOTO_BYTES:
+                raise HTTPException(status_code=413, detail="photo too large")
+            if not data.startswith(JPEG_MAGIC):
+                raise HTTPException(status_code=422, detail="photo must be a JPEG")
+            photo_key = org_prefixed_key(
+                current_org_id(session),
+                f"{device.property_id}/{business_date.isoformat()}/{uuid4().hex}.bin",
+            )
+            _photo_store(request).put(photo_key, data)
+            match_state, match_score = _verify_punch_photo(
+                request, session, employee_id, device.property_id, data
+            )
+
         row = Punch(
             employee_id=employee_id, kiosk_device_id=device.device_id,
             punch_type=punch_type, punched_at=punched_at,
@@ -667,6 +846,9 @@ def punch(
 
 class KioskConfigModel(BaseModel):
     matching_enabled: bool
+    kiosk_auth_mode: str = "photo_audit"
+    require_photo: bool = True
+    require_pin: bool = False
 
 
 class IdentifyResultModel(BaseModel):
@@ -689,12 +871,16 @@ _SEARCH_CAP = 5
 def kiosk_config(
     request: Request, device: KioskDevice = Depends(require_kiosk_device)
 ) -> KioskConfigModel:
-    """Whether THIS device runs the camera-first flow (F5 reads this):
-    true only when the flag is on AND the device's state has an encoded
-    biometric posture. False falls back to the roster kiosk unchanged."""
+    """Kiosk runtime configuration for THIS device: auth mode, photo/PIN
+    requirements, and whether face matching is effectively enabled."""
     with _device_session(request) as session:
+        prop = session.get(Property, device.property_id)
+        mode = prop.kiosk_auth_mode if prop is not None else "photo_audit"
         return KioskConfigModel(
-            matching_enabled=_matching_available(session, device.property_id)
+            matching_enabled=_matching_available(session, device.property_id),
+            kiosk_auth_mode=mode,
+            require_photo=mode in ("photo_audit", "biometric_opt_in"),
+            require_pin=mode == "pin",
         )
 
 
@@ -752,6 +938,7 @@ def kiosk_identify(
                     .where(
                         EmployeeFaceTemplate.employee_id.in_(serving),
                         Employee.employment_status == "active",
+                        Employee.biometric_opt_out.is_(False),
                         # A stale-model template is not comparable: excluded
                         # here (its owner identifies via search, grey) rather
                         # than poisoning identification for the whole roster.

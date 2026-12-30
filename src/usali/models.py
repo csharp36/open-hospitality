@@ -856,6 +856,14 @@ class Property(OrgScoped, Base):
         UniqueConstraint("org_id", "property_id", name="uq_property_org"),
         CheckConstraint("length(country_code) = 2", name="ck_property_country_code_iso2"),
         CheckConstraint("length(currency) = 3", name="ck_property_currency_iso3"),
+        CheckConstraint(
+            "kiosk_auth_mode IN ('pin', 'badge_nfc', 'photo_audit', 'biometric_opt_in')",
+            name="ck_property_kiosk_auth_mode",
+        ),
+        CheckConstraint(
+            "punch_photo_retention_days >= 0",
+            name="ck_property_punch_photo_retention_days",
+        ),
     )
 
     property_id: Mapped[str] = mapped_column(String(50), primary_key=True)
@@ -902,6 +910,22 @@ class Property(OrgScoped, Base):
     # value". NULL is the honest state for "no CRM speaks for this
     # property"; the pull path refuses it BY NAME rather than guessing.
     crm_ref: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # Phase 0B: per-property kiosk authentication mode and biometric privacy controls.
+    kiosk_auth_mode: Mapped[str] = mapped_column(
+        String(20), server_default="photo_audit", default="photo_audit"
+    )
+    biometric_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    biometric_notice_version: Mapped[str | None] = mapped_column(
+        String(50), nullable=True
+    )
+    punch_photo_retention_days: Mapped[int] = mapped_column(
+        Integer, server_default="90", default=90
+    )
+    biometric_cai_declaration_date: Mapped[date | None] = mapped_column(
+        Date, nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -988,6 +1012,7 @@ OOO_REASON_CODES = frozenset({
 })
 CALENDAR_TYPES = frozenset({"calendar_month", "445"})
 ADR_ROOM_BASES = frozenset({"as_reported", "exclude_comp_house"})
+KIOSK_AUTH_MODES = frozenset({"pin", "badge_nfc", "photo_audit", "biometric_opt_in"})
 
 
 class Employee(OrgScoped, Base):
@@ -1057,6 +1082,13 @@ class Employee(OrgScoped, Base):
     # GM-maintained scheduling aid ("can't work Tuesdays"). Operational, not
     # PII; scheduler-editable; shown in the builder. Never money, never medical.
     availability_note: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    # Phase 0B: hashed 4-6 digit kiosk PIN (PBKDF2-SHA256), biometric opt-out,
+    # and employee preferred BCP-47 locale.
+    kiosk_pin_hash: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    biometric_opt_out: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    preferred_locale: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -1326,6 +1358,7 @@ class EmployeeFaceTemplate(OrgScoped, Base):
     model_version: Mapped[str] = mapped_column(String(50))
     notice_version: Mapped[str | None] = mapped_column(String(50), nullable=True)
     notified_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    written_release_signed_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_by: Mapped[str] = mapped_column(String(64))  # actor keycloak subject
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

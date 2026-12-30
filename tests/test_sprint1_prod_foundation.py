@@ -77,6 +77,11 @@ def test_org_admin_creates_property_with_rooms_calendar_and_audit(
         "total_rooms": 142,
         "calendar_type": "calendar_month",
         "fiscal_year_start_month": 4,
+        "kiosk_auth_mode": "photo_audit",
+        "biometric_enabled": False,
+        "biometric_notice_version": None,
+        "punch_photo_retention_days": 90,
+        "biometric_cai_declaration_date": None,
     }
 
     # Verify DB rows via owner session (bypasses RLS)

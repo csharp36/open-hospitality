@@ -10,6 +10,7 @@ would follow an org_admin of tenant A into tenant B.
 """
 
 import logging
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
@@ -43,6 +44,7 @@ from usali.models import (
     Department,
     Employee,
     EmployeeAssignment,
+    EmployeeFaceTemplate,
     Organization,
     Property,
     RoleAssignment,
@@ -55,6 +57,7 @@ from usali.onboarding import (
     pay_type_violation,
     terminate_employee,
 )
+from usali.photo_store import face_reference_key
 from usali.rates import rate_on
 from usali.tenancy import current_org_id
 
@@ -207,6 +210,9 @@ class EmployeeModel(BaseModel):
     i9_submitted_on: str | None = None
     w4_submitted_on: str | None = None
     payroll_data_complete: bool | None = None
+    has_kiosk_pin: bool = False
+    biometric_opt_out: bool = False
+    preferred_locale: str | None = None
 
 
 def _last_placement(session: Session, employee_id: int) -> EmployeeAssignment | None:
@@ -316,6 +322,9 @@ def list_employees(
                 payroll_data_complete=(
                     e.payroll_data_complete if sees_compliance else None
                 ),
+                has_kiosk_pin=e.kiosk_pin_hash is not None,
+                biometric_opt_out=e.biometric_opt_out,
+                preferred_locale=e.preferred_locale,
             ))
         return out
 
@@ -1007,6 +1016,7 @@ def _move_department(
 
 _PATCHABLE_STATUSES = frozenset({"active", "inactive", "leave"})
 _FULL_PART_TIME = frozenset({"full_time", "part_time"})
+_PREFERRED_LOCALE_RE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
 
 
 class EmployeePatchBody(BaseModel):
@@ -1024,6 +1034,9 @@ class EmployeePatchBody(BaseModel):
     # When a department move takes effect. Defaults to today, for the same
     # reason a rate change does: a move entered now owns no day already worked.
     effective_from: date | None = None
+    # Phase 0B: biometric opt-out and preferred BCP-47 locale.
+    biometric_opt_out: bool | None = None
+    preferred_locale: str | None = None
 
 
 class EmployeeClassificationModel(BaseModel):
@@ -1035,6 +1048,9 @@ class EmployeeClassificationModel(BaseModel):
     i9_submitted_on: str | None
     w4_submitted_on: str | None
     payroll_data_complete: bool
+    has_kiosk_pin: bool = False
+    biometric_opt_out: bool = False
+    preferred_locale: str | None = None
 
 
 @router.patch("/employees/{employee_id}")
@@ -1089,6 +1105,18 @@ def patch_employee(
         raise HTTPException(
             status_code=422, detail="payroll_data_complete must be true or false"
         )
+    if "biometric_opt_out" in fields and fields["biometric_opt_out"] is None:
+        raise HTTPException(
+            status_code=422, detail="biometric_opt_out must be true or false"
+        )
+    if fields.get("preferred_locale") is not None:
+        loc = fields["preferred_locale"].strip()
+        if not loc or len(loc) > 16 or not _PREFERRED_LOCALE_RE.match(loc):
+            raise HTTPException(
+                status_code=422,
+                detail="preferred_locale must be a valid BCP 47 tag of at most 16 characters",
+            )
+        fields["preferred_locale"] = loc
     with _session(request) as session:
         employee = session.get(Employee, employee_id)
         if employee is None:
@@ -1123,8 +1151,34 @@ def patch_employee(
         move_to = fields.pop("department_id", None)
         if fields.get("full_name") is not None:
             fields["full_name"] = fields["full_name"].strip()
+        was_opted_out = bool(employee.biometric_opt_out)
         for name, value in fields.items():
             setattr(employee, name, value)
+        if not was_opted_out and employee.biometric_opt_out:
+            template = session.execute(
+                select(EmployeeFaceTemplate).where(
+                    EmployeeFaceTemplate.employee_id == employee_id
+                )
+            ).scalar_one_or_none()
+            if template is not None:
+                session.delete(template)
+                photo_store = getattr(request.app.state, "photo_store", None)
+                if photo_store is not None:
+                    photo_store.delete(
+                        face_reference_key(current_org_id(session), employee_id)
+                    )
+                session.add(AuditEvent(
+                    actor_subject=principal.subject,
+                    action="face_template_deleted",
+                    resource_type="employee",
+                    resource_id=str(employee_id),
+                ))
+            session.add(AuditEvent(
+                actor_subject=principal.subject,
+                action="employee_biometric_opt_out",
+                resource_type="employee",
+                resource_id=str(employee_id),
+            ))
         if move_to is not None:
             _move_department(session, employee_id, move_to, effective)
         session.add(AuditEvent(
@@ -1147,6 +1201,9 @@ def patch_employee(
                 if employee.w4_submitted_on else None
             ),
             payroll_data_complete=employee.payroll_data_complete,
+            has_kiosk_pin=employee.kiosk_pin_hash is not None,
+            biometric_opt_out=employee.biometric_opt_out,
+            preferred_locale=employee.preferred_locale,
         )
         session.commit()
         return result

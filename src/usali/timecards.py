@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from usali.apportion import apportion
-from usali.models import KioskDevice, Punch, Timecard, TimecardAdjustment
+from usali.models import KioskDevice, Property, Punch, Timecard, TimecardAdjustment
 from usali.photo_store import PhotoStore
 
 _LOG = logging.getLogger(__name__)
@@ -368,63 +368,103 @@ def compute_timecard(session: Session, card: Timecard) -> list[DayResult]:
     return [compute_day(d, by_date[d]) for d in sorted(by_date)]
 
 
+def _past_retention(event_at: datetime, *, now: datetime, retention_days: int) -> bool:
+    at = event_at.replace(tzinfo=UTC) if event_at.tzinfo is None else event_at
+    if retention_days <= 0:
+        return at <= now
+    return at < now - timedelta(days=retention_days)
+
+
 def purge_approved_photos(
-    session: Session, store: PhotoStore, *, retention_days: int
+    session: Session, store: PhotoStore, *, retention_days: int | None = None
 ) -> int:
-    """Delete punch photos for timecards approved longer ago than the retention
-    window, clear the pointers, and stamp the card. Photos are evidence for
-    review — once the card is approved and the window has passed, they are
-    deleted. Returns the number of photos purged.
+    """Delete punch photos for approved timecards (and unlinked orphan punches)
+    past their property's `punch_photo_retention_days` window, clear the
+    pointers, and stamp the card once every photo-bearing punch on it has been
+    purged. Returns the number of photos purged.
 
-    This is IRREVERSIBLE, so the guards are deliberately narrow: only `approved`
-    cards, only past the cutoff, only those not already purged. `photos_purged_at`
-    makes a second run a no-op.
-
-    Both the image and the pointer go, in that order — so a later read is a clean
-    404 (`punch.photo_key is None`) rather than a dangling key. A backend failure
-    on one key is logged and skipped: the pointer is KEPT (the image may still
-    exist) and the card is left unstamped so the next run retries it, rather than
-    aborting the whole batch half-purged.
+    When a property configures `punch_photo_retention_days == 0`, approved
+    photos are immediately eligible for purge. Mixed-retention cards (punches
+    across properties with different retention periods) leave `photos_purged_at`
+    unset until all photo-bearing punches on the card have been purged with
+    zero store failures.
     """
-    cutoff = datetime.now(UTC) - timedelta(days=retention_days)
+    default_retention = 90 if retention_days is None else retention_days
+    now = datetime.now(UTC)
+
+    device_retention: dict[int, int] = dict(
+        session.execute(
+            select(KioskDevice.device_id, Property.punch_photo_retention_days).join(
+                Property, Property.property_id == KioskDevice.property_id
+            )
+        ).all()
+    )
+
     cards = session.execute(
         select(Timecard).where(
             Timecard.status == "approved",
             Timecard.approved_at.is_not(None),
-            Timecard.approved_at < cutoff,
             Timecard.photos_purged_at.is_(None),
         )
     ).scalars().all()
 
     purged = 0
     for card in cards:
+        assert card.approved_at is not None
         punches = session.execute(
             select(Punch).where(
                 Punch.timecard_id == card.timecard_id,
                 Punch.photo_key.is_not(None),
             )
         ).scalars().all()
-        done, failed = _delete_photos(store, punches)
+        if not punches:
+            if _past_retention(
+                card.approved_at, now=now, retention_days=default_retention
+            ):
+                card.photos_purged_at = now
+            continue
+
+        eligible = [
+            p
+            for p in punches
+            if _past_retention(
+                card.approved_at,
+                now=now,
+                retention_days=device_retention.get(
+                    p.kiosk_device_id, default_retention
+                ),
+            )
+        ]
+        if not eligible:
+            continue
+
+        done, failed = _delete_photos(store, eligible)
         purged += done
-        if failed == 0:
-            card.photos_purged_at = datetime.now(UTC)
+        if failed == 0 and len(eligible) == len(punches):
+            card.photos_purged_at = now
 
     # H3 (decision 3): an UNLINKED punch belongs to no card, so the
     # approved-card clock above can never reach its photo — without this
     # clause, being unlinked made a face image immortal. Its own age
-    # (punched_at) is the only clock it has: past the same retention
-    # window it purges; inside it it STAYS, because it is evidence for
-    # the reopen review. No stamp exists here — the cleared pointer is
-    # what makes the next run skip it (and a failed delete keeps the
-    # pointer, so it is retried, same posture as the card path).
+    # (punched_at) is evaluated against its device's property retention.
     orphans = session.execute(
         select(Punch).where(
             Punch.timecard_id.is_(None),
             Punch.photo_key.is_not(None),
-            Punch.punched_at < cutoff,
         )
     ).scalars().all()
-    done, _failed = _delete_photos(store, orphans)
+    eligible_orphans = [
+        p
+        for p in orphans
+        if _past_retention(
+            p.punched_at,
+            now=now,
+            retention_days=device_retention.get(
+                p.kiosk_device_id, default_retention
+            ),
+        )
+    ]
+    done, _failed = _delete_photos(store, eligible_orphans)
     purged += done
 
     session.flush()

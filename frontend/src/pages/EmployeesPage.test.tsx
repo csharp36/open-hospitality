@@ -39,8 +39,11 @@ vi.mock('../api/client', async (importOriginal) => ({
   getFaceTemplate: vi.fn(),
   enrollFaceTemplate: vi.fn(),
   deleteFaceTemplate: vi.fn(),
+  setEmployeeKioskPin: vi.fn(),
+  clearEmployeeKioskPin: vi.fn(),
 }))
 import {
+  clearEmployeeKioskPin,
   deleteFaceTemplate,
   enrollFaceTemplate,
   getDepartments,
@@ -56,6 +59,7 @@ import {
   onboardEmployee,
   putDepositAccounts,
   putPayrollProfile,
+  setEmployeeKioskPin,
   setEmployeeSuspended,
   setPayRate,
   terminateEmployee,
@@ -500,5 +504,101 @@ describe('EmployeesPage face enrollment', () => {
     renderPage()
     await screen.findByRole('table', { name: 'Employees' })
     expect(screen.queryByRole('button', { name: 'Face for Gina M' })).not.toBeInTheDocument()
+  })
+})
+
+describe('EmployeesPage kiosk PIN & biometric opt-out', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(getMe).mockResolvedValue({ subject: 's', username: 'u', roles: ['org_admin'] })
+    vi.mocked(getEmployeeWork).mockResolvedValue([])
+    vi.mocked(getDepartments).mockResolvedValue([
+      { department_id: 3, property_id: 'HISJ', name: 'Housekeeping' },
+    ])
+    vi.mocked(getProperties).mockResolvedValue([
+      {
+        property_id: 'HISJ',
+        pms_source: 'OPERA',
+        first_date: '2026-07-01',
+        last_date: '2026-07-31',
+        name: 'HOLIDAY INN & SUITES SAN JOSE',
+      },
+    ])
+  })
+
+  it('sets and clears an employee kiosk PIN from the Kiosk PIN modal', async () => {
+    vi.mocked(getEmployees).mockResolvedValue([
+      makeEmployee({ full_name: 'Gina M', has_kiosk_pin: false }),
+    ])
+    vi.mocked(setEmployeeKioskPin).mockResolvedValue({ employee_id: 1, has_kiosk_pin: true })
+    vi.mocked(clearEmployeeKioskPin).mockResolvedValue(undefined)
+
+    renderPage()
+    await screen.findByRole('table', { name: 'Employees' })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Kiosk PIN for Gina M' }))
+    const dialog = screen.getByRole('dialog', { name: 'Kiosk PIN' })
+    expect(within(dialog).getByText('No PIN set')).toBeInTheDocument()
+
+    const saveBtn = within(dialog).getByRole('button', { name: 'Save PIN' })
+    expect(saveBtn).toBeDisabled()
+
+    await userEvent.type(within(dialog).getByLabelText('Kiosk PIN'), '1234')
+    expect(saveBtn).toBeEnabled()
+    await userEvent.click(saveBtn)
+
+    await waitFor(() => expect(setEmployeeKioskPin).toHaveBeenCalledWith(1, '1234'))
+  })
+
+  it('renders PIN set badge and lets an operator clear an existing PIN', async () => {
+    vi.mocked(getEmployees).mockResolvedValue([
+      makeEmployee({ full_name: 'Gina M', has_kiosk_pin: true }),
+    ])
+    vi.mocked(clearEmployeeKioskPin).mockResolvedValue(undefined)
+
+    renderPage()
+    const table = await screen.findByRole('table', { name: 'Employees' })
+    expect(within(table).getByText('PIN set')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Kiosk PIN for Gina M' }))
+    const dialog = screen.getByRole('dialog', { name: 'Kiosk PIN' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Clear PIN' }))
+
+    await waitFor(() => expect(clearEmployeeKioskPin).toHaveBeenCalledWith(1))
+  })
+
+  it('toggles biometric opt-out outside EditModal and renders the status badge', async () => {
+    vi.mocked(getEmployees).mockResolvedValue([
+      makeEmployee({ full_name: 'Gina M', biometric_opt_out: false }),
+    ])
+    vi.mocked(updateEmployee).mockResolvedValue(
+      makeEmployee({ full_name: 'Gina M', biometric_opt_out: true }),
+    )
+
+    renderPage()
+    await screen.findByRole('table', { name: 'Employees' })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Opt out of biometrics for Gina M' }))
+    await waitFor(() =>
+      expect(updateEmployee).toHaveBeenCalledWith(1, { biometric_opt_out: true }),
+    )
+  })
+
+  it('shows Biometric opt-out badge and allows re-enabling biometrics', async () => {
+    vi.mocked(getEmployees).mockResolvedValue([
+      makeEmployee({ full_name: 'Gina M', biometric_opt_out: true }),
+    ])
+    vi.mocked(updateEmployee).mockResolvedValue(
+      makeEmployee({ full_name: 'Gina M', biometric_opt_out: false }),
+    )
+
+    renderPage()
+    const table = await screen.findByRole('table', { name: 'Employees' })
+    expect(within(table).getByText('Biometric opt-out')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Re-enable biometrics for Gina M' }))
+    await waitFor(() =>
+      expect(updateEmployee).toHaveBeenCalledWith(1, { biometric_opt_out: false }),
+    )
   })
 })

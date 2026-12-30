@@ -1150,6 +1150,29 @@ export async function deleteFaceTemplate(employeeId: number): Promise<void> {
   if (!res.ok) await raiseApiError(res)
 }
 
+export async function setEmployeeKioskPin(
+  employeeId: number,
+  pin: string,
+): Promise<{ employee_id: number; has_kiosk_pin: boolean }> {
+  const res = await fetch(`/api/employees/${employeeId}/kiosk-pin`, {
+    method: 'PUT',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ pin }),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<{ employee_id: number; has_kiosk_pin: boolean }>
+}
+
+export async function clearEmployeeKioskPin(employeeId: number): Promise<void> {
+  const res = await fetch(`/api/employees/${employeeId}/kiosk-pin`, {
+    method: 'DELETE',
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+}
+
 // --- Kiosk device admin (operator session, org_admin | property_gm) ----------
 
 export function getKioskDevices(): Promise<KioskDeviceInfo[]> {
@@ -1267,12 +1290,18 @@ export async function postPunch(
   deviceToken: string,
   employeeId: number,
   punchType: PunchType,
-  photo: Blob,
+  photo: Blob | null,
+  pin?: string,
 ): Promise<Punched> {
   const form = new FormData()
   form.set('employee_id', String(employeeId))
   form.set('punch_type', punchType)
-  form.set('photo', photo, 'punch.jpg')
+  if (photo !== null) {
+    form.set('photo', photo, 'punch.jpg')
+  }
+  if (pin !== undefined && pin !== '') {
+    form.set('pin', pin)
+  }
   const res = await fetch('/api/kiosk/punch', {
     method: 'POST',
     headers: { 'X-Kiosk-Token': deviceToken }, // no Content-Type: browser sets the multipart boundary

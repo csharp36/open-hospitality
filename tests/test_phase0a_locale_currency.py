@@ -362,6 +362,11 @@ def test_property_create_patch_validation_and_currency_lock(db_engine, db_sessio
         "total_rooms": None,
         "calendar_type": None,
         "fiscal_year_start_month": None,
+        "kiosk_auth_mode": "pin",
+        "biometric_enabled": False,
+        "biometric_notice_version": None,
+        "punch_photo_retention_days": 0,
+        "biometric_cai_declaration_date": None,
     }
 
     # Verify GET /api/properties and GET /api/properties/LON1/config return the fields

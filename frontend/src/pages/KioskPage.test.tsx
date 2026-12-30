@@ -382,4 +382,74 @@ describe('KioskPage', () => {
       JSON.parse(localStorage.getItem('usali.kiosk.enrollments') ?? '[]'),
     ).toEqual([{ label: 'Holiday Inn', token: 'tok-new' }])
   })
+
+  // --- Phase 0B: photo-free PIN mode & narrowed deadTokenError ---------------
+
+  it('pin mode never calls getUserMedia, renders the PIN pad, and submits photo-free punch', async () => {
+    localStorage.setItem('usali.kiosk.token', 'dev-tok')
+    vi.mocked(getKioskConfig).mockResolvedValue({
+      matching_enabled: false,
+      kiosk_auth_mode: 'pin',
+      require_photo: false,
+      require_pin: true,
+    })
+
+    renderKiosk()
+    await userEvent.click(await screen.findByRole('button', { name: /Hank H/ }))
+
+    // Privacy invariant: webcam is NEVER requested in PIN mode.
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled()
+
+    const clockIn = await screen.findByRole('button', { name: 'Clock In' })
+    expect(clockIn).toBeDisabled()
+
+    await userEvent.click(screen.getByRole('button', { name: '1' }))
+    await userEvent.click(screen.getByRole('button', { name: '2' }))
+    await userEvent.click(screen.getByRole('button', { name: '3' }))
+    expect(clockIn).toBeDisabled()
+
+    await userEvent.click(screen.getByRole('button', { name: '4' }))
+    expect(clockIn).toBeEnabled()
+
+    await userEvent.click(clockIn)
+    await waitFor(() =>
+      expect(postPunch).toHaveBeenCalledWith('dev-tok', 7, 'clock_in', null, '1234'),
+    )
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled()
+    expect(await screen.findByText(/Clocked in — Hank H/)).toBeInTheDocument()
+  })
+
+  it('401 invalid kiosk PIN shows the error and does NOT wipe kiosk enrollment', async () => {
+    localStorage.setItem(
+      'usali.kiosk.enrollments',
+      JSON.stringify([{ label: 'Berlin Mitte', token: 'tok-de' }]),
+    )
+    vi.mocked(getKioskConfig).mockResolvedValue({
+      matching_enabled: false,
+      kiosk_auth_mode: 'pin',
+      require_photo: false,
+      require_pin: true,
+    })
+    const { ApiError } = await vi.importActual<typeof import('../api/client')>('../api/client')
+    vi.mocked(postPunch).mockRejectedValue(
+      new ApiError(401, 'invalid kiosk PIN', 'invalid kiosk PIN'),
+    )
+
+    renderKiosk()
+    await userEvent.click(await screen.findByRole('button', { name: /Hank H/ }))
+    await userEvent.click(screen.getByRole('button', { name: '9' }))
+    await userEvent.click(screen.getByRole('button', { name: '9' }))
+    await userEvent.click(screen.getByRole('button', { name: '9' }))
+    await userEvent.click(screen.getByRole('button', { name: '9' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Clock In' }))
+
+    expect(await screen.findByText(/invalid kiosk PIN/i)).toBeInTheDocument()
+    // Tablet stays enrolled!
+    expect(
+      JSON.parse(localStorage.getItem('usali.kiosk.enrollments') ?? '[]'),
+    ).toEqual([{ label: 'Berlin Mitte', token: 'tok-de' }])
+    expect(screen.queryByLabelText('Device token')).not.toBeInTheDocument()
+    // PIN cleared after failed attempt, so Clock In is disabled again.
+    expect(screen.getByRole('button', { name: 'Clock In' })).toBeDisabled()
+  })
 })

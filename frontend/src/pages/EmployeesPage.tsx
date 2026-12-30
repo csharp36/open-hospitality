@@ -36,6 +36,7 @@ import {
   WalletIcon,
 } from '../components/icons'
 import {
+  clearEmployeeKioskPin,
   createDepartment,
   deleteFaceTemplate,
   enrollFaceTemplate,
@@ -51,6 +52,7 @@ import {
   onboardEmployee,
   putDepositAccounts,
   putPayrollProfile,
+  setEmployeeKioskPin,
   setEmployeeSuspended,
   setPayRate,
   terminateEmployee,
@@ -316,6 +318,7 @@ export default function EmployeesPage() {
   // Face enrollment mirrors the backend's require_onboarder gate exactly.
   const canFace = hasRole(me.data, 'org_admin', 'property_gm')
   const [selectedFace, setSelectedFace] = useState<number | null>(null)
+  const [selectedPin, setSelectedPin] = useState<number | null>(null)
   const canSetRate = hasRole(me.data, 'payroll_admin', 'org_admin', 'property_gm')
   const [selectedPayroll, setSelectedPayroll] = useState<number | null>(null)
   const [onboardOpen, setOnboardOpen] = useState(false)
@@ -331,6 +334,14 @@ export default function EmployeesPage() {
     mutationFn: (v: { id: number; suspended: boolean }) =>
       setEmployeeSuspended(v.id, v.suspended),
     onSettled: () => qc.invalidateQueries({ queryKey: ['employees'] }),
+  })
+  const biometricOptOut = useMutation({
+    mutationFn: (v: { id: number; optOut: boolean }) =>
+      updateEmployee(v.id, { biometric_opt_out: v.optOut }),
+    onSettled: (_data, _err, v) => {
+      void qc.invalidateQueries({ queryKey: ['employees'] })
+      void qc.invalidateQueries({ queryKey: ['face-template', v.id] })
+    },
   })
 
   const inProperty = useMemo(
@@ -358,14 +369,17 @@ export default function EmployeesPage() {
     return departments.data?.find((d) => d.department_id === id)?.name ?? `Dept ${id}`
   }
   const selectedEmployee = employees.data?.find((e) => e.employee_id === selectedPayroll)
+  const selectedPinEmployee = employees.data?.find((e) => e.employee_id === selectedPin)
   const otShare = totals.hours === 0 ? 0 : (totals.ot / totals.hours) * 100
 
-  const actionsBusy = terminate.isPending || suspend.isPending
+  const actionsBusy = terminate.isPending || suspend.isPending || biometricOptOut.isPending
   const actionError = terminate.isError
     ? errorMessage(terminate.error)
     : suspend.isError
       ? errorMessage(suspend.error)
-      : null
+      : biometricOptOut.isError
+        ? errorMessage(biometricOptOut.error)
+        : null
 
   return (
     <div className="flex flex-col gap-5">
@@ -516,6 +530,28 @@ export default function EmployeesPage() {
                       icon={<PencilIcon width={17} height={17} />}
                       onClick={() => setEditing(e)}
                     />
+                    <IconButton
+                      label={`Kiosk PIN for ${e.full_name}`}
+                      tone={e.has_kiosk_pin ? 'accent' : 'neutral'}
+                      icon={<KeyPinIcon />}
+                      onClick={() => setSelectedPin(e.employee_id)}
+                    />
+                    <IconButton
+                      label={
+                        e.biometric_opt_out
+                          ? `Re-enable biometrics for ${e.full_name}`
+                          : `Opt out of biometrics for ${e.full_name}`
+                      }
+                      tone={e.biometric_opt_out ? 'warn' : 'neutral'}
+                      disabled={actionsBusy}
+                      icon={<BiometricOptOutIcon />}
+                      onClick={() =>
+                        biometricOptOut.mutate({
+                          id: e.employee_id,
+                          optOut: !e.biometric_opt_out,
+                        })
+                      }
+                    />
                     {canFace && (
                       <IconButton
                         label={`Face for ${e.full_name}`}
@@ -661,6 +697,14 @@ export default function EmployeesPage() {
           onClose={() => setSelectedFace(null)}
         />
       )}
+
+      {selectedPin !== null && selectedPinEmployee !== undefined && (
+        <KioskPinModal
+          key={selectedPin}
+          employee={selectedPinEmployee}
+          onClose={() => setSelectedPin(null)}
+        />
+      )}
     </div>
   )
 }
@@ -732,6 +776,12 @@ function RosterTable({
                     {e.employment_status === 'active' && e.availability_note !== null && (
                       <span className="block truncate text-xs text-ink-muted">
                         {e.availability_note}
+                      </span>
+                    )}
+                    {(e.has_kiosk_pin || e.biometric_opt_out) && (
+                      <span className="mt-1 flex flex-wrap gap-1.5">
+                        {e.has_kiosk_pin && <Badge tone="info">PIN set</Badge>}
+                        {e.biometric_opt_out && <Badge tone="warn">Biometric opt-out</Badge>}
                       </span>
                     )}
                   </span>
@@ -981,6 +1031,151 @@ function FaceSubForm({
         )}
         {remove.isError && (
           <p className="text-sm text-danger-red">Remove failed: {errorMessage(remove.error)}</p>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
+// --- Kiosk PIN modal & icons (Phase 0B) --------------------------------------
+
+function KeyPinIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={17}
+      height={17}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="8" cy="15" r="4" />
+      <path d="M10.85 12.15 19 4" />
+      <path d="M18 5 20 7" />
+      <path d="M15 8 17 10" />
+    </svg>
+  )
+}
+
+function BiometricOptOutIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={17}
+      height={17}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 3 19 6v5c0 4.4-2.9 7.6-7 9-4.1-1.4-7-4.6-7-9V6z" />
+      <path d="M4 4 20 20" />
+    </svg>
+  )
+}
+
+function KioskPinModal({
+  employee,
+  onClose,
+}: {
+  employee: Employee
+  onClose: () => void
+}) {
+  const qc = useQueryClient()
+  const [pin, setPin] = useState('')
+  const pinValid = /^\d{4,6}$/.test(pin)
+
+  const savePin = useMutation({
+    mutationFn: () => setEmployeeKioskPin(employee.employee_id, pin),
+    onSuccess: () => {
+      setPin('')
+      void qc.invalidateQueries({ queryKey: ['employees'] })
+      onClose()
+    },
+  })
+
+  const clearPin = useMutation({
+    mutationFn: () => clearEmployeeKioskPin(employee.employee_id),
+    onSuccess: () => {
+      setPin('')
+      void qc.invalidateQueries({ queryKey: ['employees'] })
+      onClose()
+    },
+  })
+
+  const busy = savePin.isPending || clearPin.isPending
+
+  return (
+    <Modal
+      title="Kiosk PIN"
+      size="sm"
+      subtitle={`${employee.full_name} — configure a 4–6 digit numeric PIN for photo-free time-clock kiosks.`}
+      onClose={onClose}
+    >
+      <div role="region" aria-label="kiosk pin" className="flex flex-col gap-4">
+        <div className="flex items-center gap-2 text-sm">
+          {employee.has_kiosk_pin
+            ? <Badge tone="ok">PIN set</Badge>
+            : <Badge tone="neutral">No PIN set</Badge>}
+        </div>
+
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (pinValid) savePin.mutate()
+          }}
+        >
+          <Field
+            label="Kiosk PIN"
+            hint="Enter 4–6 numeric digits. Stored as a salted hash and never displayed again."
+          >
+            <input
+              type="password"
+              inputMode="numeric"
+              pattern="\d{4,6}"
+              minLength={4}
+              maxLength={6}
+              autoComplete="off"
+              autoFocus
+              aria-label="Kiosk PIN"
+              placeholder="e.g. 1234"
+              className={controlLargeClass}
+              value={pin}
+              onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            />
+          </Field>
+
+          <ModalActions>
+            {employee.has_kiosk_pin && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => clearPin.mutate()}
+                className="mr-auto h-10 rounded-control border border-line px-4 text-sm font-medium text-danger-red hover:bg-danger-red-soft disabled:opacity-50"
+              >
+                Clear PIN
+              </button>
+            )}
+            <button type="button" onClick={onClose} className={cancelButtonClass}>
+              Cancel
+            </button>
+            <button type="submit" disabled={busy || !pinValid} className={submitButtonClass}>
+              {savePin.isPending ? 'Saving…' : 'Save PIN'}
+            </button>
+          </ModalActions>
+        </form>
+
+        {savePin.isError && (
+          <p className="text-sm text-danger-red">Save failed: {errorMessage(savePin.error)}</p>
+        )}
+        {clearPin.isError && (
+          <p className="text-sm text-danger-red">Clear failed: {errorMessage(clearPin.error)}</p>
         )}
       </div>
     </Modal>

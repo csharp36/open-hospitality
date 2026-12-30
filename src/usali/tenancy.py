@@ -92,6 +92,12 @@ RLS_ORG_VAR = "app.org_id"
 # one place: resolve_org_id.
 RLS_ALIAS_VAR = "app.org_alias"
 
+# The transaction-local variable the b2b0kiosk policy reads: the ONE narrow
+# door through which kiosk device token_hash -> org_id resolution can see the
+# `kiosk_device` row for a device token BEFORE any org is bound. Set in
+# exactly one place: resolve_kiosk_device_org.
+RLS_KIOSK_TOKEN_VAR = "app.kiosk_token_hash"
+
 # Where the org context lives on a session (session.info).
 ORG_INFO_KEY = "org_id"
 _INSTRUMENTED_KEY = "_org_wall_instrumented"
@@ -365,6 +371,34 @@ def resolve_org_id(session: Session, alias: str) -> int | None:
     )
     org_id: int | None = session.execute(
         select(Organization.org_id).where(Organization.kc_org_alias == alias)
+    ).scalar_one_or_none()
+    session.rollback()
+    return org_id
+
+
+def resolve_kiosk_device_org(session: Session, token_hash: str) -> int | None:
+    """token_hash -> org_id, BEFORE any org is bound (Phase 0B).
+
+    Mirrors :func:`resolve_org_id` for the kiosk device surface using the
+    narrow ``kiosk_token_lookup`` FOR SELECT policy on ``kiosk_device``
+    (``b2b0kiosk`` migration):
+
+    - Runs on a dedicated, short-lived, UN-instrumented session from the
+      base factory.
+    - Under the app role, the ONLY row visible is the one whose unique
+      ``token_hash`` matches ``app.kiosk_token_hash`` byte-for-byte (at
+      most one row, no enumeration, FOR SELECT only).
+    - Rolls back the transaction before returning so the transaction-local
+      setting expires immediately and cannot leak to pooled connections.
+    """
+    from usali.models import KioskDevice
+
+    session.execute(
+        text("SELECT set_config(:var, :token_hash, true)"),
+        {"var": RLS_KIOSK_TOKEN_VAR, "token_hash": token_hash},
+    )
+    org_id: int | None = session.execute(
+        select(KioskDevice.org_id).where(KioskDevice.token_hash == token_hash)
     ).scalar_one_or_none()
     session.rollback()
     return org_id

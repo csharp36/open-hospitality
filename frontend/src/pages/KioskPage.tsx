@@ -47,6 +47,16 @@ function saveEnrollments(list: Enrollment[]): void {
   localStorage.setItem(ENROLLMENTS_KEY, JSON.stringify(list))
 }
 
+function isDeadDeviceTokenError(e: unknown): boolean {
+  if (!(e instanceof ApiError) || (e.status !== 401 && e.status !== 403)) return false
+  const detail = e.detail.toLowerCase()
+  return (
+    detail.includes('missing kiosk token')
+    || detail.includes('unknown kiosk token')
+    || detail.includes('kiosk revoked')
+  )
+}
+
 const PUNCH_TYPES: readonly PunchType[] = ['clock_in', 'lunch_start', 'lunch_end', 'clock_out']
 
 // The kiosk runs full-screen on an iPad, so it asks for the system face
@@ -334,6 +344,7 @@ export default function KioskPage() {
   const [searching, setSearching] = useState(false)
   const [missState, setMissState] = useState<string | null>(null)
   const [query, setQuery] = useState('')
+  const [pin, setPin] = useState('')
   const [showWeek, setShowWeek] = useState(false)
   const [done, setDone] = useState<string | null>(null)
   const [theme, setTheme] = useState<KioskTheme>(loadTheme)
@@ -354,6 +365,9 @@ export default function KioskPage() {
     enabled: current !== null,
   })
   const matching = config.data?.matching_enabled === true
+  const requirePhoto = config.data?.require_photo ?? true
+  const requirePin = config.data?.require_pin ?? false
+  const pinValid = !requirePin || (pin.length >= 4 && pin.length <= 6)
   // Config unreachable (NOT a dead token — those drop the enrollment below):
   // the flow choice is unknowable, but the search + punch endpoints may be
   // perfectly healthy. Search is the one fallback that works in both flows,
@@ -414,12 +428,12 @@ export default function KioskPage() {
       : null
 
   // Live camera. Face-first mode streams on every screen but the week view
-  // (idle capture, search, confirm all punch from it); roster mode only once
-  // an employee is selected. The punch photo is evidence reviewed at
-  // approval; in face-first mode the server also verifies it 1:1 against the
-  // punched employee's template.
+  // (idle capture, search, confirm all punch from it); photo-audit roster mode
+  // activates the camera only once an employee is selected. Photo-free modes
+  // (`pin`, `badge_nfc`) NEVER request getUserMedia.
   const cameraOn =
-    current !== null && !showWeek && (matching || selected !== null)
+    current !== null && !showWeek && (matching || (requirePhoto && selected !== null))
+  const darkSurface = cameraOn || theme === 'dark'
 
   // Header ink: over a live camera feed it is always light-on-dark, whatever
   // the theme — dark text on an arbitrary video frame is unreadable, and the
@@ -468,6 +482,7 @@ export default function KioskPage() {
     setSearching(false)
     setMissState(null)
     setQuery('')
+    setPin('')
     setShowWeek(false)
   }
 
@@ -495,7 +510,10 @@ export default function KioskPage() {
 
   const punch = useMutation({
     mutationFn: async (type: PunchType) => {
-      const photo = await capture()
+      const photo = requirePhoto ? await capture() : null
+      if (requirePin) {
+        return postPunch(current!.token, selected!.id, type, photo, pin)
+      }
       return postPunch(current!.token, selected!.id, type, photo)
     },
     onSuccess: (_r, type) => {
@@ -505,7 +523,10 @@ export default function KioskPage() {
       setTimeout(() => setDone(null), 4000)
     },
     // The next employee at this kiosk must not inherit the last one's state.
-    onSettled: () => void punchState.refetch(),
+    onSettled: () => {
+      setPin('')
+      void punchState.refetch()
+    },
   })
 
   function addEnrollment(e: Enrollment) {
@@ -518,11 +539,13 @@ export default function KioskPage() {
 
   // A rejected/revoked token has no login to redirect to — drop THAT
   // enrollment only (the other hotel's token is still good) and fall back to
-  // the picker or, with nothing left, the enrollment form. Watches every
-  // token-bearing call: a device can be revoked mid-punch, not just at load.
-  const deadTokenError = [
-    roster.error, punch.error, myWeek.error, config.error, identify.error,
-  ].find((e) => e instanceof ApiError && (e.status === 401 || e.status === 403))
+  // the picker or, with nothing left, the enrollment form. For `punch.error`,
+  // ONLY actual device-token errors unenroll the tablet — never a 401 invalid
+  // kiosk PIN or an employee-scope 403.
+  const deadTokenError =
+    [roster.error, myWeek.error, config.error, identify.error].find(
+      (e) => e instanceof ApiError && (e.status === 401 || e.status === 403),
+    ) ?? (isDeadDeviceTokenError(punch.error) ? punch.error : undefined)
   useEffect(() => {
     if (deadTokenError && current) {
       const next = enrollments.filter((e) => e.token !== current.token)
@@ -675,7 +698,11 @@ export default function KioskPage() {
                   key={e.employee_id}
                   employee={e}
                   theme={theme}
-                  onPick={() => setSelected({ id: e.employee_id, name: e.full_name })}
+                  onPick={() => {
+                    punch.reset()
+                    setPin('')
+                    setSelected({ id: e.employee_id, name: e.full_name })
+                  }}
                 />
               ))}
             </div>
@@ -762,16 +789,101 @@ export default function KioskPage() {
 
         {selected && !showWeek && (
           <div className="flex w-full max-w-5xl flex-col items-center gap-5">
-            <p className="text-2xl font-semibold text-white">
+            <p className={`text-2xl font-semibold ${chrome.ink}`}>
               {identified ? t('greeting', { name: selected.name }) : selected.name}
             </p>
+            {requirePin && (
+              <div
+                role="group"
+                aria-label={t('pin.enterPrompt')}
+                className={`flex w-full max-w-sm flex-col items-center gap-4 rounded-[26px] border p-5 backdrop-blur-2xl ${
+                  darkSurface
+                    ? 'border-white/15 bg-white/[0.08]'
+                    : 'border-slate-900/[0.08] bg-white/80 shadow-lg'
+                }`}
+              >
+                <p className={`text-sm font-medium ${chrome.mutedInk}`}>{t('pin.enterPrompt')}</p>
+                <div
+                  aria-label={t('pin.digitsEntered', { count: pin.length })}
+                  className="flex items-center gap-2.5"
+                >
+                  {Array.from({ length: 6 }, (_, i) => (
+                    <span
+                      key={i}
+                      aria-hidden="true"
+                      className={`size-3.5 rounded-full border transition-colors ${
+                        i < pin.length
+                          ? 'border-accent bg-accent'
+                          : darkSurface
+                            ? 'border-white/30 bg-white/10'
+                            : 'border-slate-300 bg-slate-100'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <div className="grid w-full grid-cols-3 gap-2.5">
+                  {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
+                    <button
+                      key={digit}
+                      type="button"
+                      disabled={punch.isPending || pin.length >= 6}
+                      onClick={() => setPin((prev) => (prev.length < 6 ? prev + digit : prev))}
+                      className={`h-14 rounded-2xl border text-xl font-semibold transition-colors active:scale-[0.97] disabled:opacity-50 ${
+                        darkSurface
+                          ? 'border-white/15 bg-white/10 text-white hover:bg-white/20'
+                          : 'border-slate-900/10 bg-white text-slate-900 shadow-sm hover:bg-slate-50'
+                      }`}
+                    >
+                      {digit}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    disabled={punch.isPending || pin.length === 0}
+                    onClick={() => setPin('')}
+                    className={`h-14 rounded-2xl border text-xs font-semibold transition-colors active:scale-[0.97] disabled:opacity-40 ${
+                      darkSurface
+                        ? 'border-white/15 bg-white/[0.06] text-white/80 hover:bg-white/15'
+                        : 'border-slate-900/10 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    {t('pin.reset')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={punch.isPending || pin.length >= 6}
+                    onClick={() => setPin((prev) => (prev.length < 6 ? prev + '0' : prev))}
+                    className={`h-14 rounded-2xl border text-xl font-semibold transition-colors active:scale-[0.97] disabled:opacity-50 ${
+                      darkSurface
+                        ? 'border-white/15 bg-white/10 text-white hover:bg-white/20'
+                        : 'border-slate-900/10 bg-white text-slate-900 shadow-sm hover:bg-slate-50'
+                    }`}
+                  >
+                    0
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t('pin.backspace')}
+                    disabled={punch.isPending || pin.length === 0}
+                    onClick={() => setPin((prev) => prev.slice(0, -1))}
+                    className={`h-14 rounded-2xl border text-lg font-semibold transition-colors active:scale-[0.97] disabled:opacity-40 ${
+                      darkSurface
+                        ? 'border-white/15 bg-white/[0.06] text-white/80 hover:bg-white/15'
+                        : 'border-slate-900/10 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    ⌫
+                  </button>
+                </div>
+              </div>
+            )}
             {/* Only the punches the server would ACCEPT. You cannot start a
                 lunch you have not clocked in for, and you cannot clock out
                 while still on one — the button simply is not there, so the
                 rule reads as guidance rather than as a refusal after the fact. */}
             <div className="flex w-full flex-wrap justify-center gap-4">
               {offered.map((p) => (
-                <button key={p.type} disabled={punch.isPending}
+                <button key={p.type} disabled={punch.isPending || !pinValid}
                   onClick={() => punch.mutate(p.type)}
                   className="min-w-[13rem] flex-1 rounded-[26px] bg-accent px-6 py-8 text-xl font-semibold text-accent-contrast shadow-[0_16px_44px_-18px_rgb(79_70_229/0.95)] transition-transform active:scale-[0.98] disabled:opacity-50">
                   {p.label}
@@ -779,29 +891,49 @@ export default function KioskPage() {
               ))}
             </div>
             {allowed !== undefined && offered.length === 0 && (
-              <p className="text-base text-white/80">
+              <p className={`text-base ${cameraOn ? 'text-white/80' : chrome.mutedInk}`}>
                 {t('nothingToPunch')}
               </p>
             )}
             <div className="flex flex-wrap justify-center gap-3">
               <button onClick={() => setShowWeek(true)}
-                className="rounded-full border border-white/15 bg-white/[0.06] px-6 py-3 text-base font-medium text-white backdrop-blur-xl transition-colors hover:bg-white/[0.14]">
+                className={
+                  cameraOn
+                    ? 'rounded-full border border-white/15 bg-white/[0.06] px-6 py-3 text-base font-medium text-white backdrop-blur-xl transition-colors hover:bg-white/[0.14]'
+                    : `rounded-full border px-6 py-3 text-base font-medium backdrop-blur-xl transition-colors ${chrome.chip} ${
+                        theme === 'dark' ? 'hover:bg-white/15' : 'hover:bg-white/90'
+                      }`
+                }>
                 {t('myWeek')}
               </button>
               {identified && (
                 <button
                   onClick={() => {
+                    punch.reset()
+                    setPin('')
                     setSelected(null)
                     setIdentified(false)
                     setMissState('no_match')
                     setSearching(true)
                   }}
-                  className="rounded-full border border-white/15 bg-white/[0.06] px-6 py-3 text-base text-white/80 backdrop-blur-xl transition-colors hover:bg-white/[0.14]">
+                  className={
+                    cameraOn
+                      ? 'rounded-full border border-white/15 bg-white/[0.06] px-6 py-3 text-base text-white/80 backdrop-blur-xl transition-colors hover:bg-white/[0.14]'
+                      : `rounded-full border px-6 py-3 text-base backdrop-blur-xl transition-colors ${chrome.chip} ${
+                          theme === 'dark' ? 'hover:bg-white/15' : 'hover:bg-white/90'
+                        }`
+                  }>
                   {t('notMe')}
                 </button>
               )}
-              <button onClick={resetToIdle}
-                className="rounded-full border border-white/15 bg-white/[0.06] px-6 py-3 text-base text-white/80 backdrop-blur-xl transition-colors hover:bg-white/[0.14]">
+              <button onClick={() => { punch.reset(); resetToIdle() }}
+                className={
+                  cameraOn
+                    ? 'rounded-full border border-white/15 bg-white/[0.06] px-6 py-3 text-base text-white/80 backdrop-blur-xl transition-colors hover:bg-white/[0.14]'
+                    : `rounded-full border px-6 py-3 text-base backdrop-blur-xl transition-colors ${chrome.chip} ${
+                        theme === 'dark' ? 'hover:bg-white/15' : 'hover:bg-white/90'
+                      }`
+                }>
                 {t('cancel')}
               </button>
             </div>

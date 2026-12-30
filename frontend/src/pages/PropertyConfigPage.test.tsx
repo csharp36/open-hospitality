@@ -543,4 +543,127 @@ describe('PropertyConfigPage', () => {
       })
     })
   })
+
+  it('saves kiosk auth mode and punch photo retention from the Time-Clock & Biometric Privacy card', async () => {
+    vi.mocked(getPropertyConfig).mockResolvedValue({
+      property_id: 'HISJ',
+      wage_jurisdiction: 'US-CA',
+      kiosk_auth_mode: 'photo_audit',
+      biometric_enabled: false,
+      biometric_notice_version: null,
+      punch_photo_retention_days: 90,
+      biometric_cai_declaration_date: null,
+      biometric_posture: {
+        status: 'allowed',
+        requires_written_release: false,
+        requires_cai_declaration_days: 0,
+        citation: 'CCPA / CPRA notice at collection',
+      },
+      inventory: [],
+      out_of_order: [],
+      fiscal_calendar: null,
+      crm_ref: null,
+    })
+    vi.mocked(updateProperty).mockResolvedValue({
+      property_id: 'HISJ',
+      name: 'Holiday Inn San Jose',
+      pms_source: 'OPERA',
+      detection_aliases: ['Holiday Inn San Jose'],
+      kiosk_auth_mode: 'pin',
+      biometric_enabled: false,
+      punch_photo_retention_days: 0,
+    })
+
+    renderPage()
+
+    const section = await screen.findByRole('region', {
+      name: /time-clock and biometric privacy/i,
+    })
+    expect(within(section).getByText(/biometrics allowed/i)).toBeInTheDocument()
+
+    fireEvent.change(within(section).getByLabelText(/kiosk authentication mode/i), {
+      target: { value: 'pin' },
+    })
+    fireEvent.change(within(section).getByLabelText(/punch photo retention/i), {
+      target: { value: '0' },
+    })
+    // Photo-free mode disables the biometric checkbox.
+    expect(within(section).getByLabelText(/enable biometric face matching/i)).toBeDisabled()
+
+    fireEvent.click(within(section).getByRole('button', { name: /save time-clock & privacy/i }))
+
+    await waitFor(() => {
+      expect(updateProperty).toHaveBeenCalledWith('HISJ', {
+        kiosk_auth_mode: 'pin',
+        punch_photo_retention_days: 0,
+        biometric_enabled: false,
+        biometric_notice_version: null,
+      })
+    })
+    expect(await within(section).findByRole('status')).toHaveTextContent(
+      /saved time-clock & biometric privacy settings/i,
+    )
+  })
+
+  it('shows prohibited badge and disables biometric toggle in prohibited jurisdictions', async () => {
+    vi.mocked(getPropertyConfig).mockResolvedValue({
+      property_id: 'HISJ',
+      country_code: 'GB',
+      wage_jurisdiction: 'GB',
+      kiosk_auth_mode: 'pin',
+      biometric_enabled: false,
+      punch_photo_retention_days: 0,
+      biometric_posture: {
+        status: 'prohibited',
+        requires_written_release: false,
+        requires_cai_declaration_days: 0,
+        citation: 'UK GDPR Art. 9 / ICO Serco Leisure (Feb 2024)',
+      },
+      inventory: [],
+      out_of_order: [],
+      fiscal_calendar: null,
+      crm_ref: null,
+    })
+
+    renderPage()
+
+    const section = await screen.findByRole('region', {
+      name: /time-clock and biometric privacy/i,
+    })
+    expect(within(section).getByText(/biometrics prohibited/i)).toBeInTheDocument()
+    expect(within(section).getAllByText(/ICO Serco Leisure/i).length).toBeGreaterThan(0)
+    expect(within(section).getByLabelText(/enable biometric face matching/i)).toBeDisabled()
+  })
+
+  it('shows the CAI declaration date input for Quebec (CA-QC)', async () => {
+    vi.mocked(getPropertyConfig).mockResolvedValue({
+      property_id: 'HISJ',
+      country_code: 'CA',
+      locale: 'fr-CA',
+      wage_jurisdiction: 'CA-QC',
+      kiosk_auth_mode: 'biometric_opt_in',
+      biometric_enabled: false,
+      punch_photo_retention_days: 30,
+      biometric_cai_declaration_date: '2026-01-15',
+      biometric_posture: {
+        status: 'allowed',
+        requires_written_release: true,
+        requires_cai_declaration_days: 60,
+        citation: 'Quebec Law 25 / AELFIT §§ 44–45',
+      },
+      inventory: [],
+      out_of_order: [],
+      fiscal_calendar: null,
+      crm_ref: null,
+    })
+
+    renderPage()
+
+    const section = await screen.findByRole('region', {
+      name: /time-clock and biometric privacy/i,
+    })
+    expect(within(section).getByText(/written release required/i)).toBeInTheDocument()
+    expect(within(section).getByText(/60-day cai declaration required/i)).toBeInTheDocument()
+    expect(within(section).getByLabelText(/cai declaration date/i)).toHaveValue('2026-01-15')
+  })
 })

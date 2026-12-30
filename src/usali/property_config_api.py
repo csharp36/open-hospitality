@@ -39,6 +39,12 @@ from sqlalchemy.orm import Session
 
 from usali import detect, fiscal
 from usali.billing_provider import BillingError
+from usali.biometric_rules import (
+    BiometricProhibitedError,
+    UnknownBiometricJurisdiction,
+    biometric_posture_for,
+    biometric_rules_for,
+)
 from usali.auth import (
     ORG_ADMIN,
     PROPERTY_GM,
@@ -93,6 +99,44 @@ _PROPERTY_ID_RE = re.compile(r"^[A-Z0-9_-]{2,16}$")
 _COUNTRY_CODE_RE = re.compile(r"^[A-Z]{2}$")
 _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
 _LOCALE_RE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
+
+KioskAuthMode = Literal["pin", "badge_nfc", "photo_audit", "biometric_opt_in"]
+
+
+def _normalize_biometric_notice_version(value: Any) -> Any:
+    if value is None or not isinstance(value, str):
+        return value
+    stripped = value.strip()
+    if not stripped:
+        return None
+    if len(stripped) > 50:
+        raise ValueError("biometric_notice_version must be at most 50 characters")
+    return stripped
+
+
+def _validate_biometric_property_settings(
+    wage_jurisdiction: str | None,
+    kiosk_auth_mode: str,
+    biometric_enabled: bool,
+) -> None:
+    if biometric_enabled and kiosk_auth_mode in ("pin", "badge_nfc"):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"biometric_enabled cannot be true when kiosk_auth_mode is "
+                f"{kiosk_auth_mode!r}"
+            ),
+        )
+    if biometric_enabled or kiosk_auth_mode == "biometric_opt_in":
+        if not wage_jurisdiction:
+            raise HTTPException(
+                status_code=422,
+                detail="wage_jurisdiction must be set before enabling biometrics",
+            )
+        try:
+            biometric_rules_for(wage_jurisdiction)
+        except (BiometricProhibitedError, UnknownBiometricJurisdiction) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def _normalize_country_code(value: Any) -> Any:
@@ -175,6 +219,13 @@ class FiscalConfigModel(BaseModel):
     week_start_weekday: int | None
 
 
+class BiometricPostureModel(BaseModel):
+    status: Literal["allowed", "prohibited", "unknown"]
+    requires_written_release: bool
+    requires_cai_declaration_days: int
+    citation: str | None = None
+
+
 class ConfigResponse(BaseModel):
     property_id: str
     name: str
@@ -183,12 +234,19 @@ class ConfigResponse(BaseModel):
     currency: str = "USD"
     locale: str = "en-US"
     timezone: str = "America/Los_Angeles"
+    wage_jurisdiction: str | None = None
     detection_aliases: list[str]
     inventory: list[InventoryRow]
     out_of_order: list[OooRow]
     fiscal_calendar: FiscalConfigModel | None
     adr_room_basis: str
     crm_ref: str | None = None
+    kiosk_auth_mode: str = "photo_audit"
+    biometric_enabled: bool = False
+    biometric_notice_version: str | None = None
+    punch_photo_retention_days: int = 90
+    biometric_cai_declaration_date: date | None = None
+    biometric_posture: BiometricPostureModel
 
 
 @router.get("/{property_id}/config")
@@ -225,6 +283,7 @@ def get_config(
             currency=prop.currency,
             locale=prop.locale,
             timezone=prop.timezone,
+            wage_jurisdiction=prop.wage_jurisdiction,
             detection_aliases=list(aliases),
             inventory=[InventoryRow(inventory_id=r.inventory_id, effective_date=r.effective_date,
                                     total_rooms=r.total_rooms) for r in inv],
@@ -237,6 +296,14 @@ def get_config(
                 week_start_weekday=cfg.week_start_weekday),
             adr_room_basis=_adr_room_basis(session, property_id),
             crm_ref=prop.crm_ref,
+            kiosk_auth_mode=prop.kiosk_auth_mode,
+            biometric_enabled=prop.biometric_enabled,
+            biometric_notice_version=prop.biometric_notice_version,
+            punch_photo_retention_days=prop.punch_photo_retention_days,
+            biometric_cai_declaration_date=prop.biometric_cai_declaration_date,
+            biometric_posture=BiometricPostureModel(
+                **biometric_posture_for(prop.wage_jurisdiction)
+            ),
         )
 
 
@@ -317,6 +384,16 @@ class CreatePropertyRequest(BaseModel):
     total_rooms: int | None = Field(default=None, ge=1, le=10000)
     calendar_type: Literal["calendar_month", "4-4-5"] | None = None
     fiscal_year_start_month: int = Field(default=1, ge=1, le=12)
+    kiosk_auth_mode: KioskAuthMode | None = None
+    biometric_enabled: bool = False
+    biometric_notice_version: str | None = Field(default=None, max_length=50)
+    punch_photo_retention_days: int | None = Field(default=None, ge=0, le=3650)
+    biometric_cai_declaration_date: date | None = None
+
+    @field_validator("biometric_notice_version", mode="before")
+    @classmethod
+    def _validate_biometric_notice_version(cls, value: Any) -> Any:
+        return _normalize_biometric_notice_version(value)
 
     @field_validator("property_id", mode="before")
     @classmethod
@@ -396,6 +473,11 @@ class CreatePropertyResponse(BaseModel):
     total_rooms: int | None
     calendar_type: Literal["calendar_month", "4-4-5"] | None
     fiscal_year_start_month: int | None
+    kiosk_auth_mode: str
+    biometric_enabled: bool
+    biometric_notice_version: str | None
+    punch_photo_retention_days: int
+    biometric_cai_declaration_date: date | None
 
 
 class UpdatePropertyRequest(BaseModel):
@@ -407,6 +489,16 @@ class UpdatePropertyRequest(BaseModel):
     currency: str | None = None
     locale: str | None = None
     timezone: str | None = None
+    kiosk_auth_mode: KioskAuthMode | None = None
+    biometric_enabled: bool | None = None
+    biometric_notice_version: str | None = Field(default=None, max_length=50)
+    punch_photo_retention_days: int | None = Field(default=None, ge=0, le=3650)
+    biometric_cai_declaration_date: date | None = None
+
+    @field_validator("biometric_notice_version", mode="before")
+    @classmethod
+    def _validate_biometric_notice_version(cls, value: Any) -> Any:
+        return _normalize_biometric_notice_version(value)
 
     @field_validator("pms_source", mode="before")
     @classmethod
@@ -474,6 +566,11 @@ class UpdatePropertyResponse(BaseModel):
     locale: str
     timezone: str
     detection_aliases: list[str]
+    kiosk_auth_mode: str
+    biometric_enabled: bool
+    biometric_notice_version: str | None
+    punch_photo_retention_days: int
+    biometric_cai_declaration_date: date | None
 
 
 def _has_financial_history(session: Session, property_id: str) -> bool:
@@ -558,6 +655,28 @@ def create_property(
     request: Request,
     principal: Principal = Depends(require_property_creator),
 ) -> CreatePropertyResponse:
+    effective_kiosk_auth_mode = (
+        body.kiosk_auth_mode
+        if body.kiosk_auth_mode is not None
+        else ("photo_audit" if body.country_code == "US" else "pin")
+    )
+    effective_retention_days = (
+        body.punch_photo_retention_days
+        if body.punch_photo_retention_days is not None
+        else (
+            0
+            if (
+                body.country_code != "US"
+                or effective_kiosk_auth_mode in ("pin", "badge_nfc")
+            )
+            else 90
+        )
+    )
+    _validate_biometric_property_settings(
+        body.wage_jurisdiction,
+        effective_kiosk_auth_mode,
+        body.biometric_enabled,
+    )
     with _session(request) as session:
         if session.get(Property, body.property_id) is not None:
             raise HTTPException(
@@ -573,6 +692,11 @@ def create_property(
             currency=body.currency,
             locale=body.locale,
             timezone=body.timezone or "America/Los_Angeles",
+            kiosk_auth_mode=effective_kiosk_auth_mode,
+            biometric_enabled=body.biometric_enabled,
+            biometric_notice_version=body.biometric_notice_version,
+            punch_photo_retention_days=effective_retention_days,
+            biometric_cai_declaration_date=body.biometric_cai_declaration_date,
         )
         session.add(prop)
         try:
@@ -627,6 +751,11 @@ def create_property(
             fiscal_year_start_month=(
                 body.fiscal_year_start_month if body.calendar_type is not None else None
             ),
+            kiosk_auth_mode=prop.kiosk_auth_mode,
+            biometric_enabled=prop.biometric_enabled,
+            biometric_notice_version=prop.biometric_notice_version,
+            punch_photo_retention_days=prop.punch_photo_retention_days,
+            biometric_cai_declaration_date=prop.biometric_cai_declaration_date,
         )
 
         # Best-effort per-property seat sync for active/trialing subscriptions
@@ -715,12 +844,57 @@ def update_property(
                 )
             prop.currency = body.currency
 
+        if "kiosk_auth_mode" in body.model_fields_set and body.kiosk_auth_mode is None:
+            raise HTTPException(
+                status_code=422, detail="kiosk_auth_mode must not be null"
+            )
+        if (
+            "biometric_enabled" in body.model_fields_set
+            and body.biometric_enabled is None
+        ):
+            raise HTTPException(
+                status_code=422, detail="biometric_enabled must be true or false"
+            )
+        if (
+            "punch_photo_retention_days" in body.model_fields_set
+            and body.punch_photo_retention_days is None
+        ):
+            raise HTTPException(
+                status_code=422, detail="punch_photo_retention_days must not be null"
+            )
+
+        next_kiosk_auth_mode = (
+            body.kiosk_auth_mode
+            if body.kiosk_auth_mode is not None
+            else prop.kiosk_auth_mode
+        )
+        next_biometric_enabled = (
+            body.biometric_enabled
+            if body.biometric_enabled is not None
+            else prop.biometric_enabled
+        )
+        _validate_biometric_property_settings(
+            prop.wage_jurisdiction,
+            next_kiosk_auth_mode,
+            next_biometric_enabled,
+        )
+
         if body.country_code is not None:
             prop.country_code = body.country_code
         if body.locale is not None:
             prop.locale = body.locale
         if body.timezone is not None:
             prop.timezone = body.timezone
+        if body.kiosk_auth_mode is not None:
+            prop.kiosk_auth_mode = body.kiosk_auth_mode
+        if body.biometric_enabled is not None:
+            prop.biometric_enabled = body.biometric_enabled
+        if "biometric_notice_version" in body.model_fields_set:
+            prop.biometric_notice_version = body.biometric_notice_version
+        if body.punch_photo_retention_days is not None:
+            prop.punch_photo_retention_days = body.punch_photo_retention_days
+        if "biometric_cai_declaration_date" in body.model_fields_set:
+            prop.biometric_cai_declaration_date = body.biometric_cai_declaration_date
 
         if body.detection_aliases is not None:
             session.execute(
@@ -759,6 +933,11 @@ def update_property(
             locale=prop.locale,
             timezone=prop.timezone,
             detection_aliases=list(aliases),
+            kiosk_auth_mode=prop.kiosk_auth_mode,
+            biometric_enabled=prop.biometric_enabled,
+            biometric_notice_version=prop.biometric_notice_version,
+            punch_photo_retention_days=prop.punch_photo_retention_days,
+            biometric_cai_declaration_date=prop.biometric_cai_declaration_date,
         )
 
 

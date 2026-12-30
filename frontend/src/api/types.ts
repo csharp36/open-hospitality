@@ -192,6 +192,15 @@ export interface PropertyInfo {
   timezone?: string
 }
 
+export type KioskAuthMode = 'pin' | 'badge_nfc' | 'photo_audit' | 'biometric_opt_in'
+
+export interface BiometricPosture {
+  status: 'allowed' | 'prohibited' | 'unknown'
+  requires_written_release: boolean
+  requires_cai_declaration_days: number
+  citation: string | null
+}
+
 export type CreatePropertyRequest = {
   property_id: string
   name: string
@@ -204,6 +213,11 @@ export type CreatePropertyRequest = {
   currency?: string
   locale?: string
   timezone?: string
+  kiosk_auth_mode?: KioskAuthMode
+  biometric_enabled?: boolean
+  biometric_notice_version?: string | null
+  punch_photo_retention_days?: number
+  biometric_cai_declaration_date?: string | null
 }
 
 export type CreatePropertyResponse = {
@@ -218,6 +232,12 @@ export type CreatePropertyResponse = {
   currency?: string
   locale?: string
   timezone?: string
+  kiosk_auth_mode?: KioskAuthMode
+  biometric_enabled?: boolean
+  biometric_notice_version?: string | null
+  punch_photo_retention_days?: number
+  biometric_cai_declaration_date?: string | null
+  biometric_posture?: BiometricPosture
 }
 
 export type UpdatePropertyRequest = {
@@ -227,6 +247,11 @@ export type UpdatePropertyRequest = {
   currency?: string
   locale?: string
   timezone?: string
+  kiosk_auth_mode?: KioskAuthMode
+  biometric_enabled?: boolean
+  biometric_notice_version?: string | null
+  punch_photo_retention_days?: number
+  biometric_cai_declaration_date?: string | null
 }
 
 export type UpdatePropertyResponse = {
@@ -238,6 +263,12 @@ export type UpdatePropertyResponse = {
   currency?: string
   locale?: string
   timezone?: string
+  kiosk_auth_mode?: KioskAuthMode
+  biometric_enabled?: boolean
+  biometric_notice_version?: string | null
+  punch_photo_retention_days?: number
+  biometric_cai_declaration_date?: string | null
+  biometric_posture?: BiometricPosture
 }
 
 export interface Department {
@@ -392,6 +423,10 @@ export interface Employee {
   i9_submitted_on: string | null
   w4_submitted_on: string | null
   payroll_data_complete: boolean | null
+  // Phase 0B: photo-free kiosk PIN & per-employee biometric opt-out / locale.
+  has_kiosk_pin?: boolean
+  biometric_opt_out?: boolean
+  preferred_locale?: string | null
 }
 
 /** One person's worked hours and estimated cost over a window, from the same
@@ -412,6 +447,8 @@ export interface EmployeeUpdate {
   pay_type?: string
   department_id?: number
   effective_from?: string
+  biometric_opt_out?: boolean
+  preferred_locale?: string | null
 }
 
 // --- Labor analytics (payroll dashboard) -------------------------------------
@@ -683,6 +720,9 @@ export interface KioskConfig {
   // True only when matching is enabled AND this device's state has an
   // encoded biometric posture — the kiosk picks camera-first vs roster on it.
   matching_enabled: boolean
+  kiosk_auth_mode?: KioskAuthMode
+  require_photo?: boolean
+  require_pin?: boolean
 }
 
 export interface KioskIdentifyResult {
@@ -1028,10 +1068,17 @@ export interface PropertyConfig {
   name?: string
   pms_source?: string
   detection_aliases?: string[]
+  wage_jurisdiction?: string
   country_code?: string
   currency?: string
   locale?: string
   timezone?: string
+  kiosk_auth_mode?: KioskAuthMode
+  biometric_enabled?: boolean
+  biometric_notice_version?: string | null
+  punch_photo_retention_days?: number
+  biometric_cai_declaration_date?: string | null
+  biometric_posture?: BiometricPosture
   inventory: InventoryRow[]
   out_of_order: OooRow[]
   fiscal_calendar: FiscalConfig | null

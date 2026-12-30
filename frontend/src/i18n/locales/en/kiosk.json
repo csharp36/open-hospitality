@@ -60,5 +60,11 @@
   "back": "Back",
   "loadingWeek": "Loading week …",
   "noPublishedSchedule": "No published schedule yet",
-  "weekOf": "{{name}} — week of {{weekStart}}"
+  "weekOf": "{{name}} — week of {{weekStart}}",
+  "pin": {
+    "enterPrompt": "Enter your 4–6 digit PIN",
+    "digitsEntered": "{{count}} of 4–6 PIN digits entered",
+    "backspace": "Backspace",
+    "reset": "Reset PIN"
+  }
 }

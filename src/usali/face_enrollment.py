@@ -22,16 +22,23 @@ the score on the punch is the record (plan F3 note), and image bytes never
 enter the audit trail.
 """
 
-from datetime import date
+from datetime import date, timedelta
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from usali.auth import ORG_ADMIN, Principal, effective_roles, request_session_factory
-from usali.assignments import property_ids_on
-from usali.biometric_rules import UnknownBiometricJurisdiction, biometric_rules_for
+from usali.assignments import primary_assignment_on, property_ids_on
+from usali.biometric_rules import (
+    BiometricProhibitedError,
+    UnknownBiometricJurisdiction,
+    biometric_rules_for,
+    cai_declaration_satisfied,
+    property_biometric_effective,
+)
 from usali.config import get_settings
 from usali.face_match import FaceEmbedder, FaceModelsMissing, embedding_to_bytes
 from usali.models import AuditEvent, Employee, EmployeeFaceTemplate, Property
@@ -63,6 +70,7 @@ class FaceTemplateModel(BaseModel):
     employee_id: int
     model_version: str
     notice_version: str | None
+    written_release_signed_on: str | None = None
 
 
 class FaceTemplateStatusModel(BaseModel):
@@ -70,6 +78,7 @@ class FaceTemplateStatusModel(BaseModel):
     enrolled: bool
     model_version: str | None = None
     notice_version: str | None = None
+    written_release_signed_on: str | None = None
     created_at: str | None = None
 
 
@@ -82,6 +91,7 @@ def write_face_template(
     photo_bytes: bytes,
     actor_subject: str,
     notice_version: str | None,
+    written_release_signed_on: date | None = None,
 ) -> str | None:
     """Embed the photo and write template + reference photo + audit row.
 
@@ -108,6 +118,7 @@ def write_face_template(
         model_version=engine.model_version,
         notice_version=notice_version,
         notified_on=date.today() if notice_version is not None else None,
+        written_release_signed_on=written_release_signed_on,
         created_by=actor_subject,
     ))
     # The reference photo lands under the ACTIVE org's key prefix (L5): the
@@ -148,50 +159,124 @@ def _load_scoped_employee(
     return employee
 
 
-def _refuse_unencoded_jurisdictions(session: Session, employee_id: int) -> None:
-    """Every placement property must carry an encoded biometric posture."""
-    placements = property_ids_on(session, employee_id, date.today())
-    for property_id in sorted(placements):
-        jurisdiction = session.execute(
-            select(Property.wage_jurisdiction).where(
-                Property.property_id == property_id
+def _validate_enrollment_properties(
+    session: Session,
+    employee_id: int,
+    *,
+    settings_biometric_enabled: bool,
+    written_release_signed_on: date | None,
+) -> list[Property]:
+    """Validate per-property biometric enablement, jurisdiction posture,
+    written-release requirement, and Quebec 60-day CAI declaration gate."""
+    placements = sorted(property_ids_on(session, employee_id, date.today()))
+    props = [session.get_one(Property, pid) for pid in placements]
+
+    if props:
+        if not any(
+            property_biometric_effective(
+                p.kiosk_auth_mode,
+                p.biometric_enabled,
+                settings_biometric_enabled,
             )
-        ).scalar_one()
+            for p in props
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "biometric matching is disabled for this employee's "
+                    "properties; enrollment would compute a face template "
+                    "that is not processed"
+                ),
+            )
+    elif not settings_biometric_enabled:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "biometric matching is disabled "
+                "(USALI_BIOMETRIC_MATCHING_ENABLED); enrollment would "
+                "compute a face template the flag says is not processed"
+            ),
+        )
+
+    today = date.today()
+    for prop in props:
+        jurisdiction = prop.wage_jurisdiction
         if jurisdiction is None:
             raise HTTPException(
                 status_code=422,
-                detail=f"property {property_id} has no wage_jurisdiction set; "
+                detail=f"property {prop.property_id} has no wage_jurisdiction set; "
                        "biometric enrollment requires an encoded posture "
                        "(docs/reference/biometric-attendance.md)",
             )
         try:
-            biometric_rules_for(jurisdiction)
-        except UnknownBiometricJurisdiction as exc:
+            rules = biometric_rules_for(jurisdiction)
+        except (BiometricProhibitedError, UnknownBiometricJurisdiction) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if rules.requires_written_release and written_release_signed_on is None:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"property {prop.property_id} ({jurisdiction}) requires a "
+                    f"signed written release (written_release_signed_on): "
+                    f"{rules.citation}"
+                ),
+            )
+        if rules.requires_cai_declaration_days > 0 and not cai_declaration_satisfied(
+            rules, prop.biometric_cai_declaration_date, today=today
+        ):
+            if prop.biometric_cai_declaration_date is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"property {prop.property_id} ({jurisdiction}) requires "
+                        f"a CAI declaration date at least "
+                        f"{rules.requires_cai_declaration_days} days prior to "
+                        f"enrollment ({rules.citation})"
+                    ),
+                )
+            eligible_on = prop.biometric_cai_declaration_date + timedelta(
+                days=rules.requires_cai_declaration_days
+            )
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"property {prop.property_id} ({jurisdiction}) CAI "
+                    f"declaration {rules.requires_cai_declaration_days}-day "
+                    f"waiting period is not yet satisfied; eligible on "
+                    f"{eligible_on.isoformat()}"
+                ),
+            )
+    return props
 
 
 @router.post("/employees/{employee_id}/face-template", status_code=201)
 def enroll_face_template(
-    employee_id: int, photo: UploadFile, request: Request,
+    employee_id: int,
+    photo: UploadFile,
+    request: Request,
+    written_release_signed_on: Annotated[date | None, Form()] = None,
     principal: Principal = Depends(require_onboarder),
 ) -> FaceTemplateModel:
     settings = get_settings()
-    if not settings.biometric_matching_enabled:
-        raise HTTPException(
-            status_code=409,
-            detail="biometric matching is disabled "
-                   "(USALI_BIOMETRIC_MATCHING_ENABLED); enrollment would "
-                   "compute a face template the flag says is not processed",
-        )
     with _session(request) as session:
         employee = _load_scoped_employee(session, employee_id, principal)
-        _refuse_unencoded_jurisdictions(session, employee_id)
         if employee.employment_status == "terminated":
             raise HTTPException(
                 status_code=409,
                 detail="employee is terminated; separation deletes face "
                        "templates rather than creating them",
             )
+        if employee.biometric_opt_out:
+            raise HTTPException(
+                status_code=409,
+                detail="employee has opted out of biometric attendance",
+            )
+        props = _validate_enrollment_properties(
+            session,
+            employee_id,
+            settings_biometric_enabled=settings.biometric_matching_enabled,
+            written_release_signed_on=written_release_signed_on,
+        )
 
         data = photo.file.read(_MAX_PHOTO_BYTES + 1)
         if len(data) > _MAX_PHOTO_BYTES:
@@ -199,13 +284,27 @@ def enroll_face_template(
         if not data.startswith(JPEG_MAGIC):
             raise HTTPException(status_code=422, detail="photo must be a JPEG")
 
-        notice = settings.biometric_notice_version.strip() or None
+        primary = primary_assignment_on(session, employee_id, date.today())
+        ordered_props = sorted(
+            props,
+            key=lambda p: (
+                0 if primary is not None and p.property_id == primary.property_id else 1,
+                p.property_id,
+            ),
+        )
+        prop_notice: str | None = None
+        for p in ordered_props:
+            if p.biometric_notice_version and p.biometric_notice_version.strip():
+                prop_notice = p.biometric_notice_version.strip()
+                break
+        notice = prop_notice or (settings.biometric_notice_version.strip() or None)
         engine = _engine(request)
         try:
             action = write_face_template(
                 session, engine, _photo_store(request),
                 employee_id=employee_id, photo_bytes=data,
                 actor_subject=principal.subject, notice_version=notice,
+                written_release_signed_on=written_release_signed_on,
             )
         except FaceModelsMissing as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -220,6 +319,11 @@ def enroll_face_template(
             employee_id=employee_id,
             model_version=engine.model_version,
             notice_version=notice,
+            written_release_signed_on=(
+                written_release_signed_on.isoformat()
+                if written_release_signed_on is not None
+                else None
+            ),
         )
 
 
@@ -243,6 +347,11 @@ def face_template_status(
             employee_id=employee_id, enrolled=True,
             model_version=row.model_version,
             notice_version=row.notice_version,
+            written_release_signed_on=(
+                row.written_release_signed_on.isoformat()
+                if row.written_release_signed_on is not None
+                else None
+            ),
             created_at=row.created_at.isoformat(),
         )
 

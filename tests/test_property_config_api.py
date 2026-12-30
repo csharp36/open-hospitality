@@ -452,6 +452,11 @@ def test_patch_property_switches_pms_updates_aliases_and_audits(db_engine, db_se
         "locale": "en-US",
         "timezone": "America/Los_Angeles",
         "detection_aliases": ["SureStay Plus San Jose", "52088"],
+        "kiosk_auth_mode": "photo_audit",
+        "biometric_enabled": False,
+        "biometric_notice_version": None,
+        "punch_photo_retention_days": 90,
+        "biometric_cai_declaration_date": None,
     }
 
     cfg = c.get("/api/properties/BW52088/config", headers=h)

@@ -505,11 +505,21 @@ def test_config_reports_matching_reality_per_device(
     c = TestClient(_app(db_engine, tmp_path))
     r = c.get("/api/kiosk/config", headers={"X-Kiosk-Token": token})
     assert r.status_code == 200
-    assert r.json() == {"matching_enabled": True}
+    assert r.json() == {
+        "matching_enabled": True,
+        "kiosk_auth_mode": "photo_audit",
+        "require_photo": True,
+        "require_pin": False,
+    }
 
     monkeypatch.setenv("USALI_BIOMETRIC_MATCHING_ENABLED", "false")
     assert c.get("/api/kiosk/config", headers={"X-Kiosk-Token": token}
-                 ).json() == {"matching_enabled": False}
+                 ).json() == {
+        "matching_enabled": False,
+        "kiosk_auth_mode": "photo_audit",
+        "require_photo": True,
+        "require_pin": False,
+    }
 
 
 def test_config_is_false_in_an_unencoded_jurisdiction(
@@ -519,7 +529,12 @@ def test_config_is_false_in_an_unencoded_jurisdiction(
     token, *_ = _seed(db_session, hisj_jurisdiction="US-NV")
     c = TestClient(_app(db_engine, tmp_path))
     assert c.get("/api/kiosk/config", headers={"X-Kiosk-Token": token}
-                 ).json() == {"matching_enabled": False}
+                 ).json() == {
+        "matching_enabled": False,
+        "kiosk_auth_mode": "photo_audit",
+        "require_photo": True,
+        "require_pin": False,
+    }
 
 
 def test_one_stale_model_template_does_not_poison_identification(

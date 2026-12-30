@@ -8,8 +8,8 @@ import {
   setFiscalCalendar, setInventory, updateProperty,
 } from '../api/client'
 import {
-  OOO_REASONS, type CreatePropertyRequest, type CreatePropertyResponse, type FiscalConfig,
-  type PropertyInfo, type UpdatePropertyRequest,
+  OOO_REASONS, type BiometricPosture, type CreatePropertyRequest, type CreatePropertyResponse,
+  type FiscalConfig, type KioskAuthMode, type PropertyInfo, type UpdatePropertyRequest,
 } from '../api/types'
 import { useGlobalProperty } from '../lib/propertyContext'
 import { hasRole } from '../lib/roles'
@@ -33,6 +33,7 @@ export default function PropertyConfigPage() {
   const [createdBanner, setCreatedBanner] = useState<{ property_id: string; name: string } | null>(null)
   const [pmsSavedFor, setPmsSavedFor] = useState<string | null>(null)
   const [regionSavedFor, setRegionSavedFor] = useState<string | null>(null)
+  const [timeClockSavedFor, setTimeClockSavedFor] = useState<string | null>(null)
 
   const me = useQuery({ queryKey: ['me'], queryFn: getMe })
   const canAddProperty = hasRole(me.data, 'org_admin')
@@ -133,6 +134,28 @@ export default function PropertyConfigPage() {
               setRegionSavedFor(property)
               void qc.invalidateQueries({ queryKey: ['property-config', property] })
               void qc.invalidateQueries({ queryKey: ['properties'] })
+            }}
+          />
+          <TimeClockPrivacySection
+            key={`${property}:timeclock:${config.data.kiosk_auth_mode ?? ''}:${String(config.data.biometric_enabled ?? false)}:${String(config.data.punch_photo_retention_days ?? 90)}:${config.data.biometric_notice_version ?? ''}:${config.data.biometric_cai_declaration_date ?? ''}`}
+            propertyId={property}
+            kioskAuthMode={config.data.kiosk_auth_mode ?? 'photo_audit'}
+            biometricEnabled={config.data.biometric_enabled ?? false}
+            biometricNoticeVersion={config.data.biometric_notice_version ?? null}
+            punchPhotoRetentionDays={config.data.punch_photo_retention_days ?? 90}
+            biometricCaiDeclarationDate={config.data.biometric_cai_declaration_date ?? null}
+            biometricPosture={config.data.biometric_posture}
+            wageJurisdiction={config.data.wage_jurisdiction}
+            countryCode={config.data.country_code ?? selected?.country_code ?? 'US'}
+            locale={config.data.locale ?? selected?.locale ?? 'en-US'}
+            canEdit={canAddProperty}
+            saved={timeClockSavedFor === property}
+            onEdit={() => {
+              if (timeClockSavedFor !== null) setTimeClockSavedFor(null)
+            }}
+            onSaved={() => {
+              setTimeClockSavedFor(property)
+              void qc.invalidateQueries({ queryKey: ['property-config', property] })
             }}
           />
           <InventorySection
@@ -887,6 +910,305 @@ function RegionAndCurrencySection({
             {saved && (
               <span role="status" className="text-sm font-medium text-ok-green">
                 Saved region &amp; currency.
+              </span>
+            )}
+          </div>
+
+          {save.isError && (
+            <p
+              role="alert"
+              className="rounded-control bg-danger-red-soft px-3 py-2 text-sm text-danger-red"
+            >
+              {errorMessage(save.error)}
+            </p>
+          )}
+        </form>
+      )}
+    </Card>
+  )
+}
+
+// --- Time-Clock & Biometric Privacy -----------------------------------------
+
+const KIOSK_AUTH_MODE_OPTIONS: readonly { value: KioskAuthMode; label: string }[] = [
+  { value: 'pin', label: 'PIN (Photo-Free)' },
+  { value: 'badge_nfc', label: 'NFC / Badge (Photo-Free)' },
+  { value: 'photo_audit', label: 'Photo Audit (Non-Biometric)' },
+  { value: 'biometric_opt_in', label: 'Biometric Opt-In' },
+]
+
+function kioskAuthModeLabel(mode: KioskAuthMode): string {
+  return KIOSK_AUTH_MODE_OPTIONS.find((o) => o.value === mode)?.label ?? mode
+}
+
+function BiometricPostureBadge({ posture }: { posture: BiometricPosture }) {
+  const tone =
+    posture.status === 'prohibited'
+      ? 'danger'
+      : posture.status === 'allowed'
+        ? posture.requires_written_release
+          ? 'warn'
+          : 'ok'
+        : 'neutral'
+  const label =
+    posture.status === 'prohibited'
+      ? 'Biometrics prohibited'
+      : posture.status === 'allowed'
+        ? posture.requires_written_release
+          ? 'Written release required'
+          : 'Biometrics allowed'
+        : 'Jurisdiction posture unknown'
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs">
+      <Badge tone={tone}>{label}</Badge>
+      {posture.requires_cai_declaration_days > 0 && (
+        <Badge tone="warn">
+          {posture.requires_cai_declaration_days}-day CAI declaration required
+        </Badge>
+      )}
+      {posture.citation && <span className="text-ink-muted">{posture.citation}</span>}
+    </div>
+  )
+}
+
+function TimeClockPrivacySection({
+  propertyId,
+  kioskAuthMode,
+  biometricEnabled,
+  biometricNoticeVersion,
+  punchPhotoRetentionDays,
+  biometricCaiDeclarationDate,
+  biometricPosture,
+  wageJurisdiction,
+  countryCode,
+  locale,
+  canEdit,
+  saved,
+  onEdit,
+  onSaved,
+}: {
+  propertyId: string
+  kioskAuthMode: KioskAuthMode
+  biometricEnabled: boolean
+  biometricNoticeVersion: string | null
+  punchPhotoRetentionDays: number
+  biometricCaiDeclarationDate: string | null
+  biometricPosture?: BiometricPosture
+  wageJurisdiction?: string
+  countryCode: string
+  locale: string
+  canEdit: boolean
+  saved: boolean
+  onEdit: () => void
+  onSaved: () => void
+}) {
+  const [draftAuthMode, setDraftAuthMode] = useState<KioskAuthMode>(kioskAuthMode)
+  const [draftRetentionDays, setDraftRetentionDays] = useState(String(punchPhotoRetentionDays))
+  const [draftBiometricEnabled, setDraftBiometricEnabled] = useState(biometricEnabled)
+  const [draftNoticeVersion, setDraftNoticeVersion] = useState(biometricNoticeVersion ?? '')
+  const [draftCaiDate, setDraftCaiDate] = useState(biometricCaiDeclarationDate ?? '')
+
+  const isProhibited = biometricPosture?.status === 'prohibited'
+  const isPhotoFreeMode = draftAuthMode === 'pin' || draftAuthMode === 'badge_nfc'
+  const biometricDisabled = isProhibited || isPhotoFreeMode
+  const showCaiDeclaration =
+    wageJurisdiction?.toUpperCase() === 'CA-QC'
+    || (biometricPosture?.requires_cai_declaration_days ?? 0) > 0
+    || (countryCode.toUpperCase() === 'CA' && locale.toLowerCase() === 'fr-ca')
+
+  const save = useMutation({
+    mutationFn: (body: UpdatePropertyRequest) => updateProperty(propertyId, body),
+    onMutate: () => onEdit(),
+    onSuccess: () => onSaved(),
+  })
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    const parsedDays = Math.max(0, Number(draftRetentionDays || '0'))
+    const payload: UpdatePropertyRequest = {
+      kiosk_auth_mode: draftAuthMode,
+      punch_photo_retention_days: parsedDays,
+      biometric_enabled: biometricDisabled ? false : draftBiometricEnabled,
+      biometric_notice_version: draftNoticeVersion.trim() === '' ? null : draftNoticeVersion.trim(),
+      ...(showCaiDeclaration
+        ? { biometric_cai_declaration_date: draftCaiDate.trim() === '' ? null : draftCaiDate.trim() }
+        : {}),
+    }
+    save.mutate(payload)
+  }
+
+  return (
+    <Card role="region" aria-label="Time-Clock and Biometric Privacy">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-ink">Time-Clock &amp; Biometric Privacy</h2>
+        {biometricPosture && <BiometricPostureBadge posture={biometricPosture} />}
+      </div>
+
+      {!canEdit ? (
+        <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+          <div>
+            <dt className="text-xs font-medium text-ink-muted">Kiosk authentication mode</dt>
+            <dd className="mt-1">
+              <Badge tone="neutral">{kioskAuthModeLabel(kioskAuthMode)}</Badge>
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-ink-muted">Punch photo retention</dt>
+            <dd className="mt-1 text-xs text-ink">{punchPhotoRetentionDays} days</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-ink-muted">Biometric matching</dt>
+            <dd className="mt-1">
+              <Badge tone={biometricEnabled ? 'ok' : 'neutral'}>
+                {biometricEnabled ? 'Enabled' : 'Disabled'}
+              </Badge>
+            </dd>
+          </div>
+          {biometricNoticeVersion && (
+            <div>
+              <dt className="text-xs font-medium text-ink-muted">Biometric notice version</dt>
+              <dd className="mt-1 font-mono text-xs text-ink">{biometricNoticeVersion}</dd>
+            </div>
+          )}
+          {showCaiDeclaration && biometricCaiDeclarationDate && (
+            <div>
+              <dt className="text-xs font-medium text-ink-muted">CAI declaration date</dt>
+              <dd className="mt-1 font-mono text-xs text-ink">{biometricCaiDeclarationDate}</dd>
+            </div>
+          )}
+        </dl>
+      ) : (
+        <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="flex flex-col gap-1 text-sm" htmlFor="property-kiosk-auth-mode">
+              <span className="text-xs font-medium text-ink-muted">Kiosk authentication mode</span>
+              <select
+                id="property-kiosk-auth-mode"
+                className={controlClass}
+                value={draftAuthMode}
+                onChange={(e) => {
+                  const next = e.target.value as KioskAuthMode
+                  setDraftAuthMode(next)
+                  if (next === 'pin' || next === 'badge_nfc') {
+                    setDraftBiometricEnabled(false)
+                  }
+                  onEdit()
+                }}
+              >
+                {KIOSK_AUTH_MODE_OPTIONS.map((opt) => (
+                  <option
+                    key={opt.value}
+                    value={opt.value}
+                    disabled={isProhibited && opt.value === 'biometric_opt_in'}
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="flex flex-col gap-1 text-sm" htmlFor="property-punch-photo-retention">
+              <span className="text-xs font-medium text-ink-muted">
+                Punch photo retention (days)
+              </span>
+              <input
+                id="property-punch-photo-retention"
+                type="number"
+                min={0}
+                max={3650}
+                step={1}
+                required
+                className={controlClass}
+                value={draftRetentionDays}
+                onChange={(e) => {
+                  setDraftRetentionDays(e.target.value)
+                  onEdit()
+                }}
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label
+              className="flex items-center gap-2 text-sm text-ink"
+              htmlFor="property-biometric-enabled"
+            >
+              <input
+                id="property-biometric-enabled"
+                type="checkbox"
+                checked={!biometricDisabled && draftBiometricEnabled}
+                disabled={biometricDisabled}
+                onChange={(e) => {
+                  setDraftBiometricEnabled(e.target.checked)
+                  onEdit()
+                }}
+              />
+              <span>Enable biometric face matching</span>
+            </label>
+            {isProhibited && (
+              <p className="text-xs text-danger-red">
+                Biometric attendance matching is prohibited in this jurisdiction
+                {biometricPosture?.citation ? ` (${biometricPosture.citation})` : ''}.
+              </p>
+            )}
+            {!isProhibited && isPhotoFreeMode && (
+              <p className="text-xs text-ink-muted">
+                Photo-free kiosk modes never capture camera images or run biometric matching.
+              </p>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="flex flex-col gap-1 text-sm" htmlFor="property-biometric-notice">
+              <span className="text-xs font-medium text-ink-muted">
+                Biometric notice version (optional)
+              </span>
+              <input
+                id="property-biometric-notice"
+                type="text"
+                maxLength={50}
+                placeholder="e.g. v2026.1"
+                className={controlClass}
+                value={draftNoticeVersion}
+                onChange={(e) => {
+                  setDraftNoticeVersion(e.target.value)
+                  onEdit()
+                }}
+              />
+            </label>
+
+            {showCaiDeclaration && (
+              <label className="flex flex-col gap-1 text-sm" htmlFor="property-biometric-cai-date">
+                <span className="text-xs font-medium text-ink-muted">
+                  CAI declaration date (Quebec Law 25)
+                </span>
+                <input
+                  id="property-biometric-cai-date"
+                  type="date"
+                  className={controlClass}
+                  value={draftCaiDate}
+                  onChange={(e) => {
+                    setDraftCaiDate(e.target.value)
+                    onEdit()
+                  }}
+                />
+              </label>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              disabled={save.isPending}
+              className="rounded-control bg-accent px-3 py-2 text-sm font-medium text-accent-contrast disabled:opacity-50"
+            >
+              {save.isPending ? 'Saving…' : 'Save time-clock & privacy'}
+            </button>
+
+            {saved && (
+              <span role="status" className="text-sm font-medium text-ok-green">
+                Saved time-clock &amp; biometric privacy settings.
               </span>
             )}
           </div>
