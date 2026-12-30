@@ -79,7 +79,7 @@ class CompleteRequest(BaseModel):
     # not supported silently takes the pms_interest branch instead.
     pms_source: Literal["opera", "autoclerk", "choiceadvantage", "hotelkey", "other"]
     pms_other_name: str | None = Field(default=None, min_length=1, max_length=60)
-    wage_jurisdiction: str = Field(min_length=1, max_length=10)
+    wage_jurisdiction: str = Field(min_length=1, max_length=20)
     timezone: str | None = Field(default=None, min_length=1, max_length=50)
     cell: str = Field(min_length=3, max_length=32)
     # An 8-char floor is the D-B5 baseline for the self-service credential in

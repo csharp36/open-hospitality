@@ -14,14 +14,29 @@ import {
 } from '../components/icons'
 import { Badge, Card, PageHeader, controlClass } from '../components/ui'
 import { errorMessage } from '../lib/errors'
+import { fmtCompactCurrency, fmtCurrency, fmtMoney as fmtDecimalMoney } from '../lib/format'
 import { useGlobalProperty } from '../lib/propertyContext'
 import type { ReactNode } from 'react'
 
-function fmtMoney(v: string | null): string {
+function fmtRowMoney(v: string | null, currency?: string | null, locale?: string): string {
   if (v === null) return '—'
   const n = Number(v)
   if (Number.isNaN(n)) return '—'
-  return `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  return fmtCurrency(n, currency ?? 'USD', locale ?? 'en-US')
+}
+
+function fmtUnlabelledMoney(v: string | null): string {
+  if (v === null) return '—'
+  const n = Number(v)
+  if (Number.isNaN(n)) return '—'
+  return fmtDecimalMoney(v, 'en-US')
+}
+
+function fmtCompactPlain(n: number): string {
+  return new Intl.NumberFormat('en-US', {
+    notation: 'compact',
+    maximumFractionDigits: 1,
+  }).format(n === 0 ? 0 : n)
 }
 
 function fmtPct(v: string | null): string {
@@ -194,15 +209,14 @@ const CAT_COLORS = [
   'var(--color-cat-6)',
 ] as const
 
-function fmtCompactDollar(n: number): string {
-  const abs = Math.abs(n)
-  const sign = n < 0 ? '-' : ''
-  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(1)}M`
-  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(1)}k`
-  return `${sign}$${Math.round(abs)}`
-}
-
 function PortfolioVisuals({ data }: { data: PortfolioRollupResponse }) {
+  const currenciesAligned = data.currencies_aligned ?? true
+  const consolidatedCurrency = currenciesAligned
+    ? (data.currency ?? data.properties[0]?.currency ?? 'USD')
+    : null
+  const consolidatedLocale = currenciesAligned
+    ? (data.properties[0]?.locale ?? 'en-US')
+    : 'en-US'
   const rows = data.properties.filter(
     (r) => r.total_operating_revenue !== null && Number(r.total_operating_revenue) > 0,
   )
@@ -235,7 +249,9 @@ function PortfolioVisuals({ data }: { data: PortfolioRollupResponse }) {
               </p>
             </div>
             <span className="font-mono text-xs font-semibold tabular-nums text-ink">
-              {fmtCompactDollar(totalRev)}
+              {consolidatedCurrency !== null
+                ? fmtCompactCurrency(totalRev, consolidatedCurrency, consolidatedLocale)
+                : fmtCompactPlain(totalRev)}
             </span>
           </div>
 
@@ -247,7 +263,7 @@ function PortfolioVisuals({ data }: { data: PortfolioRollupResponse }) {
               return (
                 <div
                   key={r.property_id}
-                  title={`${r.property_id}: ${fmtMoney(r.total_operating_revenue)} (${pct.toFixed(1)}%)`}
+                  title={`${r.property_id}: ${fmtRowMoney(r.total_operating_revenue, r.currency, r.locale)} (${pct.toFixed(1)}%)`}
                   style={{ width: `${Math.max(2, pct)}%`, backgroundColor: color }}
                   className="h-full rounded-[5px] transition-all"
                 />
@@ -269,7 +285,7 @@ function PortfolioVisuals({ data }: { data: PortfolioRollupResponse }) {
                   />
                   <span className="font-semibold text-ink">{r.property_id}</span>
                   <span className="font-mono tabular-nums text-ink-muted">
-                    {pct.toFixed(1)}% · {fmtCompactDollar(rev)}
+                    {pct.toFixed(1)}% · {fmtCompactCurrency(rev, r.currency ?? 'USD', r.locale ?? 'en-US')}
                   </span>
                 </div>
               )
@@ -346,14 +362,18 @@ function PortfolioVisuals({ data }: { data: PortfolioRollupResponse }) {
                     rx={4}
                     style={{ fill: 'var(--color-chart-1)' }}
                   >
-                    <title>{`${row.property_id} RevPAR ${fmtMoney(row.revpar)}`}</title>
+                    <title>{`${row.property_id} RevPAR ${fmtRowMoney(row.revpar, row.currency, row.locale)}`}</title>
                   </rect>
                   <text
                     x={barLeft + barMaxW + 8}
                     y={yBase + 11.5}
                     className="fill-ink text-[10.5px] font-semibold tabular-nums"
                   >
-                    {row.revpar !== null ? `$${Math.round(revparVal)}` : '—'}
+                    {row.revpar !== null
+                      ? fmtCurrency(Math.round(revparVal), row.currency ?? 'USD', row.locale ?? 'en-US', {
+                          decimals: 0,
+                        })
+                      : '—'}
                   </text>
 
                   {/* GOPPAR bar */}
@@ -374,7 +394,7 @@ function PortfolioVisuals({ data }: { data: PortfolioRollupResponse }) {
                       rx={4}
                       style={{ fill: 'var(--color-chart-2)' }}
                     >
-                      <title>{`${row.property_id} GOPPAR ${fmtMoney(row.goppar)}`}</title>
+                      <title>{`${row.property_id} GOPPAR ${fmtRowMoney(row.goppar, row.currency, row.locale)}`}</title>
                     </rect>
                   )}
                   <text
@@ -385,7 +405,9 @@ function PortfolioVisuals({ data }: { data: PortfolioRollupResponse }) {
                     {row.gop_suppressed
                       ? 'Withheld'
                       : gopparVal !== null
-                        ? `$${Math.round(gopparVal)}`
+                        ? fmtCurrency(Math.round(gopparVal), row.currency ?? 'USD', row.locale ?? 'en-US', {
+                            decimals: 0,
+                          })
                         : '—'}
                   </text>
                 </g>
@@ -399,8 +421,40 @@ function PortfolioVisuals({ data }: { data: PortfolioRollupResponse }) {
 }
 
 function PortfolioBody({ data }: { data: PortfolioRollupResponse }) {
+  const currenciesAligned = data.currencies_aligned ?? true
+  const consolidatedCurrency = currenciesAligned
+    ? (data.currency ?? data.properties[0]?.currency ?? 'USD')
+    : null
+  const consolidatedLocale = currenciesAligned
+    ? (data.properties[0]?.locale ?? 'en-US')
+    : 'en-US'
+  const distinctCurrencies = Array.from(
+    new Set(data.properties.map((p) => p.currency ?? 'USD')),
+  ).sort()
+
+  const fmtConsolidated = (v: string | null): string =>
+    consolidatedCurrency !== null
+      ? fmtRowMoney(v, consolidatedCurrency, consolidatedLocale)
+      : fmtUnlabelledMoney(v)
+
   return (
     <>
+      {!currenciesAligned && (
+        <Card role="region" aria-label="mixed currency notice">
+          <div className="mb-1 flex items-center gap-2">
+            <Badge tone="warn">Mixed Currencies</Badge>
+            <span className="text-xs font-medium text-ink">
+              {distinctCurrencies.join(' · ')}
+            </span>
+          </div>
+          <p className="text-xs text-ink-muted">
+            Selected properties report in multiple currencies. Each property row is formatted in
+            its native currency; consolidated totals are shown without a currency symbol because
+            no FX conversion is applied.
+          </p>
+        </Card>
+      )}
+
       {data.calendar_warnings.length > 0 && (
         <Card role="region" aria-label="fiscal calendar warnings">
           <div className="mb-1 flex items-center gap-2">
@@ -420,7 +474,8 @@ function PortfolioBody({ data }: { data: PortfolioRollupResponse }) {
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6">
         <MetricTile
           label="Operating Revenue"
-          value={fmtMoney(data.consolidated_sos.total_operating_revenue)}
+          value={fmtConsolidated(data.consolidated_sos.total_operating_revenue)}
+          note={!currenciesAligned ? 'Mixed' : undefined}
           tone="bg-accent-soft text-accent-ink"
           icon={<BanknoteIcon width={16} height={16} />}
         />
@@ -432,26 +487,29 @@ function PortfolioBody({ data }: { data: PortfolioRollupResponse }) {
         />
         <MetricTile
           label="ADR (Weighted)"
-          value={fmtMoney(data.kpis.adr)}
+          value={fmtConsolidated(data.kpis.adr)}
+          note={!currenciesAligned ? 'Mixed' : undefined}
           tone="bg-ok-green-soft text-ok-green"
           icon={<ReportsIcon width={16} height={16} />}
         />
         <MetricTile
           label="RevPAR (Weighted)"
-          value={fmtMoney(data.kpis.revpar)}
+          value={fmtConsolidated(data.kpis.revpar)}
+          note={!currenciesAligned ? 'Mixed' : undefined}
           tone="bg-accent-soft text-accent-ink"
           icon={<TrendUpIcon width={16} height={16} />}
         />
         <MetricTile
           label="TRevPAR (Weighted)"
-          value={fmtMoney(data.kpis.trevpar)}
+          value={fmtConsolidated(data.kpis.trevpar)}
+          note={!currenciesAligned ? 'Mixed' : undefined}
           tone="bg-warn-amber-soft text-warn-amber"
           icon={<TargetIcon width={16} height={16} />}
         />
         <MetricTile
           label="GOPPAR (Weighted)"
-          value={fmtMoney(data.kpis.goppar)}
-          note={data.kpis.gop_suppressed ? 'Withheld' : undefined}
+          value={fmtConsolidated(data.kpis.goppar)}
+          note={data.kpis.gop_suppressed ? 'Withheld' : !currenciesAligned ? 'Mixed' : undefined}
           tone="bg-ok-green-soft text-ok-green"
           icon={<LayersIcon width={16} height={16} />}
         />
@@ -492,6 +550,7 @@ function PortfolioBody({ data }: { data: PortfolioRollupResponse }) {
                     <div className="font-medium text-ink">{row.property_name}</div>
                     <div className="text-xs text-ink-muted">
                       {row.property_id} · {row.fiscal_calendar}
+                      {row.currency ? ` · ${row.currency}` : ''}
                     </div>
                   </td>
                   <td className="py-2.5 pr-3 font-mono text-xs tabular-nums text-ink-muted">
@@ -500,7 +559,7 @@ function PortfolioBody({ data }: { data: PortfolioRollupResponse }) {
                       : row.excluded_reason ?? '—'}
                   </td>
                   <td className="py-2.5 pr-3 text-right font-mono text-xs tabular-nums text-ink">
-                    {fmtMoney(row.total_operating_revenue)}
+                    {fmtRowMoney(row.total_operating_revenue, row.currency, row.locale)}
                   </td>
                   <td className="py-2.5 pr-3 text-right font-mono text-xs tabular-nums text-ink-muted">
                     {row.revenue_share_pct ? `${row.revenue_share_pct}%` : '—'}
@@ -509,13 +568,13 @@ function PortfolioBody({ data }: { data: PortfolioRollupResponse }) {
                     {fmtPct(row.occupancy)}
                   </td>
                   <td className="py-2.5 pr-3 text-right font-mono text-xs tabular-nums text-ink">
-                    {fmtMoney(row.adr)}
+                    {fmtRowMoney(row.adr, row.currency, row.locale)}
                   </td>
                   <td className="py-2.5 pr-3 text-right font-mono text-xs font-semibold tabular-nums text-ink">
-                    {fmtMoney(row.revpar)}
+                    {fmtRowMoney(row.revpar, row.currency, row.locale)}
                   </td>
                   <td className="py-2.5 pr-3 text-right font-mono text-xs tabular-nums text-ink">
-                    {row.gop_suppressed ? 'Withheld' : fmtMoney(row.goppar)}
+                    {row.gop_suppressed ? 'Withheld' : fmtRowMoney(row.goppar, row.currency, row.locale)}
                   </td>
                   <td className="py-2.5 text-right text-xs">
                     {row.window_start && row.window_end ? (
@@ -547,9 +606,12 @@ function PortfolioBody({ data }: { data: PortfolioRollupResponse }) {
       </Card>
 
       <Card role="region" aria-label="consolidated operating statement">
-        <h2 className="mb-3 text-sm font-semibold text-ink">
-          Consolidated USALI Operating Statement
-        </h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-ink">
+            Consolidated USALI Operating Statement
+          </h2>
+          {!currenciesAligned && <Badge tone="warn">Mixed currencies (no FX conversion)</Badge>}
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-sm">
             <thead>
@@ -566,32 +628,32 @@ function PortfolioBody({ data }: { data: PortfolioRollupResponse }) {
                 >
                   <td className="py-2 pr-3 font-medium text-ink">{dept.sub_category}</td>
                   <td className="py-2 text-right font-mono text-xs tabular-nums text-ink">
-                    {fmtMoney(dept.total)}
+                    {fmtConsolidated(dept.total)}
                   </td>
                 </tr>
               ))}
               <tr className="border-b border-line/70 transition-colors hover:bg-surface-sunken/40">
                 <td className="py-2 pr-3 text-ink-muted">Miscellaneous Income</td>
                 <td className="py-2 text-right font-mono text-xs tabular-nums text-ink">
-                  {fmtMoney(data.consolidated_sos.misc_income_total)}
+                  {fmtConsolidated(data.consolidated_sos.misc_income_total)}
                 </td>
               </tr>
               <tr className="border-b border-line bg-surface-sunken/60 font-semibold">
                 <td className="py-2.5 pr-3 text-ink">Total Operating Revenue</td>
                 <td className="py-2.5 text-right font-mono text-xs tabular-nums text-ink">
-                  {fmtMoney(data.consolidated_sos.total_operating_revenue)}
+                  {fmtConsolidated(data.consolidated_sos.total_operating_revenue)}
                 </td>
               </tr>
               <tr className="border-b border-line/70 transition-colors hover:bg-surface-sunken/40">
                 <td className="py-2 pr-3 text-ink-muted">Pass-Through Taxes</td>
                 <td className="py-2 text-right font-mono text-xs tabular-nums text-ink">
-                  {fmtMoney(data.consolidated_sos.taxes_total)}
+                  {fmtConsolidated(data.consolidated_sos.taxes_total)}
                 </td>
               </tr>
               <tr className="transition-colors hover:bg-surface-sunken/40">
                 <td className="py-2 pr-3 text-ink-muted">Settlements</td>
                 <td className="py-2 text-right font-mono text-xs tabular-nums text-ink">
-                  {fmtMoney(data.consolidated_sos.settlements_total)}
+                  {fmtConsolidated(data.consolidated_sos.settlements_total)}
                 </td>
               </tr>
             </tbody>

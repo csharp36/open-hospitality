@@ -29,6 +29,7 @@ from datetime import UTC, date, datetime
 import logging
 import re
 from typing import Annotated, Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -65,6 +66,7 @@ from usali.models import (
     OOO_REASON_CODES,
     AuditEvent,
     FiscalCalendar,
+    JournalEntry,
     OrgSubscription,
     OutOfOrderRoom,
     Property,
@@ -88,6 +90,49 @@ require_property_creator = require_grants(ORG_ADMIN)
 logger = logging.getLogger("usali.property_config")
 
 _PROPERTY_ID_RE = re.compile(r"^[A-Z0-9_-]{2,16}$")
+_COUNTRY_CODE_RE = re.compile(r"^[A-Z]{2}$")
+_CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
+_LOCALE_RE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
+
+
+def _normalize_country_code(value: Any) -> Any:
+    if value is None or not isinstance(value, str):
+        return value
+    normalized = value.strip().upper()
+    if not _COUNTRY_CODE_RE.match(normalized):
+        raise ValueError("country_code must be a 2-letter uppercase ISO 3166-1 code")
+    return normalized
+
+
+def _normalize_currency(value: Any) -> Any:
+    if value is None or not isinstance(value, str):
+        return value
+    normalized = value.strip().upper()
+    if not _CURRENCY_RE.match(normalized):
+        raise ValueError("currency must be a 3-letter uppercase ISO 4217 code")
+    return normalized
+
+
+def _normalize_locale(value: Any) -> Any:
+    if value is None or not isinstance(value, str):
+        return value
+    stripped = value.strip()
+    if not stripped or len(stripped) > 16 or not _LOCALE_RE.match(stripped):
+        raise ValueError("locale must be a valid BCP 47 tag of at most 16 characters")
+    return stripped
+
+
+def _normalize_timezone(value: Any) -> Any:
+    if value is None or not isinstance(value, str):
+        return value
+    stripped = value.strip()
+    if not stripped or len(stripped) > 50:
+        raise ValueError("timezone must be a valid IANA timezone name")
+    try:
+        ZoneInfo(stripped)
+    except (ZoneInfoNotFoundError, KeyError, ValueError):
+        raise ValueError(f"invalid IANA timezone: {stripped!r}") from None
+    return stripped
 
 router = APIRouter(prefix="/api/properties")
 
@@ -134,6 +179,10 @@ class ConfigResponse(BaseModel):
     property_id: str
     name: str
     pms_source: str
+    country_code: str = "US"
+    currency: str = "USD"
+    locale: str = "en-US"
+    timezone: str = "America/Los_Angeles"
     detection_aliases: list[str]
     inventory: list[InventoryRow]
     out_of_order: list[OooRow]
@@ -172,6 +221,10 @@ def get_config(
             property_id=property_id,
             name=prop.name,
             pms_source=prop.pms_source,
+            country_code=prop.country_code,
+            currency=prop.currency,
+            locale=prop.locale,
+            timezone=prop.timezone,
             detection_aliases=list(aliases),
             inventory=[InventoryRow(inventory_id=r.inventory_id, effective_date=r.effective_date,
                                     total_rooms=r.total_rooms) for r in inv],
@@ -257,6 +310,10 @@ class CreatePropertyRequest(BaseModel):
     name: str
     pms_source: str
     wage_jurisdiction: str = "US-FEDERAL"
+    country_code: str = "US"
+    currency: str = "USD"
+    locale: str = "en-US"
+    timezone: str | None = None
     total_rooms: int | None = Field(default=None, ge=1, le=10000)
     calendar_type: Literal["calendar_month", "4-4-5"] | None = None
     fiscal_year_start_month: int = Field(default=1, ge=1, le=12)
@@ -300,11 +357,31 @@ class CreatePropertyRequest(BaseModel):
         if not isinstance(value, str):
             return value
         stripped = value.strip()
-        if not stripped or len(stripped) > 10:
+        if not stripped or len(stripped) > 20:
             raise ValueError(
-                "wage_jurisdiction must be a non-empty string of at most 10 characters"
+                "wage_jurisdiction must be a non-empty string of at most 20 characters"
             )
         return stripped
+
+    @field_validator("country_code", mode="before")
+    @classmethod
+    def _validate_country_code(cls, value: Any) -> Any:
+        return _normalize_country_code(value)
+
+    @field_validator("currency", mode="before")
+    @classmethod
+    def _validate_currency(cls, value: Any) -> Any:
+        return _normalize_currency(value)
+
+    @field_validator("locale", mode="before")
+    @classmethod
+    def _validate_locale(cls, value: Any) -> Any:
+        return _normalize_locale(value)
+
+    @field_validator("timezone", mode="before")
+    @classmethod
+    def _validate_timezone(cls, value: Any) -> Any:
+        return _normalize_timezone(value)
 
 
 class CreatePropertyResponse(BaseModel):
@@ -312,6 +389,10 @@ class CreatePropertyResponse(BaseModel):
     name: str
     pms_source: str
     wage_jurisdiction: str
+    country_code: str
+    currency: str
+    locale: str
+    timezone: str
     total_rooms: int | None
     calendar_type: Literal["calendar_month", "4-4-5"] | None
     fiscal_year_start_month: int | None
@@ -322,6 +403,10 @@ class UpdatePropertyRequest(BaseModel):
 
     pms_source: str | None = None
     detection_aliases: list[str] | None = None
+    country_code: str | None = None
+    currency: str | None = None
+    locale: str | None = None
+    timezone: str | None = None
 
     @field_validator("pms_source", mode="before")
     @classmethod
@@ -333,6 +418,26 @@ class UpdatePropertyRequest(BaseModel):
         if normalized not in allowed:
             raise ValueError(f"pms_source must be one of {sorted(allowed)}")
         return normalized
+
+    @field_validator("country_code", mode="before")
+    @classmethod
+    def _validate_country_code(cls, value: Any) -> Any:
+        return _normalize_country_code(value)
+
+    @field_validator("currency", mode="before")
+    @classmethod
+    def _validate_currency(cls, value: Any) -> Any:
+        return _normalize_currency(value)
+
+    @field_validator("locale", mode="before")
+    @classmethod
+    def _validate_locale(cls, value: Any) -> Any:
+        return _normalize_locale(value)
+
+    @field_validator("timezone", mode="before")
+    @classmethod
+    def _validate_timezone(cls, value: Any) -> Any:
+        return _normalize_timezone(value)
 
     @field_validator("detection_aliases")
     @classmethod
@@ -364,7 +469,34 @@ class UpdatePropertyResponse(BaseModel):
     property_id: str
     name: str
     pms_source: str
+    country_code: str
+    currency: str
+    locale: str
+    timezone: str
     detection_aliases: list[str]
+
+
+def _has_financial_history(session: Session, property_id: str) -> bool:
+    for stmt in (
+        select(UsaliFinancialFact.fact_id).where(
+            UsaliFinancialFact.property_id == property_id
+        ),
+        select(UsaliStatisticFact.stat_fact_id).where(
+            UsaliStatisticFact.property_id == property_id
+        ),
+        select(UsaliLedgerBalanceFact.ledger_fact_id).where(
+            UsaliLedgerBalanceFact.property_id == property_id
+        ),
+        select(UsaliSegmentFact.segment_fact_id).where(
+            UsaliSegmentFact.property_id == property_id
+        ),
+        select(JournalEntry.entry_id).where(
+            JournalEntry.property_id == property_id
+        ),
+    ):
+        if session.execute(stmt.limit(1)).scalar_one_or_none() is not None:
+            return True
+    return False
 
 
 def _existing_other_pms_source(
@@ -437,6 +569,10 @@ def create_property(
             name=body.name,
             pms_source=body.pms_source,
             wage_jurisdiction=body.wage_jurisdiction,
+            country_code=body.country_code,
+            currency=body.currency,
+            locale=body.locale,
+            timezone=body.timezone or "America/Los_Angeles",
         )
         session.add(prop)
         try:
@@ -482,6 +618,10 @@ def create_property(
             name=prop.name,
             pms_source=prop.pms_source,
             wage_jurisdiction=prop.wage_jurisdiction or body.wage_jurisdiction,
+            country_code=prop.country_code,
+            currency=prop.currency,
+            locale=prop.locale,
+            timezone=prop.timezone,
             total_rooms=body.total_rooms,
             calendar_type=body.calendar_type,
             fiscal_year_start_month=(
@@ -564,6 +704,24 @@ def update_property(
                 for alias in existing_aliases:
                     alias.pms_source = new_pms
 
+        if body.currency is not None and body.currency != prop.currency.upper():
+            if _has_financial_history(session, property_id):
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"Cannot change currency for {property_id} to {body.currency}: "
+                        f"financial facts or journal entries already exist under {prop.currency}"
+                    ),
+                )
+            prop.currency = body.currency
+
+        if body.country_code is not None:
+            prop.country_code = body.country_code
+        if body.locale is not None:
+            prop.locale = body.locale
+        if body.timezone is not None:
+            prop.timezone = body.timezone
+
         if body.detection_aliases is not None:
             session.execute(
                 delete(PropertyDetectionAlias).where(
@@ -596,6 +754,10 @@ def update_property(
             property_id=prop.property_id,
             name=prop.name,
             pms_source=prop.pms_source,
+            country_code=prop.country_code,
+            currency=prop.currency,
+            locale=prop.locale,
+            timezone=prop.timezone,
             detection_aliases=list(aliases),
         )
 

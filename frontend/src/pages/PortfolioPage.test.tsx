@@ -160,4 +160,26 @@ describe('PortfolioPage', () => {
     expect(screen.getByText('Grand Harbor Hotel')).toBeInTheDocument()
     expect(screen.getByText('Boutique Inn')).toBeInTheDocument()
   })
+
+  it('shows mixed-currency banner, formats rows in native currency, and strips currency symbol from consolidated totals', async () => {
+    const base = sampleRollup()
+    vi.mocked(getPortfolioRollup).mockResolvedValue({
+      ...base,
+      currencies_aligned: false,
+      currency: null,
+      properties: [
+        { ...base.properties[0]!, currency: 'USD', locale: 'en-US' },
+        { ...base.properties[1]!, currency: 'GBP', locale: 'en-GB' },
+      ],
+    })
+    renderPage()
+    const notice = await screen.findByRole('region', { name: /mixed currency notice/i })
+    expect(notice).toHaveTextContent(/Mixed Currencies/i)
+    expect(notice).toHaveTextContent(/GBP · USD/)
+    expect(screen.getByText('$40,000.00')).toBeInTheDocument()
+    expect(screen.getByText('£2,000.00')).toBeInTheDocument()
+    // Consolidated total should be unlabelled (42,000.00), not misleadingly prefixed with $
+    expect(screen.getAllByText('42,000.00').length).toBeGreaterThanOrEqual(1)
+    expect(screen.queryByText('$42,000.00')).toBeNull()
+  })
 })

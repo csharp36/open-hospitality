@@ -11,6 +11,7 @@ import type { BillingSubscriptionStatus } from '../api/types'
 import { Badge, Card, PageHeader, sectionHeadClass, type BadgeTone } from '../components/ui'
 import { errorMessage } from '../lib/errors'
 import { hasRole } from '../lib/roles'
+import { usePropertyFormat } from '../lib/usePropertyFormat'
 
 // getRouteApi avoids a circular value import between router.tsx and BillingPage.tsx.
 const route = getRouteApi('/billing')
@@ -24,20 +25,10 @@ const STATUS_BADGE: Record<BillingSubscriptionStatus, { label: string; tone: Bad
   incomplete: { label: 'Incomplete', tone: 'warn' },
 }
 
-function formatDate(iso: string | null): string {
-  if (!iso) return '—'
-  const parsed = Date.parse(iso)
-  if (Number.isNaN(parsed)) return iso
-  return new Date(parsed).toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: 'UTC',
-  })
-}
-
 export default function BillingPage() {
   const { checkout } = route.useSearch()
+  const { fmtDate } = usePropertyFormat()
+  const formatDate = (iso: string | null): string => (iso ? fmtDate(iso) : '—')
 
   const meQuery = useQuery({ queryKey: ['me'], queryFn: getMe })
   const billingQuery = useQuery({

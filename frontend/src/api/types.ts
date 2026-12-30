@@ -186,6 +186,10 @@ export interface PropertyInfo {
   // Registry display name (e.g. "HOLIDAY INN & SUITES SAN JOSE"); null when
   // the id has facts but no registry row.
   name: string | null
+  country_code?: string
+  currency?: string
+  locale?: string
+  timezone?: string
 }
 
 export type CreatePropertyRequest = {
@@ -196,6 +200,10 @@ export type CreatePropertyRequest = {
   total_rooms?: number | null
   calendar_type?: 'calendar_month' | '4-4-5' | null
   fiscal_year_start_month?: number
+  country_code?: string
+  currency?: string
+  locale?: string
+  timezone?: string
 }
 
 export type CreatePropertyResponse = {
@@ -206,11 +214,19 @@ export type CreatePropertyResponse = {
   total_rooms: number | null
   calendar_type: 'calendar_month' | '4-4-5' | null
   fiscal_year_start_month: number | null
+  country_code?: string
+  currency?: string
+  locale?: string
+  timezone?: string
 }
 
 export type UpdatePropertyRequest = {
   pms_source?: string
   detection_aliases?: string[]
+  country_code?: string
+  currency?: string
+  locale?: string
+  timezone?: string
 }
 
 export type UpdatePropertyResponse = {
@@ -218,6 +234,10 @@ export type UpdatePropertyResponse = {
   name: string
   pms_source: string
   detection_aliases: string[]
+  country_code?: string
+  currency?: string
+  locale?: string
+  timezone?: string
 }
 
 export interface Department {
@@ -1008,6 +1028,10 @@ export interface PropertyConfig {
   name?: string
   pms_source?: string
   detection_aliases?: string[]
+  country_code?: string
+  currency?: string
+  locale?: string
+  timezone?: string
   inventory: InventoryRow[]
   out_of_order: OooRow[]
   fiscal_calendar: FiscalConfig | null
@@ -2026,6 +2050,8 @@ export interface PortfolioPropertyRow {
   property_name: string
   pms_source: string
   fiscal_calendar: string
+  currency?: string | null
+  locale?: string
   window_start: string | null
   window_end: string | null
   sos_basis: string
@@ -2056,6 +2082,8 @@ export interface PortfolioRollupResponse {
   included_stats_count: number
   fiscal_calendars_aligned: boolean
   calendar_warnings: string[]
+  currencies_aligned?: boolean
+  currency?: string | null
   kpis: {
     rooms_available: string | null
     rooms_sold: string | null

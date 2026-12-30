@@ -211,6 +211,14 @@
     }
   ],
   "loginTheme": "usali",
+  "internationalizationEnabled": true,
+  "supportedLocales": [
+    "en",
+    "fr",
+    "es",
+    "de"
+  ],
+  "defaultLocale": "en",
   "rememberMe": true,
   "resetPasswordAllowed": true
 }

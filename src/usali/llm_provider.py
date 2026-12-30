@@ -255,17 +255,49 @@ def llm_provider_from_settings(settings: Settings) -> LLMProvider:
 # NUMERIC GROUNDING VERIFIER
 # =============================================================================
 
+_PREFIX_CURRENCY = (
+    r"(?:US\$|CA\$|NZ\$|A\$|[$£€₹]"
+    r"|(?:CHF|AED|INR|GBP|EUR|CAD|AUD|NZD|USD)[\s\u00a0\u202f]+)"
+)
+_TRAILING_CURRENCY = r"[\s\u00a0\u202f]*[€£$](?![+-]?\d)"
+
+# Number body variants ordered from most specific grouped forms to plain decimals.
+_NUM_BODY_STRICT = (
+    r"\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d+)?"
+    r"|\d{1,3}(?:,\d{3})+(?:\.\d+)?"
+    r"|\d{1,3}(?:\.\d{3})+(?:,\d+)?"
+    r"|\d{1,3}(?:['’]\d{3})+(?:[.,]\d+)?"
+    r"|\d{1,3}(?:[\u00a0\u202f]\d{3})+(?:[.,]\d+)?"
+    r"|\d+(?:[.,]\d+)?"
+)
+
+_NUM_BODY_WITH_SPACE = (
+    r"\d{1,2}(?:,\d{2})+,\d{3}(?:\.\d+)?"
+    r"|\d{1,3}(?:,\d{3})+(?:\.\d+)?"
+    r"|\d{1,3}(?:\.\d{3})+(?:,\d+)?"
+    r"|\d{1,3}(?:['’]\d{3})+(?:[.,]\d+)?"
+    r"|\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d+)?"
+    r"|\d+(?:[.,]\d+)?"
+)
+
 _CURRENCY_TOKEN_RE = re.compile(
-    r"(?<!\w)([+-]?)\$([+-]?)(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?([kKmM])?(?!\w)"
+    rf"(?<!\w)(?:"
+    rf"(?P<p_sign>[+-]?)(?P<p_cur>{_PREFIX_CURRENCY})(?P<p_sign2>[+-]?)"
+    rf"(?P<p_num>{_NUM_BODY_WITH_SPACE})(?P<p_sfx>[kKmM])?(?!\w)"
+    rf"|"
+    rf"(?P<t_sign>[+-]?)(?P<t_num>{_NUM_BODY_WITH_SPACE})(?P<t_sfx>[kKmM])?"
+    rf"(?P<t_cur>{_TRAILING_CURRENCY})"
+    rf")"
 )
 _PERCENT_TOKEN_RE = re.compile(
-    r"(?<!\w)[+-]?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?%"
+    rf"(?<!\w)[+-]?(?P<num>{_NUM_BODY_STRICT})%"
 )
 _MULTIPLIER_TOKEN_RE = re.compile(
-    r"(?<!\w)(\d+(?:\.\d+)?)x(?!\w)"
+    r"(?<!\w)(?P<num>\d+(?:[.,]\d+)?)x(?!\w)"
 )
 _STANDALONE_NUMERIC_RE = re.compile(
-    r"^[+-]?\$?[+-]?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?([kKmM%x])?$"
+    rf"^[+-]?(?:{_PREFIX_CURRENCY})?[+-]?(?P<num>{_NUM_BODY_WITH_SPACE})"
+    rf"(?P<sfx>[kKmM%x])?(?P<t_cur>[\s\u00a0\u202f]*[€£$])?$"
 )
 
 _THOUSAND = Decimal("1000")
@@ -284,13 +316,77 @@ def _try_decimal(raw: str) -> Decimal | None:
     return val
 
 
+def _parse_localized_number(
+    raw_num: str,
+    *,
+    dot_thousands_hint: bool = False,
+) -> tuple[Decimal | None, int]:
+    """Normalize an international formatted number string to `(Decimal, frac_digits)`.
+
+    Handles:
+    - Swiss apostrophe thousands (`1'234.56`, `1’234.56`)
+    - French space/NBSP thousands (`1 234,56`, `1\u202f234,56`)
+    - Indian lakh/crore grouping (`12,34,567.89`)
+    - Mixed `.` and `,` (rightmost separator is decimal: `1.234,56` vs `1,234.56`)
+    - Comma-only disambiguation (1-2 trailing digits -> decimal `86,4`; 3 digits -> thousands `1,234`)
+    - Dot-only multi-dot (`1.234.567` -> thousands) and European whole-euro hint (`12.345 €`)
+    """
+    s = raw_num.strip()
+    if not s:
+        return None, 0
+
+    if "'" in s or "’" in s:
+        normalized = s.replace("'", "").replace("’", "")
+        if "," in normalized and "." not in normalized:
+            normalized = normalized.replace(",", ".")
+    elif any(ch in s for ch in (" ", "\u00a0", "\u202f")):
+        normalized = s.replace(" ", "").replace("\u00a0", "").replace("\u202f", "")
+        if "," in normalized and "." not in normalized:
+            normalized = normalized.replace(",", ".")
+    elif "." in s and "," in s:
+        if s.rfind(",") > s.rfind("."):
+            normalized = s.replace(".", "").replace(",", ".")
+        else:
+            normalized = s.replace(",", "")
+    elif "," in s:
+        if s.count(",") > 1:
+            normalized = s.replace(",", "")
+        else:
+            head, tail = s.split(",", 1)
+            if len(tail) == 3 and 1 <= len(head) <= 3 and head != "0":
+                normalized = head + tail
+            else:
+                normalized = f"{head}.{tail}"
+    elif "." in s:
+        if s.count(".") > 1:
+            normalized = s.replace(".", "")
+        else:
+            head, tail = s.split(".", 1)
+            if dot_thousands_hint and len(tail) == 3 and 1 <= len(head) <= 3 and head != "0":
+                normalized = head + tail
+            else:
+                normalized = s
+    else:
+        normalized = s
+
+    val = _try_decimal(normalized)
+    if val is None:
+        return None, 0
+    frac_len = len(normalized.split(".", 1)[1]) if "." in normalized else 0
+    return val, frac_len
+
+
 def _extract_numeric_tokens_from_text(text: str, out: set[Decimal]) -> None:
     """Extract currency, percentage, and multiplier numbers embedded in fact strings."""
     for m in _CURRENCY_TOKEN_RE.finditer(text):
-        digits = m.group(3).replace(",", "")
-        frac = m.group(4)
-        suffix = (m.group(5) or "").lower()
-        val = _try_decimal(f"{digits}.{frac}" if frac is not None else digits)
+        raw_num = m.group("p_num") or m.group("t_num")
+        if raw_num is None:
+            continue
+        suffix = (m.group("p_sfx") or m.group("t_sfx") or "").lower()
+        t_cur = m.group("t_cur") or ""
+        val, _ = _parse_localized_number(
+            raw_num, dot_thousands_hint=("€" in t_cur and not suffix)
+        )
         if val is None:
             continue
         if suffix == "k":
@@ -300,14 +396,12 @@ def _extract_numeric_tokens_from_text(text: str, out: set[Decimal]) -> None:
         out.add(abs(val))
 
     for m in _PERCENT_TOKEN_RE.finditer(text):
-        digits = m.group(1).replace(",", "")
-        frac = m.group(2)
-        val = _try_decimal(f"{digits}.{frac}" if frac is not None else digits)
+        val, _ = _parse_localized_number(m.group("num"))
         if val is not None:
             out.add(abs(val))
 
     for m in _MULTIPLIER_TOKEN_RE.finditer(text):
-        val = _try_decimal(m.group(1))
+        val, _ = _parse_localized_number(m.group("num"))
         if val is not None:
             out.add(abs(val))
 
@@ -334,10 +428,12 @@ def _collect_fact_numbers(obj: Any, out: set[Decimal]) -> None:
             return
         m = _STANDALONE_NUMERIC_RE.fullmatch(stripped)
         if m is not None:
-            digits = m.group(1).replace(",", "")
-            frac = m.group(2)
-            suffix = (m.group(3) or "").lower()
-            val = _try_decimal(f"{digits}.{frac}" if frac is not None else digits)
+            raw_num = m.group("num")
+            suffix = (m.group("sfx") or "").lower()
+            t_cur = m.group("t_cur") or ""
+            val, _ = _parse_localized_number(
+                raw_num, dot_thousands_hint=("€" in t_cur and not suffix)
+            )
             if val is not None:
                 if suffix == "k":
                     val *= _THOUSAND
@@ -386,7 +482,7 @@ def _matches_any(
 def verify_grounding(prose: str, facts: Any) -> tuple[bool, list[str]]:
     """Verify that every currency, percentage, and DSCR multiplier token in `prose`
     matches a computed number present in `facts` (exact, rounded, `k`/`M`-abbreviated,
-    or `*100` percentage form).
+    international currency/locale formatting, or `*100` percentage form).
 
     Returns `(is_grounded, warnings)`. Years (e.g. `2026`) and ISO dates are ignored.
     """
@@ -409,16 +505,19 @@ def verify_grounding(prose: str, facts: Any) -> tuple[bool, list[str]]:
             seen_warnings.add(key)
             warnings.append(f"Unverified {kind} figure in response: {token}")
 
-    # 1. Currency tokens ($1,234.56, $12.3k, $1.2M)
+    # 1. Currency tokens ($1,234.56, £9,876.54, 1.234,56 €, CHF 1'234.56, 1 234,56 $, ₹12,34,567.89, $12.3k, $1.2M)
     for m in _CURRENCY_TOKEN_RE.finditer(prose):
         token = m.group(0)
-        digits = m.group(3).replace(",", "")
-        frac = m.group(4)
-        suffix = (m.group(5) or "").lower()
-        base = _try_decimal(f"{digits}.{frac}" if frac is not None else digits)
+        raw_num = m.group("p_num") or m.group("t_num")
+        if raw_num is None:
+            continue
+        suffix = (m.group("p_sfx") or m.group("t_sfx") or "").lower()
+        t_cur = m.group("t_cur") or ""
+        base, frac_len = _parse_localized_number(
+            raw_num, dot_thousands_hint=("€" in t_cur and not suffix)
+        )
         if base is None:
             continue
-        frac_len = len(frac) if frac is not None else 0
         if suffix == "k":
             scale = _THOUSAND
             min_cand = Decimal("500")
@@ -433,27 +532,22 @@ def verify_grounding(prose: str, facts: Any) -> tuple[bool, list[str]]:
         if not _matches_any(target, raw_numbers, tolerance=tol, min_candidate=min_cand):
             _warn(token, "currency")
 
-    # 2. Percentage tokens (86.4%, 12%)
+    # 2. Percentage tokens (86.4%, 86,4%, 12%)
     for m in _PERCENT_TOKEN_RE.finditer(prose):
         token = m.group(0)
-        digits = m.group(1).replace(",", "")
-        frac = m.group(2)
-        base = _try_decimal(f"{digits}.{frac}" if frac is not None else digits)
+        base, frac_len = _parse_localized_number(m.group("num"))
         if base is None:
             continue
-        frac_len = len(frac) if frac is not None else 0
         tol = _token_tolerance(frac_len, Decimal("1"))
         if not _matches_any(abs(base), pct_candidates, tolerance=tol):
             _warn(token, "percentage")
 
-    # 3. Multiplier tokens (DSCR e.g. 1.58x)
+    # 3. Multiplier tokens (DSCR e.g. 1.58x, 1,58x)
     for m in _MULTIPLIER_TOKEN_RE.finditer(prose):
         token = m.group(0)
-        raw_val = m.group(1)
-        base = _try_decimal(raw_val)
+        base, frac_len = _parse_localized_number(m.group("num"))
         if base is None:
             continue
-        frac_len = len(raw_val.split(".")[1]) if "." in raw_val else 0
         tol = _token_tolerance(frac_len, Decimal("1"))
         if not _matches_any(abs(base), raw_numbers, tolerance=tol):
             _warn(token, "multiplier")

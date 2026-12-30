@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from usali import arap, budget, daily_reports, fiscal, gl_posting, inventory, performance, reporting
+from usali.locale_fmt import fmt_money as fmt_locale_money
 from usali.models import (
     ApBill,
     BankAccount,
@@ -326,21 +327,28 @@ def _build_executive_summary(
     variance: dict[str, object] | None,
     ar_ap: dict[str, object] | None,
     open_items: dict[str, object] | None,
+    currency: str = "USD",
+    locale: str = "en-US",
 ) -> list[str]:
     """Deterministic, numbers-grounded bullets derived solely from packet figures."""
+    def _m(val: object) -> str:
+        if val is None:
+            return "—"
+        return fmt_locale_money(str(val), currency=currency, locale=locale)
+
     bullets: list[str] = [
         f"Reporting window for {property_name}: {from_date.isoformat()} through {to_date.isoformat()}."
     ]
     if sos is not None and sos.get("available"):
         bullets.append(
-            f"Total Operating Revenue: ${sos['total_operating_revenue']} "
-            f"(source basis: {sos['basis']}); Taxes: ${sos['taxes_total']}; "
-            f"Settlements: ${sos['settlements_total']}."
+            f"Total Operating Revenue: {_m(sos['total_operating_revenue'])} "
+            f"(source basis: {sos['basis']}); Taxes: {_m(sos['taxes_total'])}; "
+            f"Settlements: {_m(sos['settlements_total'])}."
         )
     if stats is not None and stats.get("available"):
         occ = f"{stats['occupancy_pct']}%" if stats.get("occupancy_pct") is not None else "withheld"
-        adr = f"${stats['adr']}" if stats.get("adr") is not None else "withheld"
-        revpar = f"${stats['revpar']}" if stats.get("revpar") is not None else "withheld"
+        adr = _m(stats["adr"]) if stats.get("adr") is not None else "withheld"
+        revpar = _m(stats["revpar"]) if stats.get("revpar") is not None else "withheld"
         bullets.append(
             f"Operating KPIs: {stats['rooms_sold']} rooms sold of {stats['rooms_available']} "
             f"available — Occupancy {occ}, ADR {adr}, RevPAR {revpar}."
@@ -353,9 +361,9 @@ def _build_executive_summary(
             if isinstance(rev, dict) and isinstance(net, dict):
                 bullets.append(
                     f"Budget Variance ({variance.get('period_label')}): Revenue actual "
-                    f"${rev.get('actual')} vs budget ${rev.get('budget')} "
-                    f"(variance ${rev.get('variance')}); Net Operating Contribution actual "
-                    f"${net.get('actual')} vs budget ${net.get('budget')}."
+                    f"{_m(rev.get('actual'))} vs budget {_m(rev.get('budget'))} "
+                    f"(variance {_m(rev.get('variance'))}); Net Operating Contribution actual "
+                    f"{_m(net.get('actual'))} vs budget {_m(net.get('budget'))}."
                 )
     if ar_ap is not None:
         ar_totals = ar_ap.get("ar_aging")
@@ -366,7 +374,7 @@ def _build_executive_summary(
             if isinstance(ar_t, dict) and isinstance(ap_t, dict):
                 bullets.append(
                     f"Sub-ledger balances as of {ar_ap.get('as_of')}: "
-                    f"Open AR ${ar_t.get('total')} · Open AP ${ap_t.get('total')}."
+                    f"Open AR {_m(ar_t.get('total'))} · Open AP {_m(ap_t.get('total'))}."
                 )
     if open_items is not None:
         bullets.append(f"Open operational items in window: {open_items.get('total_open', 0)}.")
@@ -421,10 +429,14 @@ def build_packet(
         else None
     )
 
+    prop_currency = prop.currency or "USD"
+    prop_locale = prop.locale or "en-US"
     payload: dict[str, object] = {
         "property_id": prop.property_id,
         "property_name": prop.name,
         "pms_source": prop.pms_source,
+        "currency": prop_currency,
+        "locale": prop_locale,
         "from_date": from_date.isoformat(),
         "to_date": to_date.isoformat(),
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
@@ -440,6 +452,8 @@ def build_packet(
             variance=variance,
             ar_ap=ar_ap,
             open_items=open_items,
+            currency=prop_currency,
+            locale=prop_locale,
         )
     if "operating_statement" in chosen and sos is not None:
         payload["operating_statement"] = sos

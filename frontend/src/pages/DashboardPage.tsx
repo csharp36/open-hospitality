@@ -35,22 +35,19 @@ import {
 import { useAuth } from '../auth/authContext'
 import { useAiDrawer } from '../lib/aiDrawerContext'
 import { useGlobalProperty } from '../lib/propertyContext'
+import { usePropertyFormat } from '../lib/usePropertyFormat'
 import { badgeLabel, useChecklist } from '../lib/useChecklist'
 
 // --- formatting --------------------------------------------------------------
 
-const money = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  maximumFractionDigits: 0,
-})
-const money2 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
-const num = new Intl.NumberFormat('en-US')
-
-function fmtMoney(value: string | null | undefined, exact = false): string {
+function fmtOptionalCurrency(
+  value: string | null | undefined,
+  fmtCurrency: (s: string | number, opts?: { decimals?: number }) => string,
+  exact = false,
+): string {
   if (value === null || value === undefined) return '—'
   const n = Number(value)
-  return Number.isFinite(n) ? (exact ? money2 : money).format(n) : '—'
+  return Number.isFinite(n) ? fmtCurrency(n, { decimals: exact ? 2 : 0 }) : '—'
 }
 
 function metric(rows: MetricRow[] | undefined, code: string): string | null {
@@ -96,6 +93,7 @@ function propertyDisplayName(p: PropertyInfo | undefined): string | null {
 type TrendPoint = { date: string; revenue: number | null; labor: number | null }
 
 function TrendChart({ points }: { points: TrendPoint[] }) {
+  const { fmtCurrency } = usePropertyFormat()
   const [activeIdx, setActiveIdx] = useState<number | null>(null)
   const W = 560
   const H = 210
@@ -141,13 +139,13 @@ function TrendChart({ points }: { points: TrendPoint[] }) {
             <span className="flex items-center justify-between gap-4">
               <span>Revenue</span>
               <strong className="font-semibold text-ink">
-                {activePoint.revenue === null ? 'No data' : money2.format(activePoint.revenue)}
+                {activePoint.revenue === null ? 'No data' : fmtCurrency(activePoint.revenue)}
               </strong>
             </span>
             <span className="flex items-center justify-between gap-4">
               <span>Labor (est)</span>
               <strong className="font-semibold text-ink">
-                {activePoint.labor === null ? '—' : money2.format(activePoint.labor)}
+                {activePoint.labor === null ? '—' : fmtCurrency(activePoint.labor)}
               </strong>
             </span>
             {laborPct !== null && (
@@ -208,7 +206,7 @@ function TrendChart({ points }: { points: TrendPoint[] }) {
                   fill={barFill('trend', 'var(--color-chart-1)')}
                   opacity={activeIdx === null || isActive ? 1 : 0.72}
                 >
-                  <title>{`${p.date} · revenue ${money2.format(p.revenue)}`}</title>
+                  <title>{`${p.date} · revenue ${fmtCurrency(p.revenue)}`}</title>
                 </path>
               )}
               {p.revenue === null && (
@@ -237,7 +235,7 @@ function TrendChart({ points }: { points: TrendPoint[] }) {
                 r={activeIdx === i ? '4.5' : '3'}
                 className="pointer-events-none fill-chart-2"
               >
-                <title>{`${p.date} · est labor ${money2.format(p.labor)}`}</title>
+                <title>{`${p.date} · est labor ${fmtCurrency(p.labor)}`}</title>
               </circle>
             ),
         )}
@@ -266,6 +264,7 @@ function HeroPulse({
   available: string | null
   statementTo: { property?: string; date: string }
 }) {
+  const { fmtCurrency } = usePropertyFormat()
   const revenue = points.map((p) => p.revenue).filter((v): v is number => v !== null)
   return (
     <div
@@ -291,7 +290,7 @@ function HeroPulse({
       </div>
 
       <p className="mt-2 text-[2.6rem] font-bold leading-none tracking-tight tabular-nums">
-        {mtd === null ? '—' : fmtMoney(mtd)}
+        {mtd === null ? '—' : fmtOptionalCurrency(mtd, fmtCurrency)}
       </p>
 
       <HeroSpark values={revenue} />
@@ -306,11 +305,13 @@ function HeroPulse({
 }
 
 function HeroStat({ label, value }: { label: string; value: string | null }) {
+  const { locale } = usePropertyFormat()
+  const numFmt = useMemo(() => new Intl.NumberFormat(locale), [locale])
   return (
     <div className="px-3 first:pl-0 last:pr-0">
       <p className="text-xs font-medium text-white/70">{label}</p>
       <p className="mt-1 text-2xl font-bold tabular-nums">
-        {value === null ? '—' : num.format(Number(value))}
+        {value === null ? '—' : numFmt.format(Number(value))}
       </p>
     </div>
   )
@@ -348,6 +349,7 @@ function HeroSpark({ values }: { values: number[] }) {
 }
 
 function DeptBars({ rows }: { rows: { label: string; total: number }[] }) {
+  const { fmtCurrency } = usePropertyFormat()
   const max = Math.max(1, ...rows.map((r) => r.total))
   return (
     <div className="flex flex-col gap-3">
@@ -363,10 +365,12 @@ function DeptBars({ rows }: { rows: { label: string; total: number }[] }) {
                 width: `${Math.max(1.5, (r.total / max) * 100)}%`,
                 background: barRampCss('var(--color-chart-1)'),
               }}
-              title={money2.format(r.total)}
+              title={fmtCurrency(r.total)}
             />
           </div>
-          <span className="text-right tabular-nums text-ink">{fmtMoney(String(r.total))}</span>
+          <span className="text-right tabular-nums text-ink">
+            {fmtOptionalCurrency(String(r.total), fmtCurrency)}
+          </span>
         </div>
       ))}
     </div>
@@ -664,6 +668,10 @@ export default function DashboardPage() {
   const { openAskDrawer } = useAiDrawer()
   // Property is GLOBAL (top-bar selector); only the date is page-local.
   const { property, selected } = useGlobalProperty()
+  const { locale, fmtCurrency } = usePropertyFormat()
+  const fmtMoney = (value: string | null | undefined, exact = false) =>
+    fmtOptionalCurrency(value, fmtCurrency, exact)
+  const numFmt = useMemo(() => new Intl.NumberFormat(locale), [locale])
   const [pickedDate, setPickedDate] = useState<string | undefined>(undefined)
   const [slot, setSlot] = useState<HTMLElement | null>(null)
 
@@ -833,7 +841,7 @@ export default function DashboardPage() {
 
         <HeroPulse
           mtd={mtdQuery.data?.total_operating_revenue ?? null}
-          monthLabel={new Date(`${date}T00:00:00`).toLocaleString('en-US', { month: 'long' })}
+          monthLabel={new Date(`${date}T00:00:00`).toLocaleString(locale, { month: 'long' })}
           points={trendPoints}
           arrivals={arrivals}
           departures={departures}
@@ -898,7 +906,7 @@ export default function DashboardPage() {
               sub={
                 roomsOcc === null || roomsTotal === null
                   ? 'no statistics for this date'
-                  : `${num.format(Number(roomsOcc))} of ${num.format(Number(roomsTotal))} rooms · ${arrivals === null ? '—' : num.format(Number(arrivals))} arrivals`
+                  : `${numFmt.format(Number(roomsOcc))} of ${numFmt.format(Number(roomsTotal))} rooms · ${arrivals === null ? '—' : numFmt.format(Number(arrivals))} arrivals`
               }
               visual={<OccRing pct={occ === null ? 0 : Number(occ)} />}
             />
@@ -919,7 +927,7 @@ export default function DashboardPage() {
               sub={
                 laborHours === null || laborHours === 0
                   ? 'no approved hours for this date'
-                  : `${num.format(laborHours)} h${day.labor_fte === null ? '' : ` · FTE ${day.labor_fte}`}`
+                  : `${numFmt.format(laborHours)} h${day.labor_fte === null ? '' : ` · FTE ${day.labor_fte}`}`
               }
               visual={
                 <IconChip tone="bg-warn-amber-soft text-warn-amber">

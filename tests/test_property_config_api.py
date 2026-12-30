@@ -447,6 +447,10 @@ def test_patch_property_switches_pms_updates_aliases_and_audits(db_engine, db_se
         "property_id": "BW52088",
         "name": "SureStay Plus San Jose",
         "pms_source": "HOTELKEY",
+        "country_code": "US",
+        "currency": "USD",
+        "locale": "en-US",
+        "timezone": "America/Los_Angeles",
         "detection_aliases": ["SureStay Plus San Jose", "52088"],
     }
 

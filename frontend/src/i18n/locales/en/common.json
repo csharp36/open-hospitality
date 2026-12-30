@@ -1,0 +1,15 @@
+{
+  "actions": {
+    "save": "Save",
+    "saving": "Saving…",
+    "cancel": "Cancel",
+    "back": "Back",
+    "dismiss": "Dismiss",
+    "tryAgain": "Try again",
+    "signOut": "Sign out"
+  },
+  "status": {
+    "loading": "Loading …",
+    "saved": "Saved"
+  }
+}

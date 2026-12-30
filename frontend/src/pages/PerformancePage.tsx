@@ -7,6 +7,7 @@ import StrSummaryStrip from '../components/StrSummaryStrip'
 import { getNightAudit, ApiError, getPerformance } from '../api/client'
 import type { CoreMetrics, PerformanceResponse } from '../api/types'
 import { useGlobalProperty } from '../lib/propertyContext'
+import { usePropertyFormat } from '../lib/usePropertyFormat'
 import { errorMessage } from '../lib/errors'
 
 /**
@@ -33,11 +34,15 @@ const KPIS: { key: keyof CoreMetrics; label: string; kind: 'pct' | 'money' }[] =
   { key: 'trevpar', label: 'TRevPAR', kind: 'money' },
 ]
 
-function formatValue(value: string | null, kind: 'pct' | 'money'): string {
+function formatValue(
+  value: string | null,
+  kind: 'pct' | 'money',
+  fmtCurrency: (s: string | number) => string,
+): string {
   if (value === null) return '—'
   const n = Number(value)
   if (Number.isNaN(n)) return '—'
-  return kind === 'pct' ? `${(n * 100).toFixed(1)}%` : `$${n.toFixed(2)}`
+  return kind === 'pct' ? `${(n * 100).toFixed(1)}%` : fmtCurrency(value)
 }
 
 function formatHours(value: string | null): string {
@@ -200,6 +205,9 @@ function PerformanceError({ error }: { error: unknown }) {
 }
 
 function PerformanceBody({ data }: { data: PerformanceResponse }) {
+  const { fmtCurrency } = usePropertyFormat()
+  const fmtVal = (value: string | null, kind: 'pct' | 'money') =>
+    formatValue(value, kind, fmtCurrency)
   const divergent = Object.entries(data.reconciliation).filter(
     ([, line]) => line.agrees === false,
   )
@@ -212,21 +220,21 @@ function PerformanceBody({ data }: { data: PerformanceResponse }) {
           <KpiCard
             key={kpi.key}
             label={kpi.label}
-            value={formatValue(data.current[kpi.key], kpi.kind)}
+            value={fmtVal(data.current[kpi.key], kpi.kind)}
             priorPeriod={data.prior_period_delta_pct[kpi.key]}
             priorYear={data.prior_year_delta_pct[kpi.key]}
           />
         ))}
         <KpiCard
           label="GOPPAR"
-          value={prof ? formatValue(prof.goppar, 'money') : '—'}
+          value={prof ? fmtVal(prof.goppar, 'money') : '—'}
           badge={prof?.gop_suppressed ? 'Withheld' : undefined}
           priorPeriod={data.prior_period_delta_pct.goppar}
           priorYear={data.prior_year_delta_pct.goppar}
         />
         <KpiCard
           label="Non-Labor CPOR"
-          value={prof ? formatValue(prof.non_labor_cpor, 'money') : '—'}
+          value={prof ? fmtVal(prof.non_labor_cpor, 'money') : '—'}
           priorPeriod={data.prior_period_delta_pct.non_labor_cpor}
           priorYear={data.prior_year_delta_pct.non_labor_cpor}
           lowerIsBetter
@@ -270,25 +278,25 @@ function PerformanceBody({ data }: { data: PerformanceResponse }) {
                 <div>
                   <dt className="text-xs font-medium text-ink-muted">Gross Operating Profit</dt>
                   <dd className="text-lg font-bold tabular-nums text-ink">
-                    {prof.gop_suppressed ? '—' : formatValue(prof.gop, 'money')}
+                    {prof.gop_suppressed ? '—' : fmtVal(prof.gop, 'money')}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-xs font-medium text-ink-muted">GOP Margin</dt>
                   <dd className="text-lg font-bold tabular-nums text-ink">
-                    {prof.gop_suppressed ? '—' : formatValue(prof.gop_margin, 'pct')}
+                    {prof.gop_suppressed ? '—' : fmtVal(prof.gop_margin, 'pct')}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-xs font-medium text-ink-muted">Total CPOR</dt>
                   <dd className="text-lg font-bold tabular-nums text-ink">
-                    {prof.gop_suppressed ? '—' : formatValue(prof.total_cpor, 'money')}
+                    {prof.gop_suppressed ? '—' : fmtVal(prof.total_cpor, 'money')}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-xs font-medium text-ink-muted">Non-Labor Operating Expense</dt>
                   <dd className="text-lg font-bold tabular-nums text-ink">
-                    {formatValue(prof.non_labor_operating_expenses, 'money')}
+                    {fmtVal(prof.non_labor_operating_expenses, 'money')}
                   </dd>
                 </div>
               </dl>
@@ -344,10 +352,10 @@ function PerformanceBody({ data }: { data: PerformanceResponse }) {
                                 </div>
                               </td>
                               <td className="py-2 pr-3 text-right font-mono text-xs tabular-nums text-ink">
-                                {formatValue(ln.amount, 'money')}
+                                {fmtVal(ln.amount, 'money')}
                               </td>
                               <td className="py-2 text-right font-mono text-xs tabular-nums text-ink">
-                                {formatValue(ln.cpor, 'money')}
+                                {fmtVal(ln.cpor, 'money')}
                               </td>
                             </tr>
                           )
@@ -406,7 +414,7 @@ function PerformanceBody({ data }: { data: PerformanceResponse }) {
               </dd>
             ) : (
               <dd className="text-2xl font-semibold text-ink">
-                {formatValue(data.labor.cost_per_occupied_room, 'money')}
+                {fmtVal(data.labor.cost_per_occupied_room, 'money')}
               </dd>
             )}
           </div>

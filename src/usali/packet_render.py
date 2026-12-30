@@ -23,6 +23,8 @@ from reportlab.platypus import (  # type: ignore[import-untyped]
     TableStyle,
 )
 
+from usali.locale_fmt import currency_header_unit
+
 
 def _as_dict(value: object) -> dict[str, Any]:
     return cast(dict[str, Any], value) if isinstance(value, dict) else {}
@@ -32,10 +34,10 @@ def _as_list(value: object) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
-def _sos_rows(sos: dict[str, Any]) -> list[list[str]]:
+def _sos_rows(sos: dict[str, Any], *, unit: str = "$") -> list[list[str]]:
     if not sos.get("available"):
         return [["Status", str(sos.get("reason", "No operating statement data"))]]
-    rows: list[list[str]] = [["Section / Line Item", "Amount ($)"]]
+    rows: list[list[str]] = [["Section / Line Item", f"Amount ({unit})"]]
     for dept in _as_list(sos.get("operated_departments")):
         d = _as_dict(dept)
         rows.append([f"{d.get('sub_category', '')} (Department Total)", str(d.get("total", "0.00"))])
@@ -52,7 +54,7 @@ def _sos_rows(sos: dict[str, Any]) -> list[list[str]]:
     return rows
 
 
-def _stats_rows(stats: dict[str, Any]) -> list[list[str]]:
+def _stats_rows(stats: dict[str, Any], *, unit: str = "$") -> list[list[str]]:
     if not stats.get("available"):
         return [["Metric", "Value"], ["Status", str(stats.get("reason", "Unavailable"))]]
     rows = [
@@ -60,20 +62,20 @@ def _stats_rows(stats: dict[str, Any]) -> list[list[str]]:
         ["Rooms Available", str(stats.get("rooms_available") or "—")],
         ["Rooms Sold", str(stats.get("rooms_sold") or "—")],
         ["Occupancy %", f"{stats['occupancy_pct']}%" if stats.get("occupancy_pct") is not None else "—"],
-        ["ADR ($)", str(stats.get("adr") or "—")],
-        ["RevPAR ($)", str(stats.get("revpar") or "—")],
-        ["TRevPAR ($)", str(stats.get("trevpar") or "—")],
-        ["Room Revenue ($)", str(stats.get("room_revenue") or "0.00")],
-        ["Total Revenue ($)", str(stats.get("total_revenue") or "0.00")],
+        [f"ADR ({unit})", str(stats.get("adr") or "—")],
+        [f"RevPAR ({unit})", str(stats.get("revpar") or "—")],
+        [f"TRevPAR ({unit})", str(stats.get("trevpar") or "—")],
+        [f"Room Revenue ({unit})", str(stats.get("room_revenue") or "0.00")],
+        [f"Total Revenue ({unit})", str(stats.get("total_revenue") or "0.00")],
     ]
     if stats.get("goppar") is not None:
-        rows.append(["GOPPAR ($)", str(stats["goppar"])])
+        rows.append([f"GOPPAR ({unit})", str(stats["goppar"])])
     if stats.get("gop_margin_pct") is not None:
         rows.append(["GOP Margin %", f"{stats['gop_margin_pct']}%"])
     if stats.get("non_labor_cpor") is not None:
-        rows.append(["Non-Labor CPOR ($)", str(stats["non_labor_cpor"])])
+        rows.append([f"Non-Labor CPOR ({unit})", str(stats["non_labor_cpor"])])
     if stats.get("total_cpor") is not None:
-        rows.append(["Total CPOR ($)", str(stats["total_cpor"])])
+        rows.append([f"Total CPOR ({unit})", str(stats["total_cpor"])])
     return rows
 
 
@@ -208,10 +210,11 @@ def render_xlsx(packet: dict[str, object]) -> bytes:
             cover_rows.append(["•", str(bullet)])
     _write_sheet(wb, "Summary", cover_rows)
 
+    unit = currency_header_unit(str(packet.get("currency") or "USD"))
     if "operating_statement" in sections:
-        _write_sheet(wb, "Operating Statement", _sos_rows(_as_dict(packet.get("operating_statement"))))
+        _write_sheet(wb, "Operating Statement", _sos_rows(_as_dict(packet.get("operating_statement")), unit=unit))
     if "statistics" in sections:
-        _write_sheet(wb, "Statistics", _stats_rows(_as_dict(packet.get("statistics"))))
+        _write_sheet(wb, "Statistics", _stats_rows(_as_dict(packet.get("statistics")), unit=unit))
     if "variance" in sections:
         _write_sheet(wb, "Budget Variance", _variance_rows(_as_dict(packet.get("variance"))))
     if "ar_ap" in sections:
@@ -296,14 +299,15 @@ def render_pdf(packet: dict[str, object]) -> bytes:
             story.append(Paragraph(f"• {xml_escape(str(bullet))}", body_style))
         story.append(Spacer(1, 6))
 
+    unit = currency_header_unit(str(packet.get("currency") or "USD"))
     if "operating_statement" in sections:
         story.append(Paragraph("Operating Statement", h2_style))
-        story.append(_pdf_table(_sos_rows(_as_dict(packet.get("operating_statement")))))
+        story.append(_pdf_table(_sos_rows(_as_dict(packet.get("operating_statement")), unit=unit)))
         story.append(Spacer(1, 8))
 
     if "statistics" in sections:
         story.append(Paragraph("Operating Statistics", h2_style))
-        story.append(_pdf_table(_stats_rows(_as_dict(packet.get("statistics")))))
+        story.append(_pdf_table(_stats_rows(_as_dict(packet.get("statistics")), unit=unit)))
         story.append(Spacer(1, 8))
 
     if "variance" in sections:
@@ -395,12 +399,13 @@ def render_docx(packet: dict[str, object]) -> bytes:
         blocks.append(_docx_p("Executive Summary", bold=True, size_half_pt=24))
         for bullet in _as_list(packet.get("executive_summary")):
             blocks.append(_docx_p(f"• {bullet}", size_half_pt=20))
+    unit = currency_header_unit(str(packet.get("currency") or "USD"))
     if "operating_statement" in sections:
         blocks.append(_docx_p("Operating Statement", bold=True, size_half_pt=24))
-        blocks.append(_docx_table(_sos_rows(_as_dict(packet.get("operating_statement")))))
+        blocks.append(_docx_table(_sos_rows(_as_dict(packet.get("operating_statement")), unit=unit)))
     if "statistics" in sections:
         blocks.append(_docx_p("Operating Statistics", bold=True, size_half_pt=24))
-        blocks.append(_docx_table(_stats_rows(_as_dict(packet.get("statistics")))))
+        blocks.append(_docx_table(_stats_rows(_as_dict(packet.get("statistics")), unit=unit)))
     if "variance" in sections:
         blocks.append(_docx_p("Budget Variance", bold=True, size_half_pt=24))
         blocks.append(_docx_table(_variance_rows(_as_dict(packet.get("variance")))))

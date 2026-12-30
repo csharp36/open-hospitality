@@ -3,6 +3,7 @@ import { webcrypto } from 'node:crypto'
 import '@testing-library/jest-dom/vitest'
 import { cleanup } from '@testing-library/react'
 import { afterEach } from 'vitest'
+import './i18n'
 
 // WebCrypto insurance for the client-side HPKE sealing tests (piiSeal.ts): on any
 // CI Node that predates a global `crypto`, expose node's WebCrypto so P-256

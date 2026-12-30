@@ -65,6 +65,7 @@ import type {
   SealedProfileBody,
 } from '../api/types'
 import { useGlobalProperty } from '../lib/propertyContext'
+import { usePropertyFormat } from '../lib/usePropertyFormat'
 import { hasRole } from '../lib/roles'
 import { depositAad, sealField } from '../lib/piiSeal'
 import { errorMessage } from '../lib/errors'
@@ -90,12 +91,6 @@ function titleCase(value: string): string {
 // `sectionHeadClass` still uppercases elsewhere in the app, which is why this
 // page carries its own recipe rather than editing that one.
 const cardLabelClass = 'text-xs font-semibold tracking-wide text-ink-muted'
-
-const money = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  maximumFractionDigits: 0,
-})
 
 function iso(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0')
@@ -130,23 +125,23 @@ function monthWindows(now: Date): { current: Window; priorSpan: Window; priorFul
   }
 }
 
-function monthName(d: Date, style: 'long' | 'short' = 'long'): string {
-  return d.toLocaleString('en-US', { month: style })
+function monthName(d: Date, style: 'long' | 'short' = 'long', locale = 'en-US'): string {
+  return d.toLocaleString(locale, { month: style })
 }
 
 /** "Jul 1–2" — the span a delta is actually measured against, spelled out so it
  *  is never read as the whole month. */
-function spanLabel(w: Window): string {
+function spanLabel(w: Window, locale = 'en-US'): string {
   const from = new Date(`${w.from}T00:00:00`)
   const to = new Date(`${w.to}T00:00:00`)
-  const month = monthName(from, 'short')
+  const month = monthName(from, 'short', locale)
   return from.getDate() === to.getDate()
     ? `${month} ${from.getDate()}`
     : `${month} ${from.getDate()}–${to.getDate()}`
 }
 
-function fmtHours(value: number): string {
-  return `${value.toLocaleString('en-US', { maximumFractionDigits: 1 })} h`
+function fmtHours(value: number, locale = 'en-US'): string {
+  return `${value.toLocaleString(locale, { maximumFractionDigits: 1 })} h`
 }
 
 function initials(name: string): string {
@@ -282,6 +277,9 @@ function sumWork(rows: EmployeeWork[] | undefined): WorkTotals {
 export default function EmployeesPage() {
   const qc = useQueryClient()
   const { property, selected } = useGlobalProperty()
+  const { locale, fmtCurrency } = usePropertyFormat()
+  const fmtMoney0 = (v: number) => fmtCurrency(v, { decimals: 0 })
+  const fmtHrs = (v: number) => fmtHours(v, locale)
   // include_inactive: the roster and the inactive list are one fetch, split in
   // the client — two queries would show a person twice mid-transition.
   const employees = useQuery({
@@ -351,9 +349,9 @@ export default function EmployeesPage() {
   const totals = sumWork(work.data)
   const priorSpanTotals = sumWork(priorSpanWork.data)
   const priorFullTotals = sumWork(priorFullWork.data)
-  const comparedTo = spanLabel(windows.priorSpan)
-  const priorMonth = monthName(new Date(`${windows.priorFull.from}T00:00:00`))
-  const thisMonth = monthName(now)
+  const comparedTo = spanLabel(windows.priorSpan, locale)
+  const priorMonth = monthName(new Date(`${windows.priorFull.from}T00:00:00`), 'long', locale)
+  const thisMonth = monthName(now, 'long', locale)
   const hourly = roster.filter((e) => e.pay_type === 'hourly').length
   const deptName = (id: number | null): string => {
     if (id === null) return '—'
@@ -415,16 +413,16 @@ export default function EmployeesPage() {
         />
         <KpiTile
           label={`Hours Worked · ${thisMonth}`}
-          value={fmtHours(totals.hours)}
+          value={fmtHrs(totals.hours)}
           delta={
             <Delta
               current={totals.hours}
               prior={priorSpanTotals.hours}
               good="none"
-              format={fmtHours}
+              format={fmtHrs}
             />
           }
-          hint={`vs ${comparedTo} · all ${priorMonth} ${fmtHours(priorFullTotals.hours)}`}
+          hint={`vs ${comparedTo} · all ${priorMonth} ${fmtHrs(priorFullTotals.hours)}`}
           icon={<ClockIcon width={20} height={20} />}
           tone="bg-info-blue-soft text-info-blue"
         />
@@ -435,14 +433,14 @@ export default function EmployeesPage() {
             anybody on the roster. */}
         <KpiTile
           label={`Labor Cost · ${thisMonth}`}
-          value={totals.cost === null ? '—' : money.format(totals.cost)}
+          value={totals.cost === null ? '—' : fmtMoney0(totals.cost)}
           delta={
             totals.cost === null || priorSpanTotals.cost === null ? undefined : (
               <Delta
                 current={totals.cost}
                 prior={priorSpanTotals.cost}
                 good="down"
-                format={(v) => money.format(v)}
+                format={(v) => fmtMoney0(v)}
               />
             )
           }
@@ -450,7 +448,7 @@ export default function EmployeesPage() {
             totals.cost === null
               ? 'Requires payroll access'
               : `vs ${comparedTo} · all ${priorMonth} ${
-                  priorFullTotals.cost === null ? '—' : money.format(priorFullTotals.cost)
+                  priorFullTotals.cost === null ? '—' : fmtMoney0(priorFullTotals.cost)
                 }`
           }
           icon={<BanknoteIcon width={20} height={20} />}
@@ -458,16 +456,16 @@ export default function EmployeesPage() {
         />
         <KpiTile
           label={`Overtime · ${thisMonth}`}
-          value={fmtHours(totals.ot)}
+          value={fmtHrs(totals.ot)}
           delta={
             <Delta
               current={totals.ot}
               prior={priorSpanTotals.ot}
               good="down"
-              format={fmtHours}
+              format={fmtHrs}
             />
           }
-          hint={`${otShare.toFixed(1)}% of hours · all ${priorMonth} ${fmtHours(priorFullTotals.ot)}`}
+          hint={`${otShare.toFixed(1)}% of hours · all ${priorMonth} ${fmtHrs(priorFullTotals.ot)}`}
           icon={totals.ot > 0 ? <AlertIcon width={20} height={20} /> : <TrendUpIcon width={20} height={20} />}
           tone="bg-warn-amber-soft text-warn-amber"
         />
@@ -692,6 +690,7 @@ function RosterTable({
   actions: (e: Employee) => React.ReactNode
   muted?: boolean
 }) {
+  const { locale, fmtCurrency } = usePropertyFormat()
   return (
     <table className="w-full min-w-[54rem] text-sm" aria-label={label}>
       <thead>
@@ -748,7 +747,7 @@ function RosterTable({
                 {w === undefined ? (
                   <span className="text-ink-faint">—</span>
                 ) : (
-                  fmtHours(Number(w.hours))
+                  fmtHours(Number(w.hours), locale)
                 )}
               </td>
               <td className={numCellCls}>
@@ -759,7 +758,9 @@ function RosterTable({
                 {w === undefined || w.est_cost === null ? (
                   <span className="text-ink-faint">—</span>
                 ) : (
-                  <span className="font-medium text-ink">{money.format(Number(w.est_cost))}</span>
+                  <span className="font-medium text-ink">
+                    {fmtCurrency(Number(w.est_cost), { decimals: 0 })}
+                  </span>
                 )}
               </td>
               <td className={`${rowCellCls} text-right`}>
@@ -1366,6 +1367,7 @@ function PayrollSubForm({
   onClose: () => void
 }) {
   const qc = useQueryClient()
+  const { currency } = usePropertyFormat()
   // The pinned recipient key — cached across employees so switching rows does
   // not re-fetch. Substituting it would silently defeat the sealing, so it is
   // served on the authenticated channel and pinned here.
@@ -1518,7 +1520,9 @@ function PayrollSubForm({
                         <select className={controlLargeClass} value={d.allocationType}
                           onChange={(e) => set({ allocationType: e.target.value })}
                           aria-label={`Allocation Type ${i + 1}`}>
-                          <option value="amount">Amount ($)</option>
+                          <option value="amount">
+                            Amount ({currency === 'USD' ? '$' : currency})
+                          </option>
                           <option value="percent">Percent (%)</option>
                         </select>
                       </Field>

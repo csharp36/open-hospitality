@@ -27,6 +27,7 @@ from typing import Literal
 from sqlalchemy.orm import Session
 
 from usali import arap, bridge, crm_pull, inventory, packet, performance, reporting
+from usali.locale_fmt import fmt_money as _locale_fmt_money
 from usali.models import Property, PropertyStatConfig
 
 _ZERO = Decimal("0")
@@ -112,12 +113,14 @@ def _q2(val: Decimal) -> Decimal:
     return val.quantize(_Q2, rounding=ROUND_HALF_UP)
 
 
-def _fmt_money(val: Decimal, *, decimals: int = 2) -> str:
-    if decimals == 0:
-        rounded = val.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
-        return f"-${abs(rounded):,.0f}" if rounded < _ZERO else f"${rounded:,.0f}"
-    rounded = _q2(val)
-    return f"-${abs(rounded):,.2f}" if rounded < _ZERO else f"${rounded:,.2f}"
+def _fmt_money(
+    val: Decimal,
+    *,
+    decimals: int = 2,
+    currency: str = "USD",
+    locale: str = "en-US",
+) -> str:
+    return _locale_fmt_money(val, currency=currency, locale=locale, decimals=decimals)
 
 
 def _fmt_pct(val: Decimal, *, signed: bool = False) -> str:
@@ -131,10 +134,16 @@ def _fmt_ratio_pct(ratio: Decimal) -> str:
     return f"{_q1(ratio * Decimal('100'))}%"
 
 
-def _fmt_kpi_value(metric: str, val: Decimal) -> str:
+def _fmt_kpi_value(
+    metric: str,
+    val: Decimal,
+    *,
+    currency: str = "USD",
+    locale: str = "en-US",
+) -> str:
     if metric == "occupancy":
         return _fmt_ratio_pct(val)
-    return _fmt_money(val)
+    return _fmt_money(val, currency=currency, locale=locale)
 
 
 def _metric_display_name(metric: str) -> str:
@@ -197,9 +206,13 @@ def build_anomaly_radar(
         if note not in disclosure_notes:
             disclosure_notes.append(note)
 
+    prop_currency = prop.currency or "USD"
+    prop_locale = prop.locale or "en-US"
     facts: dict[str, object] = {
         "property_id": property_id,
         "property_name": prop.name,
+        "currency": prop_currency,
+        "locale": prop_locale,
         "as_of_date": as_of_date.isoformat(),
         "window_start": month_start.isoformat(),
         "window_end": as_of_date.isoformat(),
@@ -327,8 +340,8 @@ def build_anomaly_radar(
                     sev = "warning"
                 else:
                     sev = "positive"
-                cur_fmt = _fmt_kpi_value(metric, dow.current)
-                avg_fmt = _fmt_kpi_value(metric, r30.avg)
+                cur_fmt = _fmt_kpi_value(metric, dow.current, currency=prop_currency, locale=prop_locale)
+                avg_fmt = _fmt_kpi_value(metric, r30.avg, currency=prop_currency, locale=prop_locale)
                 kpi_candidates.append(
                     (
                         abs(z_score),
@@ -354,8 +367,8 @@ def build_anomaly_radar(
                 and wow.prior is not None
             ):
                 sev_w: AlertSeverity = "positive" if wow.delta_pct > _ZERO else "warning"
-                cur_fmt = _fmt_kpi_value(metric, wow.current)
-                prior_fmt = _fmt_kpi_value(metric, wow.prior)
+                cur_fmt = _fmt_kpi_value(metric, wow.current, currency=prop_currency, locale=prop_locale)
+                prior_fmt = _fmt_kpi_value(metric, wow.prior, currency=prop_currency, locale=prop_locale)
                 delta_fmt = _fmt_pct(wow.delta_pct, signed=True)
                 kpi_candidates.append(
                     (
@@ -410,8 +423,8 @@ def build_anomaly_radar(
                     ing_s = str(int(line.ingested))
                     sev_r = "warning"
                 else:
-                    comp_s = _fmt_money(line.computed)
-                    ing_s = _fmt_money(line.ingested)
+                    comp_s = _fmt_money(line.computed, currency=prop_currency, locale=prop_locale)
+                    ing_s = _fmt_money(line.ingested, currency=prop_currency, locale=prop_locale)
                     sev_r = (
                         "critical"
                         if metric_name == "room_revenue" and abs(diff) >= Decimal("100")
@@ -806,9 +819,9 @@ def build_anomaly_radar(
     if ar_overdue > _ZERO or ap_overdue > _ZERO or draft_bills > 0:
         parts_ap: list[str] = []
         if ar_overdue > _ZERO:
-            parts_ap.append(f"{_fmt_money(ar_overdue)} overdue AR")
+            parts_ap.append(f"{_fmt_money(ar_overdue, currency=prop_currency, locale=prop_locale)} overdue AR")
         if ap_overdue > _ZERO:
-            parts_ap.append(f"{_fmt_money(ap_overdue)} overdue AP")
+            parts_ap.append(f"{_fmt_money(ap_overdue, currency=prop_currency, locale=prop_locale)} overdue AP")
         if draft_bills > 0:
             parts_ap.append(f"{draft_bills} draft vendor bill(s) awaiting approval")
         alerts.append(
@@ -819,7 +832,7 @@ def build_anomaly_radar(
                 title="Receivables / Payables Follow-Up",
                 detail=f"Open AR/AP items as of {as_of_date.isoformat()}: {', '.join(parts_ap)}.",
                 metric_label=(
-                    _fmt_money(ar_overdue + ap_overdue)
+                    _fmt_money(ar_overdue + ap_overdue, currency=prop_currency, locale=prop_locale)
                     if (ar_overdue + ap_overdue) > _ZERO
                     else f"{draft_bills} draft"
                 ),
@@ -840,7 +853,7 @@ def build_anomaly_radar(
         highlights.append(
             BriefingHighlight(
                 label="MTD Revenue",
-                value=_fmt_money(mtd_rev_value, decimals=0),
+                value=_fmt_money(mtd_rev_value, decimals=0, currency=prop_currency, locale=prop_locale),
                 tone="neutral",
                 sublabel=window_label,
             )
@@ -870,7 +883,7 @@ def build_anomaly_radar(
     if mtd_metrics is not None and mtd_metrics.revpar is not None:
         revpar_wow = trend_data.wow["revpar"].delta_pct if trend_data is not None else None
         adr_sub = (
-            f"ADR {_fmt_money(mtd_metrics.adr)}"
+            f"ADR {_fmt_money(mtd_metrics.adr, currency=prop_currency, locale=prop_locale)}"
             if mtd_metrics.adr is not None
             else (
                 f"{_fmt_pct(revpar_wow, signed=True)} WoW"
@@ -886,7 +899,7 @@ def build_anomaly_radar(
         highlights.append(
             BriefingHighlight(
                 label="RevPAR",
-                value=_fmt_money(mtd_metrics.revpar),
+                value=_fmt_money(mtd_metrics.revpar, currency=prop_currency, locale=prop_locale),
                 tone=rp_tone,
                 sublabel=adr_sub,
             )
@@ -909,7 +922,7 @@ def build_anomaly_radar(
         )
     elif mtd_prof is not None and mtd_prof.gop_margin is not None and not mtd_prof.gop_suppressed:
         goppar_sub = (
-            f"GOPPAR {_fmt_money(mtd_prof.goppar)}"
+            f"GOPPAR {_fmt_money(mtd_prof.goppar, currency=prop_currency, locale=prop_locale)}"
             if mtd_prof.goppar is not None
             else window_label
         )

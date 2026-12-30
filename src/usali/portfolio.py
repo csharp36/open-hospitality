@@ -138,6 +138,14 @@ def portfolio_rollup(
 
     ordered_ids = [pid for pid in selected_ids if pid in props_by_id]
 
+    distinct_currencies = {
+        (props_by_id[pid].currency or "USD").upper() for pid in ordered_ids
+    }
+    currencies_aligned = len(distinct_currencies) <= 1
+    shared_currency: str | None = (
+        next(iter(distinct_currencies)) if len(distinct_currencies) == 1 else None
+    )
+
     cals: dict[str, FiscalCalendar | None] = {
         pid: session.get(FiscalCalendar, pid) for pid in ordered_ids
     }
@@ -228,6 +236,8 @@ def portfolio_rollup(
                         "property_id": pid,
                         "property_name": prop.name,
                         "pms_source": prop.pms_source,
+                        "currency": prop.currency,
+                        "locale": prop.locale,
                         "fiscal_calendar": _calendar_label(cal),
                         "window_start": None,
                         "window_end": None,
@@ -339,6 +349,8 @@ def portfolio_rollup(
                 "property_id": pid,
                 "property_name": prop.name,
                 "pms_source": prop.pms_source,
+                "currency": prop.currency,
+                "locale": prop.locale,
                 "fiscal_calendar": _calendar_label(cal),
                 "window_start": p_start.isoformat(),
                 "window_end": p_end.isoformat(),
@@ -469,6 +481,8 @@ def portfolio_rollup(
         "to_date": to_date.isoformat() if to_date is not None else None,
         "property_count": len(ordered_ids),
         "included_stats_count": stats_included_count,
+        "currencies_aligned": currencies_aligned,
+        "currency": shared_currency,
         "fiscal_calendars_aligned": fiscal_calendars_aligned,
         "calendar_warnings": calendar_warnings,
         "kpis": {

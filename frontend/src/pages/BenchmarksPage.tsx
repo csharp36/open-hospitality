@@ -26,6 +26,8 @@ import {
 } from '../components/ui'
 import { errorMessage } from '../lib/errors'
 import { useGlobalProperty } from '../lib/propertyContext'
+import { usePropertyFormat } from '../lib/usePropertyFormat'
+import { fmtDate } from '../lib/format'
 import { hasRole } from '../lib/roles'
 
 // --- formatting helpers ------------------------------------------------------
@@ -55,31 +57,24 @@ function propertyDisplayName(p: PropertyInfo | undefined): string | null {
     .replace(/(^|[\s(/-])[a-z]/g, (m) => m.toUpperCase())
 }
 
-function formatShortDate(iso: string | null | undefined): string {
+function formatShortDate(iso: string | null | undefined, locale = 'en-US'): string {
   if (!iso) return '—'
-  const d = new Date(`${iso}T00:00:00Z`)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: 'UTC',
-  })
+  return fmtDate(iso, locale)
 }
 
-function formatCompactDate(iso: string): string {
+function formatCompactDate(iso: string, locale = 'en-US'): string {
   const d = new Date(`${iso}T00:00:00Z`)
   if (Number.isNaN(d.getTime())) return iso.slice(5)
-  return d.toLocaleDateString('en-US', {
+  return d.toLocaleDateString(locale, {
     month: 'short',
     day: 'numeric',
     timeZone: 'UTC',
   })
 }
 
-function makeCurrencyFormatter(currency: string): Intl.NumberFormat {
+function makeCurrencyFormatter(currency: string, locale = 'en-US'): Intl.NumberFormat {
   try {
-    return new Intl.NumberFormat('en-US', {
+    return new Intl.NumberFormat(locale, {
       style: 'currency',
       currency: currency || 'USD',
       minimumFractionDigits: 2,
@@ -343,14 +338,15 @@ function IndexTrendChart({
   weeklyTrend: StrWeeklyTrendPoint[]
   dailySeries: StrDailyPoint[]
 }) {
+  const { locale } = usePropertyFormat()
   const [activeIdx, setActiveIdx] = useState<number | null>(null)
 
   const points: ChartPoint[] = useMemo(() => {
     if (mode === 'weekly') {
       return weeklyTrend.map((w) => ({
         key: w.week_end,
-        label: formatCompactDate(w.week_end),
-        detailLabel: `Wk ${formatCompactDate(w.week_start)} – ${formatShortDate(w.week_end)}`,
+        label: formatCompactDate(w.week_end, locale),
+        detailLabel: `Wk ${formatCompactDate(w.week_start, locale)} – ${formatShortDate(w.week_end, locale)}`,
         mpi: parseNumeric(w.mpi),
         ari: parseNumeric(w.ari),
         rgi: parseNumeric(w.rgi),
@@ -362,13 +358,13 @@ function IndexTrendChart({
     }
     return dailySeries.map((d) => ({
       key: d.business_date,
-      label: formatCompactDate(d.business_date),
-      detailLabel: formatShortDate(d.business_date),
+      label: formatCompactDate(d.business_date, locale),
+      detailLabel: formatShortDate(d.business_date, locale),
       mpi: parseNumeric(d.mpi),
       ari: parseNumeric(d.ari),
       rgi: parseNumeric(d.rgi),
     }))
-  }, [mode, weeklyTrend, dailySeries])
+  }, [mode, weeklyTrend, dailySeries, locale])
 
   const W = 680
   const H = 240
@@ -1073,6 +1069,7 @@ function ReconciliationCard({
 export default function BenchmarksPage() {
   const queryClient = useQueryClient()
   const { property, selected } = useGlobalProperty()
+  const { currency: propCurrency, locale } = usePropertyFormat()
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const meQuery = useQuery({ queryKey: ['me'], queryFn: getMe })
@@ -1107,7 +1104,7 @@ export default function BenchmarksPage() {
       setUploadNotice({
         tone: 'ok',
         message: res.duplicate
-          ? `Weekly STAR report ending ${formatShortDate(res.week_end)} was already ingested (duplicate skipped).`
+          ? `Weekly STAR report ending ${formatShortDate(res.week_end, locale)} was already ingested (duplicate skipped).`
           : `Uploaded Weekly STAR report (${res.week_start} – ${res.week_end}, ${res.row_count} benchmark facts).`,
       })
       void queryClient.invalidateQueries({ queryKey: ['str-benchmarks'] })
@@ -1134,8 +1131,8 @@ export default function BenchmarksPage() {
 
   const data = benchmarksQuery.data
   const currencyFormatter = useMemo(
-    () => makeCurrencyFormatter(data?.currency ?? 'USD'),
-    [data?.currency],
+    () => makeCurrencyFormatter(data?.currency ?? propCurrency, locale),
+    [data?.currency, propCurrency, locale],
   )
 
   const displayName = propertyDisplayName(selected)
@@ -1213,7 +1210,7 @@ export default function BenchmarksPage() {
               >
                 {data.available_weeks.map((wk) => (
                   <option key={wk.run_id} value={wk.week_end}>
-                    Wk end {formatShortDate(wk.week_end)} ({wk.week_start} – {wk.week_end})
+                    Wk end {formatShortDate(wk.week_end, locale)} ({wk.week_start} – {wk.week_end})
                   </option>
                 ))}
               </select>

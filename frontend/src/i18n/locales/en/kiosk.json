@@ -1,0 +1,64 @@
+{
+  "punches": {
+    "clock_in": {
+      "label": "Clock In",
+      "done": "Clocked in"
+    },
+    "lunch_start": {
+      "label": "Start Lunch",
+      "done": "Lunch started"
+    },
+    "lunch_end": {
+      "label": "End Lunch",
+      "done": "Lunch ended"
+    },
+    "clock_out": {
+      "label": "Clock Out",
+      "done": "Clocked out"
+    }
+  },
+  "state": {
+    "in": "On the clock",
+    "on_break": "On lunch",
+    "out": "Not clocked in",
+    "checking": "Checking …"
+  },
+  "onTheClockCount": "{{count}} on the clock",
+  "miss": {
+    "no_match": "No match found — search your name to clock in.",
+    "no_face": "No face detected — try again, or search your name.",
+    "error": "Face matching is unavailable — search your name to clock in."
+  },
+  "enroll": {
+    "locationName": "Location name",
+    "locationPlaceholder": "Holiday Inn Express",
+    "deviceToken": "Device token",
+    "submit": "Enroll this kiosk",
+    "cancel": "Cancel",
+    "thisLocation": "This location"
+  },
+  "whereWorking": "Where are you working today?",
+  "addLocation": "Add a location",
+  "switchLocation": "Switch location",
+  "switchToDark": "Switch to dark",
+  "switchToLight": "Switch to light",
+  "loadingRoster": "Loading roster …",
+  "noOneAssigned": "Nobody is assigned to this property yet.",
+  "cameraPrompt": "Step up to the camera and tap — we'll find your timecard.",
+  "tapToPunch": "Tap to clock in or out",
+  "looking": "Looking …",
+  "searchNameLabel": "Search your name",
+  "searchNamePlaceholder": "Type at least 3 letters of your name",
+  "noOneFound": "No one found — check the spelling.",
+  "tryAgain": "Try again",
+  "backToCamera": "Back to camera",
+  "greeting": "Hi {{name}}",
+  "nothingToPunch": "Nothing to punch right now — see a manager.",
+  "myWeek": "My week",
+  "notMe": "Not me",
+  "cancel": "Cancel",
+  "back": "Back",
+  "loadingWeek": "Loading week …",
+  "noPublishedSchedule": "No published schedule yet",
+  "weekOf": "{{name}} — week of {{weekStart}}"
+}

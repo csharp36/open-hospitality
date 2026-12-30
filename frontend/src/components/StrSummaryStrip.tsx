@@ -2,18 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 
 import { getStrBenchmarks } from '../api/client'
-
-function formatWeekEnd(iso: string | null): string {
-  if (!iso) return ''
-  const d = new Date(`${iso}T00:00:00Z`)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleDateString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    timeZone: 'UTC',
-  })
-}
+import { usePropertyFormat } from '../lib/usePropertyFormat'
 
 function formatIndex(value: string | null | undefined): string {
   if (value === null || value === undefined) return '—'
@@ -56,6 +45,7 @@ export default function StrSummaryStrip({
 }: {
   propertyId: string | null | undefined
 }) {
+  const { fmtDate } = usePropertyFormat()
   const query = useQuery({
     queryKey: ['str-benchmarks', propertyId, 'latest'],
     queryFn: () => getStrBenchmarks(propertyId!),
@@ -69,7 +59,7 @@ export default function StrSummaryStrip({
   }
 
   const data = query.data
-  const weekEndLabel = formatWeekEnd(data.selected_week_end)
+  const weekEndLabel = data.selected_week_end ? fmtDate(data.selected_week_end) : ''
   const mpi = data.weekly.occupancy?.index_value
   const ari = data.weekly.adr?.index_value
   const rgi = data.weekly.revpar?.index_value

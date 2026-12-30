@@ -22,6 +22,7 @@ import {
 } from 'react'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
 
 import { currentTheme, toggleTheme, type Theme } from './lib/theme'
 import { GlobalPropertyProvider } from './lib/GlobalPropertyProvider'
@@ -135,7 +136,7 @@ function BenchmarkIcon(props: SVGProps<SVGSVGElement>) {
 // showing someone a coming-soon entry for work their role will never do is a
 // promise the product cannot keep.
 type NavItem = {
-  label: string
+  labelKey: string
   icon: IconComponent
   to?: string
   exact?: boolean
@@ -144,7 +145,7 @@ type NavItem = {
 }
 
 type NavSection = {
-  label: string | null
+  labelKey: string | null
   items: NavItem[]
 }
 
@@ -156,61 +157,61 @@ const isOrgAdmin = (me: Me | undefined) => hasRole(me, 'org_admin')
 
 const SECTIONS: NavSection[] = [
   {
-    label: 'Executive',
+    labelKey: 'sections.executive',
     items: [
-      { to: '/dashboard', label: 'Dashboard', icon: GaugeIcon },
-      { to: '/portfolio', label: 'Portfolio', icon: BuildingIcon },
-      { to: '/performance', label: 'Performance', icon: TrendUpIcon },
-      { to: '/benchmarks', label: 'STR Benchmarks', icon: BenchmarkIcon },
-      { to: '/bridge', label: 'GOP Bridge & DSCR', icon: LayersIcon },
+      { to: '/dashboard', labelKey: 'items.dashboard', icon: GaugeIcon },
+      { to: '/portfolio', labelKey: 'items.portfolio', icon: BuildingIcon },
+      { to: '/performance', labelKey: 'items.performance', icon: TrendUpIcon },
+      { to: '/benchmarks', labelKey: 'items.benchmarks', icon: BenchmarkIcon },
+      { to: '/bridge', labelKey: 'items.bridge', icon: LayersIcon },
     ],
   },
   {
-    label: 'Financials',
+    labelKey: 'sections.financials',
     items: [
-      { to: '/sos', label: 'SOS', icon: StatementIcon, exact: true },
-      { to: '/budgets', label: 'Budgets', icon: TargetIcon },
-      { to: '/reports', label: 'Reports', icon: ReportsIcon },
-      { to: '/gl', label: 'General Ledger', icon: BankIcon },
-      { to: '/arap', label: 'AR / AP', icon: WalletIcon },
-      { to: '/bank', label: 'Bank Reconciliation', icon: BanknoteIcon },
+      { to: '/sos', labelKey: 'items.sos', icon: StatementIcon, exact: true },
+      { to: '/budgets', labelKey: 'items.budgets', icon: TargetIcon },
+      { to: '/reports', labelKey: 'items.reports', icon: ReportsIcon },
+      { to: '/gl', labelKey: 'items.gl', icon: BankIcon },
+      { to: '/arap', labelKey: 'items.arap', icon: WalletIcon },
+      { to: '/bank', labelKey: 'items.bank', icon: BanknoteIcon },
     ],
   },
   {
-    label: 'Operations & Labor',
+    labelKey: 'sections.operationsLabor',
     items: [
-      { to: '/payroll-dashboard', label: 'Payroll Dashboard', icon: GridIcon },
+      { to: '/payroll-dashboard', labelKey: 'items.payrollDashboard', icon: GridIcon },
       // The schedule page IS the weekly schedule — one entry, not a live route
       // beside a placeholder promising the same thing.
-      { to: '/schedule', label: 'Weekly Schedule', icon: CalendarIcon, show: isScheduler },
-      { to: '/timecards', label: 'Timecards', icon: ClockIcon, show: isScheduler },
-      { to: '/employees', label: 'Employees', icon: PeopleIcon, show: isScheduler },
-      { to: '/payroll', label: 'Pay runs', icon: BanknoteIcon, show: isPayroll },
+      { to: '/schedule', labelKey: 'items.schedule', icon: CalendarIcon, show: isScheduler },
+      { to: '/timecards', labelKey: 'items.timecards', icon: ClockIcon, show: isScheduler },
+      { to: '/employees', labelKey: 'items.employees', icon: PeopleIcon, show: isScheduler },
+      { to: '/payroll', labelKey: 'items.payRuns', icon: BanknoteIcon, show: isPayroll },
       // Payroll-gated even though it is only a placeholder: a nav entry is a
       // promise about what this account can do, and a GM will never be the one
       // setting compensation.
-      { label: 'Payroll & Compensation', icon: WalletIcon, soon: true, show: isPayroll },
-      { to: '/night-audit', label: 'Night Audit', icon: MoonIcon, show: isScheduler },
-      { to: '/daily-reports', label: 'Daily Reports', icon: FileIcon },
-      { to: '/upload', label: 'Upload', icon: UploadIcon },
+      { labelKey: 'items.payrollCompensation', icon: WalletIcon, soon: true, show: isPayroll },
+      { to: '/night-audit', labelKey: 'items.nightAudit', icon: MoonIcon, show: isScheduler },
+      { to: '/daily-reports', labelKey: 'items.dailyReports', icon: FileIcon },
+      { to: '/upload', labelKey: 'items.upload', icon: UploadIcon },
     ],
   },
   {
-    label: 'Workspace & Feeds',
+    labelKey: 'sections.workspaceFeeds',
     items: [
-      { to: SETUP_PATH, label: 'Setup', icon: ChecklistIcon },
-      { to: INBOX_PATH, label: 'Inbox', icon: InboxIcon, show: isOrgAdmin },
-      { to: '/coverage', label: 'Coverage', icon: CoverageIcon },
-      { to: '/qbo', label: 'QBO', icon: SyncIcon },
-      { to: '/integrations', label: 'Integrations', icon: SyncIcon, show: isOrgAdmin },
-      { to: '/billing', label: 'Billing', icon: WalletIcon, show: isOrgAdmin },
-      { to: '/notifications', label: 'Notifications', icon: BellIcon },
-      { to: '/property-config', label: 'Property config', icon: FileIcon, show: isScheduler },
-      { to: '/kiosk', label: 'Kiosk', icon: KioskIcon },
-      { to: '/kiosk-devices', label: 'Kiosks', icon: KioskIcon, show: isScheduler },
+      { to: SETUP_PATH, labelKey: 'items.setup', icon: ChecklistIcon },
+      { to: INBOX_PATH, labelKey: 'items.inbox', icon: InboxIcon, show: isOrgAdmin },
+      { to: '/coverage', labelKey: 'items.coverage', icon: CoverageIcon },
+      { to: '/qbo', labelKey: 'items.qbo', icon: SyncIcon },
+      { to: '/integrations', labelKey: 'items.integrations', icon: SyncIcon, show: isOrgAdmin },
+      { to: '/billing', labelKey: 'items.billing', icon: WalletIcon, show: isOrgAdmin },
+      { to: '/notifications', labelKey: 'items.notifications', icon: BellIcon },
+      { to: '/property-config', labelKey: 'items.propertyConfig', icon: FileIcon, show: isScheduler },
+      { to: '/kiosk', labelKey: 'items.kiosk', icon: KioskIcon },
+      { to: '/kiosk-devices', labelKey: 'items.kiosks', icon: KioskIcon, show: isScheduler },
       {
         to: '/support',
-        label: 'Support access',
+        labelKey: 'items.support',
         icon: CoverageIcon,
         show: (me) => hasRole(me, 'org_admin', 'platform_support'),
       },
@@ -325,6 +326,7 @@ function SidebarContent({
   collapsed?: boolean
   onToggleCollapse?: () => void
 }) {
+  const { t } = useTranslation('nav')
   const roleLabel = primaryRoleLabel(me)
   const initials = (username ?? '?').slice(0, 2).toUpperCase()
   // The mobile drawer mounts a second copy of this component while it is open;
@@ -389,9 +391,9 @@ function SidebarContent({
         {onToggleCollapse !== undefined && (
           <button
             type="button"
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={collapsed ? t('expandSidebar') : t('collapseSidebar')}
             aria-expanded={!collapsed}
-            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={collapsed ? t('expandSidebar') : t('collapseSidebar')}
             onClick={onToggleCollapse}
             className="rounded-lg p-1.5 text-ink-faint hover:bg-surface-sunken hover:text-ink"
           >
@@ -404,9 +406,10 @@ function SidebarContent({
         {SECTIONS.map((section, si) => {
           const visible = section.items.filter((e) => e.show === undefined || e.show(me))
           if (visible.length === 0) return null
+          const sectionLabel = section.labelKey !== null ? t(section.labelKey) : null
           return (
-            <div key={section.label ?? `sec-${si}`}>
-              {section.label !== null &&
+            <div key={section.labelKey ?? `sec-${si}`}>
+              {sectionLabel !== null &&
                 (collapsed ? (
                   <div aria-hidden="true" className="mx-1 my-3 border-t border-line" />
                 ) : (
@@ -415,28 +418,29 @@ function SidebarContent({
                       aria-hidden="true"
                       className="inline-block size-1.5 rounded-full bg-accent/70"
                     />
-                    {section.label}
+                    {sectionLabel}
                     <span aria-hidden="true" className="h-px flex-1 bg-line" />
                   </p>
                 ))}
               <div className="flex flex-col gap-0.5">
                 {visible.map((e) => {
                   const IconGlyph = e.icon
+                  const itemLabel = t(e.labelKey)
                   if (e.soon === true || e.to === undefined) {
                     return (
                       <span
-                        key={e.label}
+                        key={e.labelKey}
                         aria-disabled="true"
-                        title={collapsed ? `${e.label} (soon)` : undefined}
+                        title={collapsed ? `${itemLabel} (soon)` : undefined}
                         className={`${itemBase} cursor-default text-ink-faint`}
                       >
                         <span className={chipBase}>
                           <IconGlyph className="shrink-0" />
                         </span>
-                        <span className={labelClass}>{e.label}</span>
+                        <span className={labelClass}>{itemLabel}</span>
                         {!collapsed && (
                           <span className="rounded-full bg-surface-sunken px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide">
-                            Soon
+                            {t('soon')}
                           </span>
                         )}
                       </span>
@@ -445,9 +449,9 @@ function SidebarContent({
                   const isSetup = e.to === SETUP_PATH
                   const isInbox = e.to === INBOX_PATH
                   const ariaLabel = isSetup
-                    ? setupLinkName(e.label, badge)
+                    ? setupLinkName(itemLabel, badge)
                     : isInbox
-                      ? inboxLinkName(e.label, inboxAttentionCount)
+                      ? inboxLinkName(itemLabel, inboxAttentionCount)
                       : undefined
                   return (
                     <Link
@@ -457,13 +461,13 @@ function SidebarContent({
                       activeProps={navLinkActive}
                       activeOptions={e.exact === true ? { exact: true } : undefined}
                       onClick={onNavigate}
-                      title={collapsed ? e.label : undefined}
+                      title={collapsed ? itemLabel : undefined}
                       aria-label={ariaLabel}
                     >
                       <span className={`${chipBase} group-hover:text-accent`}>
                         <IconGlyph className="shrink-0" />
                       </span>
-                      <span className={labelClass}>{e.label}</span>
+                      <span className={labelClass}>{itemLabel}</span>
                       {/* Deliberately NOT inside `labelClass`: collapsed, the
                           count is the only thing still pointing at setup. */}
                       {isSetup && badge !== null && (
@@ -500,9 +504,9 @@ function SidebarContent({
           </span>
           <button
             type="button"
-            aria-label="Toggle dark mode"
+            aria-label={t('toggleDarkMode')}
             aria-pressed={theme === 'dark'}
-            title="Toggle dark mode"
+            title={t('toggleDarkMode')}
             onClick={onToggleTheme}
             className="rounded-full px-1.5 py-0.5 text-base leading-none text-ink-muted hover:bg-surface-sunken hover:text-ink"
           >
@@ -513,21 +517,21 @@ function SidebarContent({
           href={ACCOUNT_SECURITY_URL}
           target="_blank"
           rel="noopener noreferrer"
-          title={collapsed ? 'Passkeys & Security' : undefined}
+          title={collapsed ? t('passkeysSecurity') : undefined}
           className={`${navLink} mt-1 justify-center`}
         >
           <CoverageIcon className="shrink-0" />
-          <span className={collapsed ? 'sr-only' : ''}>Passkeys &amp; Security</span>
+          <span className={collapsed ? 'sr-only' : ''}>{t('passkeysSecurity')}</span>
         </a>
         <button
           type="button"
           onClick={onLogout}
-          aria-label="Sign out"
-          title="Sign out"
+          aria-label={t('signOut')}
+          title={t('signOut')}
           className={`${navLink} mt-1 justify-center`}
         >
           <LogoutIcon className="shrink-0" />
-          <span className={collapsed ? 'sr-only' : ''}>Sign out</span>
+          <span className={collapsed ? 'sr-only' : ''}>{t('signOut')}</span>
         </button>
         <BuildStamp collapsed={collapsed} />
       </div>
@@ -695,6 +699,7 @@ function AskDrawerHost({ quickJumpRoutes }: { quickJumpRoutes: QuickJumpRoute[] 
 }
 
 export default function Layout() {
+  const { t } = useTranslation('nav')
   const [theme, setTheme] = useState<Theme>(currentTheme)
   const [menuOpen, setMenuOpen] = useState(false)
   const [collapsed, setCollapsed] = useState<boolean>(
@@ -707,15 +712,15 @@ export default function Layout() {
   const quickJumpRoutes: QuickJumpRoute[] = useMemo(() => {
     const out: QuickJumpRoute[] = []
     for (const sec of SECTIONS) {
-      const sectionName = sec.label ?? 'Navigation'
+      const sectionName = sec.labelKey !== null ? t(sec.labelKey) : 'Navigation'
       for (const item of sec.items) {
         if (item.soon === true || item.to === undefined) continue
         if (item.show !== undefined && !item.show(me.data)) continue
-        out.push({ label: item.label, to: item.to, section: sectionName })
+        out.push({ label: t(item.labelKey), to: item.to, section: sectionName })
       }
     }
     return out
-  }, [me.data])
+  }, [me.data, t])
 
   function handleToggleCollapse() {
     setCollapsed((prev) => {

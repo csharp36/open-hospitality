@@ -32,6 +32,7 @@ export default function PropertyConfigPage() {
   const [addOpen, setAddOpen] = useState(false)
   const [createdBanner, setCreatedBanner] = useState<{ property_id: string; name: string } | null>(null)
   const [pmsSavedFor, setPmsSavedFor] = useState<string | null>(null)
+  const [regionSavedFor, setRegionSavedFor] = useState<string | null>(null)
 
   const me = useQuery({ queryKey: ['me'], queryFn: getMe })
   const canAddProperty = hasRole(me.data, 'org_admin')
@@ -116,6 +117,24 @@ export default function PropertyConfigPage() {
               void qc.invalidateQueries({ queryKey: ['properties'] })
             }}
           />
+          <RegionAndCurrencySection
+            key={`${property}:region:${config.data.country_code ?? ''}:${config.data.currency ?? ''}:${config.data.locale ?? ''}:${config.data.timezone ?? ''}`}
+            propertyId={property}
+            countryCode={config.data.country_code ?? selected?.country_code ?? 'US'}
+            currency={config.data.currency ?? selected?.currency ?? 'USD'}
+            locale={config.data.locale ?? selected?.locale ?? 'en-US'}
+            timezone={config.data.timezone ?? selected?.timezone ?? 'America/Los_Angeles'}
+            canEdit={canAddProperty}
+            saved={regionSavedFor === property}
+            onEdit={() => {
+              if (regionSavedFor !== null) setRegionSavedFor(null)
+            }}
+            onSaved={() => {
+              setRegionSavedFor(property)
+              void qc.invalidateQueries({ queryKey: ['property-config', property] })
+              void qc.invalidateQueries({ queryKey: ['properties'] })
+            }}
+          />
           <InventorySection
             propertyId={property}
             propertyLabel={selected?.property_id}
@@ -161,6 +180,10 @@ export default function PropertyConfigPage() {
                   first_date: null,
                   last_date: null,
                   name: created.name,
+                  ...(created.country_code !== undefined ? { country_code: created.country_code } : {}),
+                  ...(created.currency !== undefined ? { currency: created.currency } : {}),
+                  ...(created.locale !== undefined ? { locale: created.locale } : {}),
+                  ...(created.timezone !== undefined ? { timezone: created.timezone } : {}),
                 },
               ].sort((a, b) => a.property_id.localeCompare(b.property_id))
             })
@@ -173,6 +196,56 @@ export default function PropertyConfigPage() {
       )}
     </div>
   )
+}
+
+// --- Regional presets --------------------------------------------------------
+
+type RegionPresetKey =
+  | 'US'
+  | 'CA-EN'
+  | 'CA-QC'
+  | 'GB'
+  | 'IE'
+  | 'AU'
+  | 'NZ'
+  | 'DE'
+  | 'AE'
+  | 'IN'
+
+interface RegionPreset {
+  key: RegionPresetKey
+  label: string
+  country_code: string
+  currency: string
+  locale: string
+  timezone: string
+}
+
+const REGION_PRESETS: readonly RegionPreset[] = [
+  { key: 'US', label: 'United States (USD · en-US)', country_code: 'US', currency: 'USD', locale: 'en-US', timezone: 'America/Los_Angeles' },
+  { key: 'CA-EN', label: 'Canada — English (CAD · en-CA)', country_code: 'CA', currency: 'CAD', locale: 'en-CA', timezone: 'America/Toronto' },
+  { key: 'CA-QC', label: 'Canada — Quebec (CAD · fr-CA)', country_code: 'CA', currency: 'CAD', locale: 'fr-CA', timezone: 'America/Toronto' },
+  { key: 'GB', label: 'United Kingdom (GBP · en-GB)', country_code: 'GB', currency: 'GBP', locale: 'en-GB', timezone: 'Europe/London' },
+  { key: 'IE', label: 'Ireland (EUR · en-IE)', country_code: 'IE', currency: 'EUR', locale: 'en-IE', timezone: 'Europe/Dublin' },
+  { key: 'AU', label: 'Australia (AUD · en-AU)', country_code: 'AU', currency: 'AUD', locale: 'en-AU', timezone: 'Australia/Sydney' },
+  { key: 'NZ', label: 'New Zealand (NZD · en-NZ)', country_code: 'NZ', currency: 'NZD', locale: 'en-NZ', timezone: 'Pacific/Auckland' },
+  { key: 'DE', label: 'Germany (EUR · de-DE)', country_code: 'DE', currency: 'EUR', locale: 'de-DE', timezone: 'Europe/Berlin' },
+  { key: 'AE', label: 'UAE (AED · en-AE)', country_code: 'AE', currency: 'AED', locale: 'en-AE', timezone: 'Asia/Dubai' },
+  { key: 'IN', label: 'India (INR · en-IN)', country_code: 'IN', currency: 'INR', locale: 'en-IN', timezone: 'Asia/Kolkata' },
+]
+
+function matchRegionPreset(
+  countryCode: string,
+  currency: string,
+  locale: string,
+): RegionPresetKey | '' {
+  const found = REGION_PRESETS.find(
+    (p) =>
+      p.country_code === countryCode.toUpperCase() &&
+      p.currency === currency.toUpperCase() &&
+      p.locale === locale,
+  )
+  return found?.key ?? ''
 }
 
 // --- Add property modal ------------------------------------------------------
@@ -189,6 +262,7 @@ function AddPropertyModal({
   const [propertyId, setPropertyId] = useState('')
   const [name, setName] = useState('')
   const [pmsSource, setPmsSource] = useState<string>('OPERA')
+  const [regionPreset, setRegionPreset] = useState<RegionPresetKey>('US')
   const [wageJurisdiction, setWageJurisdiction] = useState('US-FEDERAL')
   const [totalRooms, setTotalRooms] = useState('')
   const [calendarType, setCalendarType] = useState<'' | 'calendar_month' | '4-4-5'>('')
@@ -201,6 +275,16 @@ function AddPropertyModal({
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    const preset = REGION_PRESETS.find((p) => p.key === regionPreset)
+    const regionFields =
+      preset && regionPreset !== 'US'
+        ? {
+            country_code: preset.country_code,
+            currency: preset.currency,
+            locale: preset.locale,
+            timezone: preset.timezone,
+          }
+        : {}
     const payload: CreatePropertyRequest = {
       property_id: propertyId.trim().toUpperCase(),
       name: name.trim(),
@@ -209,6 +293,7 @@ function AddPropertyModal({
       total_rooms: totalRooms.trim() === '' ? null : Number(totalRooms),
       calendar_type: calendarType === '' ? null : calendarType,
       ...(calendarType !== '' ? { fiscal_year_start_month: fyStartMonth } : {}),
+      ...regionFields,
     }
     create.mutate(payload)
   }
@@ -270,6 +355,22 @@ function AddPropertyModal({
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
+        </label>
+
+        <label className="flex flex-col gap-1 text-sm" htmlFor="add-property-region">
+          <span className="text-xs font-medium text-ink-muted">Region &amp; currency</span>
+          <select
+            id="add-property-region"
+            className={controlLargeClass}
+            value={regionPreset}
+            onChange={(e) => setRegionPreset(e.target.value as RegionPresetKey)}
+          >
+            {REGION_PRESETS.map((preset) => (
+              <option key={preset.key} value={preset.key}>
+                {preset.label}
+              </option>
+            ))}
+          </select>
         </label>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -584,6 +685,208 @@ function PmsAndDetectionSection({
             {saved && (
               <span role="status" className="text-sm font-medium text-ok-green">
                 Saved PMS &amp; detection aliases.
+              </span>
+            )}
+          </div>
+
+          {save.isError && (
+            <p
+              role="alert"
+              className="rounded-control bg-danger-red-soft px-3 py-2 text-sm text-danger-red"
+            >
+              {errorMessage(save.error)}
+            </p>
+          )}
+        </form>
+      )}
+    </Card>
+  )
+}
+
+// --- Region & currency -------------------------------------------------------
+
+function RegionAndCurrencySection({
+  propertyId,
+  countryCode,
+  currency,
+  locale,
+  timezone,
+  canEdit,
+  saved,
+  onEdit,
+  onSaved,
+}: {
+  propertyId: string
+  countryCode: string
+  currency: string
+  locale: string
+  timezone: string
+  canEdit: boolean
+  saved: boolean
+  onEdit: () => void
+  onSaved: () => void
+}) {
+  const [draftCountry, setDraftCountry] = useState(countryCode)
+  const [draftCurrency, setDraftCurrency] = useState(currency)
+  const [draftLocale, setDraftLocale] = useState(locale)
+  const [draftTimezone, setDraftTimezone] = useState(timezone)
+
+  const selectedPreset = matchRegionPreset(draftCountry, draftCurrency, draftLocale)
+
+  const save = useMutation({
+    mutationFn: (body: UpdatePropertyRequest) => updateProperty(propertyId, body),
+    onMutate: () => onEdit(),
+    onSuccess: () => onSaved(),
+  })
+
+  function handlePresetChange(key: string) {
+    const preset = REGION_PRESETS.find((p) => p.key === key)
+    if (!preset) return
+    setDraftCountry(preset.country_code)
+    setDraftCurrency(preset.currency)
+    setDraftLocale(preset.locale)
+    setDraftTimezone(preset.timezone)
+    onEdit()
+  }
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    save.mutate({
+      country_code: draftCountry.trim().toUpperCase(),
+      currency: draftCurrency.trim().toUpperCase(),
+      locale: draftLocale.trim(),
+      timezone: draftTimezone.trim(),
+    })
+  }
+
+  return (
+    <Card role="region" aria-label="Region and currency">
+      <h2 className="mb-3 text-sm font-semibold text-ink">Region &amp; currency</h2>
+
+      {!canEdit ? (
+        <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+          <div>
+            <dt className="text-xs font-medium text-ink-muted">Country</dt>
+            <dd className="mt-1">
+              <Badge tone="neutral">{countryCode}</Badge>
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-ink-muted">Currency</dt>
+            <dd className="mt-1">
+              <Badge tone="neutral">{currency}</Badge>
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-ink-muted">Locale</dt>
+            <dd className="mt-1 font-mono text-xs text-ink">{locale}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-ink-muted">Timezone</dt>
+            <dd className="mt-1 font-mono text-xs text-ink">{timezone}</dd>
+          </div>
+        </dl>
+      ) : (
+        <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
+          <label className="flex flex-col gap-1 text-sm" htmlFor="property-region-preset">
+            <span className="text-xs font-medium text-ink-muted">Country preset</span>
+            <select
+              id="property-region-preset"
+              className={`${controlClass} max-w-sm`}
+              value={selectedPreset}
+              onChange={(e) => handlePresetChange(e.target.value)}
+            >
+              <option value="">Custom</option>
+              {REGION_PRESETS.map((preset) => (
+                <option key={preset.key} value={preset.key}>
+                  {preset.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="flex flex-col gap-1 text-sm" htmlFor="property-country-code">
+              <span className="text-xs font-medium text-ink-muted">Country code</span>
+              <input
+                id="property-country-code"
+                type="text"
+                required
+                minLength={2}
+                maxLength={2}
+                pattern="[A-Za-z]{2}"
+                className={`${controlClass} uppercase`}
+                value={draftCountry}
+                onChange={(e) => {
+                  setDraftCountry(e.target.value.toUpperCase())
+                  onEdit()
+                }}
+              />
+            </label>
+
+            <label className="flex flex-col gap-1 text-sm" htmlFor="property-currency">
+              <span className="text-xs font-medium text-ink-muted">Currency</span>
+              <input
+                id="property-currency"
+                type="text"
+                required
+                minLength={3}
+                maxLength={3}
+                pattern="[A-Za-z]{3}"
+                className={`${controlClass} uppercase`}
+                value={draftCurrency}
+                onChange={(e) => {
+                  setDraftCurrency(e.target.value.toUpperCase())
+                  onEdit()
+                }}
+              />
+            </label>
+
+            <label className="flex flex-col gap-1 text-sm" htmlFor="property-locale">
+              <span className="text-xs font-medium text-ink-muted">Locale</span>
+              <input
+                id="property-locale"
+                type="text"
+                required
+                maxLength={16}
+                className={controlClass}
+                value={draftLocale}
+                onChange={(e) => {
+                  setDraftLocale(e.target.value)
+                  onEdit()
+                }}
+              />
+            </label>
+
+            <label className="flex flex-col gap-1 text-sm" htmlFor="property-timezone">
+              <span className="text-xs font-medium text-ink-muted">Timezone</span>
+              <input
+                id="property-timezone"
+                type="text"
+                required
+                maxLength={64}
+                className={controlClass}
+                value={draftTimezone}
+                onChange={(e) => {
+                  setDraftTimezone(e.target.value)
+                  onEdit()
+                }}
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              disabled={save.isPending}
+              className="rounded-control bg-accent px-3 py-2 text-sm font-medium text-accent-contrast disabled:opacity-50"
+            >
+              {save.isPending ? 'Saving…' : 'Save region & currency'}
+            </button>
+
+            {saved && (
+              <span role="status" className="text-sm font-medium text-ok-green">
+                Saved region &amp; currency.
               </span>
             )}
           </div>

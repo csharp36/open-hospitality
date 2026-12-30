@@ -240,6 +240,9 @@ def main() -> None:
     realm["displayName"] = "Open Hospitality"
     realm["displayNameHtml"] = "Open Hospitality"
     realm["organizationsEnabled"] = True
+    realm["internationalizationEnabled"] = True
+    realm["supportedLocales"] = ["en", "fr", "es", "de"]
+    realm["defaultLocale"] = "en"
     if args.prod or args.passwordless:
         realm["loginWithEmailAllowed"] = True
         realm["duplicateEmailsAllowed"] = False

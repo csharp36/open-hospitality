@@ -854,11 +854,16 @@ class Property(OrgScoped, Base):
     # org_id itself comes from OrgScoped since L1.
     __table_args__ = (
         UniqueConstraint("org_id", "property_id", name="uq_property_org"),
+        CheckConstraint("length(country_code) = 2", name="ck_property_country_code_iso2"),
+        CheckConstraint("length(currency) = 3", name="ck_property_currency_iso3"),
     )
 
     property_id: Mapped[str] = mapped_column(String(50), primary_key=True)
     name: Mapped[str] = mapped_column(String(200))
     pms_source: Mapped[str] = mapped_column(String(20))
+    country_code: Mapped[str] = mapped_column(String(2), server_default="US", default="US")
+    currency: Mapped[str] = mapped_column(String(3), server_default="USD", default="USD")
+    locale: Mapped[str] = mapped_column(String(16), server_default="en-US", default="en-US")
     # IANA timezone — punches are attributed to a business date in the PROPERTY'S
     # local time (see usali.attendance). Defaults to the pilot's zone.
     timezone: Mapped[str] = mapped_column(
@@ -889,7 +894,7 @@ class Property(OrgScoped, Base):
     # for revenue reporting without one. `rules_for(None)` refuses, which turns
     # an unstated jurisdiction into a blocked pay run naming the property rather
     # than into silently Californian overtime.
-    wage_jurisdiction: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    wage_jurisdiction: Mapped[str | None] = mapped_column(String(20), nullable=True)
     # The CRM-side identity of this property (Pillar J, plan decision 6):
     # a Delphi hotel ref or Tripleseat location id, declared in
     # `mapping/properties.yaml` and seeded here — the wage_jurisdiction

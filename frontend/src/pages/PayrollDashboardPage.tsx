@@ -30,6 +30,7 @@ import { barFill, barRampCss, barWidth, topRoundedBar } from '../lib/chartBars'
 import { getLaborAnalytics } from '../api/client'
 import type { LaborAnalytics, LaborDay, LaborDepartment } from '../api/types'
 import { useGlobalProperty } from '../lib/propertyContext'
+import { usePropertyFormat } from '../lib/usePropertyFormat'
 import { errorMessage } from '../lib/errors'
 import {
   AlertIcon,
@@ -41,17 +42,7 @@ import {
 
 // --- formatting ---------------------------------------------------------------
 
-const money0 = new Intl.NumberFormat('en-US', {
-  style: 'currency', currency: 'USD', maximumFractionDigits: 0,
-})
-const money2 = new Intl.NumberFormat('en-US', {
-  style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2,
-})
-const num1 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
-
 const n = (v: string | null | undefined): number => (v === null || v === undefined ? 0 : Number(v))
-const hrs = (v: number): string => `${num1.format(v)} h`
-const pct = (v: number): string => `${num1.format(v)}%`
 
 function iso(d: Date): string {
   const p = (x: number) => String(x).padStart(2, '0')
@@ -83,12 +74,12 @@ function addDays(d: Date, days: number): Date {
  * of it. Holding two days against a full month prints a fall that measures how
  * early in the month it is and nothing else.
  */
-function windows(now: Date, range: RangeKey): { current: Window; prior: Window } {
+function windows(now: Date, range: RangeKey, locale = 'en-US'): { current: Window; prior: Window } {
   const y = now.getFullYear()
   const m = now.getMonth()
-  const monthName = (d: Date) => d.toLocaleString('en-US', { month: 'long' })
+  const monthName = (d: Date) => d.toLocaleString(locale, { month: 'long' })
   const span = (a: Date, b: Date) =>
-    `${a.toLocaleString('en-US', { month: 'short', day: 'numeric' })}–${b.getDate()}`
+    `${a.toLocaleString(locale, { month: 'short', day: 'numeric' })}–${b.getDate()}`
 
   if (range === 'mtd') {
     const priorLast = new Date(y, m, 0).getDate()
@@ -301,6 +292,9 @@ function RankedDepartments({
   }[]
   ariaLabel: string
 }) {
+  const { locale } = usePropertyFormat()
+  const num1 = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }), [locale])
+  const hrs = (v: number): string => `${num1.format(v)} h`
   const max = Math.max(1, ...rows.map((r) => r.hours))
   return (
     <div role="img" aria-label={ariaLabel} className="flex flex-col">
@@ -417,6 +411,8 @@ function Kpi({
   icon: React.ReactNode
   tone: string
 }) {
+  const { locale } = usePropertyFormat()
+  const num1 = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }), [locale])
   const change = current - prior
   const rel = prior === 0 ? null : (change / prior) * 100
   const rising = change > 0
@@ -456,9 +452,15 @@ function Kpi({
 
 export default function PayrollDashboardPage() {
   const { property, selected } = useGlobalProperty()
+  const { locale, fmtCurrency } = usePropertyFormat()
+  const num1 = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }), [locale])
+  const hrs = (v: number): string => `${num1.format(v)} h`
+  const pct = (v: number): string => `${num1.format(v)}%`
+  const fmtMoney0 = (v: number): string => fmtCurrency(v, { decimals: 0 })
+  const fmtMoney2 = (v: number): string => fmtCurrency(v, { decimals: 2 })
   const [now] = useState(() => new Date())
   const [range, setRange] = useState<RangeKey>('mtd')
-  const w = useMemo(() => windows(now, range), [now, range])
+  const w = useMemo(() => windows(now, range, locale), [now, range, locale])
 
   const queries = useQueries({
     queries: [w.current, w.prior].map((win) => ({
@@ -572,17 +574,17 @@ export default function PayrollDashboardPage() {
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <Kpi
               label={`Labor cost · ${w.current.label}`}
-              value={money0.format(cur.cost)}
+              value={fmtMoney0(cur.cost)}
               hint={`disclosed · vs ${w.prior.label}`}
               current={cur.cost} prior={pri.cost} good="down"
-              format={(v) => money0.format(v)}
+              format={(v) => fmtMoney0(v)}
               icon={<BanknoteIcon width={20} height={20} />}
               tone="bg-ok-green-soft text-ok-green"
             />
             <Kpi
               label="Labor % of revenue"
               value={pct(cur.costPctRevenue)}
-              hint={`${money0.format(cur.revenue)} operating revenue`}
+              hint={`${fmtMoney0(cur.revenue)} operating revenue`}
               current={cur.costPctRevenue} prior={pri.costPctRevenue} good="down"
               format={(v) => `${num1.format(v)} pts`}
               icon={<TrendUpIcon width={20} height={20} />}
@@ -590,10 +592,10 @@ export default function PayrollDashboardPage() {
             />
             <Kpi
               label="Cost per occupied room"
-              value={money2.format(cur.cpor)}
+              value={fmtMoney2(cur.cpor)}
               hint={`${num1.format(cur.hpor)} hours per room · ${num1.format(cur.rooms)} rooms sold`}
               current={cur.cpor} prior={pri.cpor} good="down"
-              format={(v) => money2.format(v)}
+              format={(v) => fmtMoney2(v)}
               icon={<PeopleIcon width={20} height={20} />}
               tone="bg-info-blue-soft text-info-blue"
             />
@@ -634,9 +636,9 @@ export default function PayrollDashboardPage() {
             >
               <DailyBars
                 points={cporPoints}
-                format={(v) => money0.format(v)}
+                format={(v) => fmtMoney0(v)}
                 average={cur.cpor}
-                averageLabel={`month ${money2.format(cur.cpor)}`}
+                averageLabel={`month ${fmtMoney2(cur.cpor)}`}
                 ariaLabel="Daily labor cost per occupied room"
                 gradientPrefix="cpor"
               />
@@ -729,7 +731,7 @@ export default function PayrollDashboardPage() {
                           {d.est_cost === null ? (
                             <Badge tone="neutral">hidden</Badge>
                           ) : (
-                            <span className="font-medium text-ink">{money0.format(n(d.est_cost))}</span>
+                            <span className="font-medium text-ink">{fmtMoney0(n(d.est_cost))}</span>
                           )}
                         </td>
                       </tr>

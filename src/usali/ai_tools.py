@@ -37,6 +37,7 @@ from usali import (
     reporting,
     str_service,
 )
+from usali.locale_fmt import fmt_money as _locale_fmt_money
 from usali.models import Department, Property, PropertyStatConfig
 
 _ZERO = Decimal("0")
@@ -121,15 +122,16 @@ def _q2(val: Decimal) -> Decimal:
     return val.quantize(_Q2, rounding=ROUND_HALF_UP)
 
 
-def _fmt_money(val: Decimal | str | None, *, decimals: int = 2) -> str:
+def _fmt_money(
+    val: Decimal | str | None,
+    *,
+    decimals: int = 2,
+    currency: str = "USD",
+    locale: str = "en-US",
+) -> str:
     if val is None:
         return "withheld"
-    dec = Decimal(val) if isinstance(val, str) else val
-    if decimals == 0:
-        r = dec.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
-        return f"-${abs(r):,.0f}" if r < _ZERO else f"${r:,.0f}"
-    r = _q2(dec)
-    return f"-${abs(r):,.2f}" if r < _ZERO else f"${r:,.2f}"
+    return _locale_fmt_money(val, currency=currency, locale=locale, decimals=decimals)
 
 
 def _fmt_ratio_pct(val: Decimal | str | None) -> str:
@@ -239,6 +241,8 @@ def tool_portfolio_rollup(
                 {
                     "property_id": p.get("property_id"),
                     "property_name": p.get("property_name"),
+                    "currency": p.get("currency"),
+                    "locale": p.get("locale"),
                     "total_operating_revenue": p.get("total_operating_revenue"),
                     "revenue_share_pct": p.get("revenue_share_pct"),
                     "rooms_available": p.get("rooms_available"),
@@ -257,6 +261,8 @@ def tool_portfolio_rollup(
         "window_start": start.isoformat(),
         "window_end": end.isoformat(),
         "property_count": rollup.get("property_count"),
+        "currencies_aligned": rollup.get("currencies_aligned"),
+        "currency": rollup.get("currency"),
         "fiscal_calendars_aligned": rollup.get("fiscal_calendars_aligned"),
         "calendar_warnings": rollup.get("calendar_warnings"),
         "kpis": kpis if isinstance(kpis, dict) else {},
@@ -809,6 +815,8 @@ def select_and_run_tools(
     target_pid = mentioned_pids[0] if len(mentioned_pids) == 1 else property_id
     target_prop = props_map.get(target_pid) or session.get(Property, target_pid)
     target_name = target_prop.name if target_prop is not None else target_pid
+    target_currency = (target_prop.currency if target_prop is not None else None) or "USD"
+    target_locale = (target_prop.locale if target_prop is not None else None) or "en-US"
 
     # Check if any department name of target_pid is mentioned
     dept_names = list(
@@ -1011,6 +1019,8 @@ def select_and_run_tools(
     facts: dict[str, object] = {
         "property_id": target_pid,
         "property_name": target_name,
+        "currency": target_currency,
+        "locale": target_locale,
         "as_of_date": as_of_date.isoformat(),
         "window_start": window_start.isoformat(),
         "window_end": window_end.isoformat(),
@@ -1042,15 +1052,19 @@ def select_and_run_tools(
                     True,
                     [str(kpis.get("gop_note") or "Portfolio GOP withheld under ADR-006.")],
                 )
+            port_cur = str(res.get("currency") or "USD")
+            port_loc = target_locale if port_cur == target_currency else "en-US"
             port_highlights: list[str] = [f"Window: {window_str}"]
             if res.get("property_count") is not None:
                 port_highlights.append(f"{res['property_count']} properties")
             if isinstance(res.get("consolidated_total_operating_revenue"), str):
                 port_highlights.append(
-                    f"Revenue {_fmt_money(str(res['consolidated_total_operating_revenue']))}"
+                    f"Revenue {_fmt_money(str(res['consolidated_total_operating_revenue']), currency=port_cur, locale=port_loc)}"
                 )
             if isinstance(kpis, dict) and isinstance(kpis.get("revpar"), str):
-                port_highlights.append(f"RevPAR {_fmt_money(str(kpis['revpar']))}")
+                port_highlights.append(
+                    f"RevPAR {_fmt_money(str(kpis['revpar']), currency=port_cur, locale=port_loc)}"
+                )
             if isinstance(kpis, dict) and isinstance(kpis.get("occupancy"), str):
                 port_highlights.append(f"Occ {_fmt_ratio_pct(str(kpis['occupancy']))}")
             evidence.append(
@@ -1086,11 +1100,11 @@ def select_and_run_tools(
                 if isinstance(cur.get("occupancy"), str):
                     perf_highlights.append(f"Occ {_fmt_ratio_pct(str(cur['occupancy']))}")
                 if isinstance(cur.get("adr"), str):
-                    perf_highlights.append(f"ADR {_fmt_money(str(cur['adr']))}")
+                    perf_highlights.append(f"ADR {_fmt_money(str(cur['adr']), currency=target_currency, locale=target_locale)}")
                 if isinstance(cur.get("revpar"), str):
-                    perf_highlights.append(f"RevPAR {_fmt_money(str(cur['revpar']))}")
+                    perf_highlights.append(f"RevPAR {_fmt_money(str(cur['revpar']), currency=target_currency, locale=target_locale)}")
             if isinstance(prof, dict) and isinstance(prof.get("goppar"), str):
-                perf_highlights.append(f"GOPPAR {_fmt_money(str(prof['goppar']))}")
+                perf_highlights.append(f"GOPPAR {_fmt_money(str(prof['goppar']), currency=target_currency, locale=target_locale)}")
             evidence.append(
                 {
                     "tool": "performance_summary",
@@ -1122,7 +1136,7 @@ def select_and_run_tools(
             sos_highlights: list[str] = [f"Window: {window_str}"]
             if isinstance(res.get("total_operating_revenue"), str):
                 sos_highlights.append(
-                    f"Operating Rev {_fmt_money(str(res['total_operating_revenue']))}"
+                    f"Operating Rev {_fmt_money(str(res['total_operating_revenue']), currency=target_currency, locale=target_locale)}"
                 )
             if isinstance(res.get("basis"), str):
                 sos_highlights.append(f"Basis: {res['basis']}")
@@ -1150,9 +1164,13 @@ def select_and_run_tools(
             exp_tot = totals.get("total_operating_expenses") if isinstance(totals, dict) else None
             bv_highlights: list[str] = [f"Period: {res.get('period_label') or window_str}"]
             if isinstance(rev_tot, dict) and isinstance(rev_tot.get("variance"), str):
-                bv_highlights.append(f"Rev Var {_fmt_money(str(rev_tot['variance']))}")
+                bv_highlights.append(
+                    f"Rev Var {_fmt_money(str(rev_tot['variance']), currency=target_currency, locale=target_locale)}"
+                )
             if isinstance(exp_tot, dict) and isinstance(exp_tot.get("variance"), str):
-                bv_highlights.append(f"Exp Var {_fmt_money(str(exp_tot['variance']))}")
+                bv_highlights.append(
+                    f"Exp Var {_fmt_money(str(exp_tot['variance']), currency=target_currency, locale=target_locale)}"
+                )
             evidence.append(
                 {
                     "tool": "budget_variance",
@@ -1182,7 +1200,9 @@ def select_and_run_tools(
             br_highlights: list[str] = [f"Window: {window_str}"]
             if isinstance(summ, dict):
                 if isinstance(summ.get("noi"), str):
-                    br_highlights.append(f"NOI {_fmt_money(str(summ['noi']))}")
+                    br_highlights.append(
+                        f"NOI {_fmt_money(str(summ['noi']), currency=target_currency, locale=target_locale)}"
+                    )
                 if isinstance(summ.get("dscr"), str):
                     br_highlights.append(f"DSCR {_fmt_dscr(str(summ['dscr']))}")
                 if isinstance(summ.get("covenant_status"), str):
@@ -1361,6 +1381,9 @@ def compose_deterministic_briefing(radar: anomalies.AnomalyRadarResult) -> tuple
     else:
         headline = f"{radar.property_name}: Operations & close hygiene on track as of {radar.as_of_date.isoformat()}"
 
+    cur_code = str(radar.facts.get("currency") or "USD")
+    loc_code = str(radar.facts.get("locale") or "en-US")
+
     sentences: list[str] = []
     mtd = radar.facts.get("mtd")
     if isinstance(mtd, dict):
@@ -1370,13 +1393,13 @@ def compose_deterministic_briefing(radar: anomalies.AnomalyRadarResult) -> tuple
         adr_s = mtd.get("adr")
         revpar_s = mtd.get("revpar")
         if isinstance(rev_s, str):
-            kpi_bits.append(f"MTD operating revenue of {_fmt_money(rev_s, decimals=0)}")
+            kpi_bits.append(f"MTD operating revenue of {_fmt_money(rev_s, decimals=0, currency=cur_code, locale=loc_code)}")
         if isinstance(occ_s, str):
             kpi_bits.append(f"{_fmt_ratio_pct(occ_s)} occupancy")
         if isinstance(adr_s, str):
-            kpi_bits.append(f"ADR {_fmt_money(adr_s)}")
+            kpi_bits.append(f"ADR {_fmt_money(adr_s, currency=cur_code, locale=loc_code)}")
         if isinstance(revpar_s, str):
-            kpi_bits.append(f"RevPAR {_fmt_money(revpar_s)}")
+            kpi_bits.append(f"RevPAR {_fmt_money(revpar_s, currency=cur_code, locale=loc_code)}")
         if kpi_bits:
             sentences.append(
                 f"From {radar.window_start.isoformat()} to {radar.window_end.isoformat()}, "
@@ -1390,7 +1413,11 @@ def compose_deterministic_briefing(radar: anomalies.AnomalyRadarResult) -> tuple
         noi_s = bridge_sum.get("noi")
         if isinstance(dscr_s, str):
             cov_clause = f" against the {_fmt_dscr(cov_s)} lender covenant" if isinstance(cov_s, str) else ""
-            noi_clause = f" on NOI of {_fmt_money(noi_s, decimals=0)}" if isinstance(noi_s, str) else ""
+            noi_clause = (
+                f" on NOI of {_fmt_money(noi_s, decimals=0, currency=cur_code, locale=loc_code)}"
+                if isinstance(noi_s, str)
+                else ""
+            )
             sentences.append(
                 f"MTD DSCR stands at {_fmt_dscr(dscr_s)}{cov_clause}{noi_clause}."
             )
@@ -1414,6 +1441,12 @@ def compose_deterministic_briefing(radar: anomalies.AnomalyRadarResult) -> tuple
 def compose_deterministic_answer(question: str, bundle: ToolExecutionBundle) -> str:
     """Compose a structured, executive-grade markdown response strictly from `bundle.facts`."""
     _ = question
+    cur_code = str(bundle.facts.get("currency") or "USD")
+    loc_code = str(bundle.facts.get("locale") or "en-US")
+
+    def _m(v: Decimal | str | None, *, decimals: int = 2) -> str:
+        return _fmt_money(v, decimals=decimals, currency=cur_code, locale=loc_code)
+
     sections: list[str] = []
     window_label = f"{bundle.window_start.isoformat()} to {bundle.window_end.isoformat()}"
 
@@ -1451,7 +1484,7 @@ def compose_deterministic_answer(question: str, bundle: ToolExecutionBundle) -> 
                     )
                 else:
                     lines.append(
-                        f"- **{name}:** {hrs} hrs ({ot} OT hrs), aggregate estimated wages {_fmt_money(str(cost))}."
+                        f"- **{name}:** {hrs} hrs ({ot} OT hrs), aggregate estimated wages {_m(str(cost))}."
                     )
         sections.append("\n".join(lines))
 
@@ -1491,11 +1524,11 @@ def compose_deterministic_answer(question: str, bundle: ToolExecutionBundle) -> 
                     )
                 if isinstance(lw.get("my_adr"), str) and isinstance(lw.get("comp_adr"), str):
                     vs_bits.append(
-                        f"ADR {_fmt_money(str(lw['my_adr']))} vs. Comp Set {_fmt_money(str(lw['comp_adr']))}"
+                        f"ADR {_m(str(lw['my_adr']))} vs. Comp Set {_m(str(lw['comp_adr']))}"
                     )
                 if isinstance(lw.get("my_revpar"), str) and isinstance(lw.get("comp_revpar"), str):
                     vs_bits.append(
-                        f"RevPAR {_fmt_money(str(lw['my_revpar']))} vs. Comp Set {_fmt_money(str(lw['comp_revpar']))}"
+                        f"RevPAR {_m(str(lw['my_revpar']))} vs. Comp Set {_m(str(lw['comp_revpar']))}"
                     )
                 if vs_bits:
                     lines.append("- **Property vs. Comp Set:** " + "; ".join(vs_bits) + ".")
@@ -1545,18 +1578,20 @@ def compose_deterministic_answer(question: str, bundle: ToolExecutionBundle) -> 
         lines = [f"### Portfolio Roll-Up ({window_label})"]
         kpis = port.get("kpis")
         tot_rev = port.get("consolidated_total_operating_revenue")
+        port_cur = str(port.get("currency") or "USD")
+        port_loc = loc_code if port_cur == cur_code else "en-US"
         if isinstance(kpis, dict):
             bits: list[str] = []
             if isinstance(tot_rev, str):
-                bits.append(f"Consolidated Operating Revenue {_fmt_money(tot_rev)}")
+                bits.append(f"Consolidated Operating Revenue {_fmt_money(tot_rev, currency=port_cur, locale=port_loc)}")
             if isinstance(kpis.get("occupancy"), str):
                 bits.append(f"Occupancy {_fmt_ratio_pct(str(kpis['occupancy']))}")
             if isinstance(kpis.get("adr"), str):
-                bits.append(f"ADR {_fmt_money(str(kpis['adr']))}")
+                bits.append(f"ADR {_fmt_money(str(kpis['adr']), currency=port_cur, locale=port_loc)}")
             if isinstance(kpis.get("revpar"), str):
-                bits.append(f"RevPAR {_fmt_money(str(kpis['revpar']))}")
+                bits.append(f"RevPAR {_fmt_money(str(kpis['revpar']), currency=port_cur, locale=port_loc)}")
             if isinstance(kpis.get("goppar"), str):
-                bits.append(f"GOPPAR {_fmt_money(str(kpis['goppar']))}")
+                bits.append(f"GOPPAR {_fmt_money(str(kpis['goppar']), currency=port_cur, locale=port_loc)}")
             if bits:
                 lines.append("- **Portfolio Weighted KPIs:** " + ", ".join(bits) + ".")
             if kpis.get("gop_note") and kpis.get("goppar") is None:
@@ -1566,17 +1601,19 @@ def compose_deterministic_answer(question: str, bundle: ToolExecutionBundle) -> 
             for p in props:
                 if not isinstance(p, dict):
                     continue
+                p_cur = str(p.get("currency") or "USD")
+                p_loc = str(p.get("locale") or "en-US")
                 p_bits: list[str] = []
                 if isinstance(p.get("total_operating_revenue"), str):
-                    p_bits.append(f"Rev {_fmt_money(str(p['total_operating_revenue']))}")
+                    p_bits.append(f"Rev {_fmt_money(str(p['total_operating_revenue']), currency=p_cur, locale=p_loc)}")
                 if isinstance(p.get("occupancy"), str):
                     p_bits.append(f"Occ {_fmt_ratio_pct(str(p['occupancy']))}")
                 if isinstance(p.get("adr"), str):
-                    p_bits.append(f"ADR {_fmt_money(str(p['adr']))}")
+                    p_bits.append(f"ADR {_fmt_money(str(p['adr']), currency=p_cur, locale=p_loc)}")
                 if isinstance(p.get("revpar"), str):
-                    p_bits.append(f"RevPAR {_fmt_money(str(p['revpar']))}")
+                    p_bits.append(f"RevPAR {_fmt_money(str(p['revpar']), currency=p_cur, locale=p_loc)}")
                 if isinstance(p.get("goppar"), str):
-                    p_bits.append(f"GOPPAR {_fmt_money(str(p['goppar']))}")
+                    p_bits.append(f"GOPPAR {_fmt_money(str(p['goppar']), currency=p_cur, locale=p_loc)}")
                 lines.append(
                     f"- **{p.get('property_id')} ({p.get('property_name')}):** "
                     + (", ".join(p_bits) if p_bits else "No metrics posted in window")
@@ -1597,17 +1634,17 @@ def compose_deterministic_answer(question: str, bundle: ToolExecutionBundle) -> 
                 if isinstance(cur.get("occupancy"), str):
                     bits.append(f"Occupancy {_fmt_ratio_pct(str(cur['occupancy']))}")
                 if isinstance(cur.get("adr"), str):
-                    bits.append(f"ADR {_fmt_money(str(cur['adr']))}")
+                    bits.append(f"ADR {_m(str(cur['adr']))}")
                 if isinstance(cur.get("revpar"), str):
-                    bits.append(f"RevPAR {_fmt_money(str(cur['revpar']))}")
+                    bits.append(f"RevPAR {_m(str(cur['revpar']))}")
                 if isinstance(cur.get("trevpar"), str):
-                    bits.append(f"TRevPAR {_fmt_money(str(cur['trevpar']))}")
+                    bits.append(f"TRevPAR {_m(str(cur['trevpar']))}")
                 if bits:
                     lines.append("- **Core KPIs:** " + ", ".join(bits) + ".")
                 if isinstance(cur.get("total_revenue"), str) and isinstance(cur.get("room_revenue"), str):
                     lines.append(
-                        f"- **Revenue Volume:** {_fmt_money(str(cur['total_revenue']))} total "
-                        f"({_fmt_money(str(cur['room_revenue']))} rooms) across "
+                        f"- **Revenue Volume:** {_m(str(cur['total_revenue']))} total "
+                        f"({_m(str(cur['room_revenue']))} rooms) across "
                         f"{cur.get('rooms_sold')} sold of {cur.get('rooms_available')} available rooms."
                     )
             prof = perf.get("profitability")
@@ -1621,12 +1658,12 @@ def compose_deterministic_answer(question: str, bundle: ToolExecutionBundle) -> 
                         else ""
                     )
                     goppar_s = (
-                        f", GOPPAR {_fmt_money(str(prof['goppar']))}"
+                        f", GOPPAR {_m(str(prof['goppar']))}"
                         if isinstance(prof.get("goppar"), str)
                         else ""
                     )
                     lines.append(
-                        f"- **Profitability:** GOP {_fmt_money(str(prof['gop']))}{margin_s}{goppar_s}."
+                        f"- **Profitability:** GOP {_m(str(prof['gop']))}{margin_s}{goppar_s}."
                     )
         sections.append("\n".join(lines))
 
@@ -1638,16 +1675,16 @@ def compose_deterministic_answer(question: str, bundle: ToolExecutionBundle) -> 
             lines.append(f"- {sos.get('reason')}")
         else:
             lines.append(
-                f"- **Total Operating Revenue:** {_fmt_money(str(sos.get('total_operating_revenue')))} "
-                f"(basis: {sos.get('basis')}); Misc Income {_fmt_money(str(sos.get('misc_income_total')))}; "
-                f"Taxes {_fmt_money(str(sos.get('taxes_total')))}."
+                f"- **Total Operating Revenue:** {_m(str(sos.get('total_operating_revenue')))} "
+                f"(basis: {sos.get('basis')}); Misc Income {_m(str(sos.get('misc_income_total')))}; "
+                f"Taxes {_m(str(sos.get('taxes_total')))}."
             )
             depts_sos = sos.get("operated_departments")
             if isinstance(depts_sos, list):
                 for d in depts_sos[:4]:
                     if isinstance(d, dict):
                         lines.append(
-                            f"- **{d.get('sub_category')}:** {_fmt_money(str(d.get('total')))}."
+                            f"- **{d.get('sub_category')}:** {_m(str(d.get('total')))}."
                         )
         sections.append("\n".join(lines))
 
@@ -1661,9 +1698,9 @@ def compose_deterministic_answer(question: str, bundle: ToolExecutionBundle) -> 
             s = br.get("summary")
             if isinstance(s, dict):
                 lines.append(
-                    f"- **Waterfall:** Revenue {_fmt_money(str(s.get('operating_revenue')))} → "
-                    f"GOP {_fmt_money(str(s.get('gop')))} → EBITDA {_fmt_money(str(s.get('ebitda')))} → "
-                    f"NOI {_fmt_money(str(s.get('noi')))} → Net Income {_fmt_money(str(s.get('net_income')))}."
+                    f"- **Waterfall:** Revenue {_m(str(s.get('operating_revenue')))} → "
+                    f"GOP {_m(str(s.get('gop')))} → EBITDA {_m(str(s.get('ebitda')))} → "
+                    f"NOI {_m(str(s.get('noi')))} → Net Income {_m(str(s.get('net_income')))}."
                 )
                 if isinstance(s.get("dscr"), str):
                     cov_s = (
@@ -1674,7 +1711,7 @@ def compose_deterministic_answer(question: str, bundle: ToolExecutionBundle) -> 
                     )
                     lines.append(
                         f"- **Debt Service Coverage:** DSCR {_fmt_dscr(str(s['dscr']))}{cov_s} on "
-                        f"total debt service of {_fmt_money(str(s.get('total_debt_service')))}."
+                        f"total debt service of {_m(str(s.get('total_debt_service')))}."
                     )
         sections.append("\n".join(lines))
 
@@ -1700,9 +1737,9 @@ def compose_deterministic_answer(question: str, bundle: ToolExecutionBundle) -> 
                             else ""
                         )
                         lines.append(
-                            f"- **{label}:** Actual {_fmt_money(str(row.get('actual')))} vs. "
-                            f"Budget {_fmt_money(str(row.get('budget')))} "
-                            f"(Var {_fmt_money(str(row.get('variance')))}{pct_s})."
+                            f"- **{label}:** Actual {_m(str(row.get('actual')))} vs. "
+                            f"Budget {_m(str(row.get('budget')))} "
+                            f"(Var {_m(str(row.get('variance')))}{pct_s})."
                         )
         sections.append("\n".join(lines))
 

@@ -340,6 +340,10 @@ class PropertyInfoModel(BaseModel):
     # Display name from the property registry; None when the id has facts but
     # no registry row (possible in tests seeded without seed-properties).
     name: str | None = None
+    country_code: str = "US"
+    currency: str = "USD"
+    locale: str = "en-US"
+    timezone: str = "America/Los_Angeles"
 
 
 # --- CPA pack models (P8) ---------------------------------------------------------
@@ -750,19 +754,24 @@ def properties(
     with its promoted data window (None when no night-audit facts have landed yet)."""
     scope = resolve_scope(principal, session)
     registry_rows = session.query(Property).all()
-    names = {row.property_id: row.name for row in registry_rows}
+    props_by_id = {row.property_id: row for row in registry_rows}
     by_key: dict[tuple[str, str], PropertyInfoModel] = {}
     seen_ids: set[str] = set()
 
     for p in reporting.list_properties(session):
         if not scope.allows_property(p.property_id):
             continue
+        reg = props_by_id.get(p.property_id)
         by_key[(p.property_id, p.pms_source)] = PropertyInfoModel(
             property_id=p.property_id,
             pms_source=p.pms_source,
             first_date=p.first_date,
             last_date=p.last_date,
-            name=names.get(p.property_id),
+            name=reg.name if reg is not None else None,
+            country_code=reg.country_code if reg is not None else "US",
+            currency=reg.currency if reg is not None else "USD",
+            locale=reg.locale if reg is not None else "en-US",
+            timezone=reg.timezone if reg is not None else "America/Los_Angeles",
         )
         seen_ids.add(p.property_id)
 
@@ -779,6 +788,10 @@ def properties(
             first_date=None,
             last_date=None,
             name=row.name,
+            country_code=row.country_code,
+            currency=row.currency,
+            locale=row.locale,
+            timezone=row.timezone,
         )
 
     return [by_key[k] for k in sorted(by_key)]

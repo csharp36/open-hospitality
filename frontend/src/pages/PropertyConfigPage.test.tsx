@@ -409,4 +409,138 @@ describe('PropertyConfigPage', () => {
     expect(within(section).queryByRole('button', { name: /save pms & aliases/i })).toBeNull()
     expect(within(section).queryByRole('button', { name: /remove alias/i })).toBeNull()
   })
+
+  it('lets org_admin pick a Region & Currency preset and save via PATCH /api/properties/{id}', async () => {
+    vi.mocked(getPropertyConfig).mockResolvedValue({
+      property_id: 'HISJ',
+      name: 'Holiday Inn San Jose',
+      pms_source: 'OPERA',
+      detection_aliases: ['Holiday Inn San Jose'],
+      country_code: 'US',
+      currency: 'USD',
+      locale: 'en-US',
+      timezone: 'America/Los_Angeles',
+      inventory: [],
+      out_of_order: [],
+      fiscal_calendar: null,
+      crm_ref: null,
+    })
+    vi.mocked(updateProperty).mockResolvedValue({
+      property_id: 'HISJ',
+      name: 'Holiday Inn San Jose',
+      pms_source: 'OPERA',
+      detection_aliases: ['Holiday Inn San Jose'],
+      country_code: 'GB',
+      currency: 'GBP',
+      locale: 'en-GB',
+      timezone: 'Europe/London',
+    })
+
+    renderPage()
+
+    const section = await screen.findByRole('region', { name: /region and currency/i })
+    expect(within(section).getByLabelText(/country code/i)).toHaveValue('US')
+    expect(within(section).getByLabelText(/currency/i)).toHaveValue('USD')
+
+    fireEvent.change(within(section).getByLabelText(/country preset/i), {
+      target: { value: 'GB' },
+    })
+
+    expect(within(section).getByLabelText(/country code/i)).toHaveValue('GB')
+    expect(within(section).getByLabelText(/currency/i)).toHaveValue('GBP')
+    expect(within(section).getByLabelText(/locale/i)).toHaveValue('en-GB')
+    expect(within(section).getByLabelText(/timezone/i)).toHaveValue('Europe/London')
+
+    fireEvent.click(within(section).getByRole('button', { name: /save region & currency/i }))
+
+    await waitFor(() => {
+      expect(updateProperty).toHaveBeenCalledWith('HISJ', {
+        country_code: 'GB',
+        currency: 'GBP',
+        locale: 'en-GB',
+        timezone: 'Europe/London',
+      })
+    })
+    expect(await within(section).findByRole('status')).toHaveTextContent(/saved region & currency/i)
+  })
+
+  it('displays 409 currency-lock error cleanly in the Region & Currency card', async () => {
+    vi.mocked(getPropertyConfig).mockResolvedValue({
+      property_id: 'HISJ',
+      country_code: 'US',
+      currency: 'USD',
+      locale: 'en-US',
+      timezone: 'America/Los_Angeles',
+      inventory: [],
+      out_of_order: [],
+      fiscal_calendar: null,
+      crm_ref: null,
+    })
+    vi.mocked(updateProperty).mockRejectedValue(
+      new ApiError(409, 'Cannot change currency for HISJ to GBP: financial facts already exist under USD'),
+    )
+
+    renderPage()
+
+    const section = await screen.findByRole('region', { name: /region and currency/i })
+    fireEvent.change(within(section).getByLabelText(/country preset/i), {
+      target: { value: 'GB' },
+    })
+    fireEvent.click(within(section).getByRole('button', { name: /save region & currency/i }))
+
+    const alert = await within(section).findByRole('alert')
+    expect(alert).toHaveTextContent(/Cannot change currency for HISJ to GBP/i)
+  })
+
+  it('sends region & currency fields from AddPropertyModal when a non-US preset is picked', async () => {
+    vi.mocked(createProperty).mockResolvedValue({
+      property_id: 'LON1',
+      name: 'London Canary Wharf',
+      pms_source: 'OPERA',
+      wage_jurisdiction: 'UK',
+      total_rooms: 180,
+      calendar_type: null,
+      fiscal_year_start_month: null,
+      country_code: 'GB',
+      currency: 'GBP',
+      locale: 'en-GB',
+      timezone: 'Europe/London',
+    })
+
+    renderPage()
+
+    fireEvent.click(await screen.findByRole('button', { name: /\+ add property/i }))
+    const dialog = screen.getByRole('dialog', { name: /add property/i })
+
+    fireEvent.change(within(dialog).getByLabelText(/property code/i), { target: { value: 'lon1' } })
+    fireEvent.change(within(dialog).getByLabelText(/hotel name/i), {
+      target: { value: 'London Canary Wharf' },
+    })
+    fireEvent.change(within(dialog).getByLabelText(/region & currency/i), {
+      target: { value: 'GB' },
+    })
+    fireEvent.change(within(dialog).getByLabelText(/wage jurisdiction/i), {
+      target: { value: 'UK' },
+    })
+    fireEvent.change(within(dialog).getByLabelText(/sellable rooms/i), {
+      target: { value: '180' },
+    })
+
+    fireEvent.click(within(dialog).getByRole('button', { name: /create property/i }))
+
+    await waitFor(() => {
+      expect(createProperty).toHaveBeenCalledWith({
+        property_id: 'LON1',
+        name: 'London Canary Wharf',
+        pms_source: 'OPERA',
+        wage_jurisdiction: 'UK',
+        total_rooms: 180,
+        calendar_type: null,
+        country_code: 'GB',
+        currency: 'GBP',
+        locale: 'en-GB',
+        timezone: 'Europe/London',
+      })
+    })
+  })
 })

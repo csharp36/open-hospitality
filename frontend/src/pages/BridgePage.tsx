@@ -11,31 +11,13 @@ import type { GopBridgeResponse } from '../api/types'
 import { Badge, Card, PageHeader, controlClass } from '../components/ui'
 import { errorMessage } from '../lib/errors'
 import { useGlobalProperty } from '../lib/propertyContext'
-
-function fmtMoney(v: string | null): string {
-  if (v === null) return '—'
-  const n = Number(v)
-  if (Number.isNaN(n)) return '—'
-  const abs = Math.abs(n).toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })
-  return n < 0 ? `-$${abs}` : `$${abs}`
-}
+import { usePropertyFormat } from '../lib/usePropertyFormat'
 
 function fmtDscr(v: string | null): string {
   if (v === null) return '—'
   const n = Number(v)
   if (Number.isNaN(n)) return '—'
   return `${n.toFixed(2)}x`
-}
-
-function fmtCompactMoney(n: number): string {
-  const sign = n < 0 ? '-' : ''
-  const abs = Math.abs(n)
-  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(1)}M`
-  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(1)}k`
-  return `${sign}$${Math.round(abs)}`
 }
 
 type WaterfallStep = {
@@ -48,6 +30,13 @@ type WaterfallStep = {
 }
 
 function GopWaterfallChart({ summary }: { summary: GopBridgeResponse['summary'] }) {
+  const { fmtCurrency, fmtCompactCurrency } = usePropertyFormat()
+  const fmtMoney = (v: string | null): string => {
+    if (v === null) return '—'
+    const n = Number(v)
+    return Number.isNaN(n) ? '—' : fmtCurrency(n)
+  }
+  const fmtCompactMoney = (n: number): string => fmtCompactCurrency(n)
   const gop = summary.gop !== null ? Number(summary.gop) : null
   if (gop === null || !Number.isFinite(gop)) return null
 
@@ -551,6 +540,12 @@ function BridgeBody({
   addingTranche: boolean
   onDeactivateTranche: (id: number) => void
 }) {
+  const { fmtCurrency } = usePropertyFormat()
+  const fmtMoney = (v: string | null): string => {
+    if (v === null) return '—'
+    const n = Number(v)
+    return Number.isNaN(n) ? '—' : fmtCurrency(n)
+  }
   const s = data.summary
   const covTone =
     s.covenant_status === 'compliant'

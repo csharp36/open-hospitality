@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from usali import inventory, performance
 from usali.config import Settings
+from usali.locale_fmt import fmt_money as _locale_fmt_money
 from usali.models import (
     AuditEvent,
     NotificationDeliveryLog,
@@ -232,10 +233,15 @@ class SlackWebhookTransport:
             )
 
 
-def _fmt_money(v: Decimal | None) -> str:
+def _fmt_money(
+    v: Decimal | None,
+    *,
+    currency: str = "USD",
+    locale: str = "en-US",
+) -> str:
     if v is None:
         return "—"
-    return f"${v.quantize(Decimal('0.01')):,.2f}"
+    return _locale_fmt_money(v, currency=currency, locale=locale, decimals=2)
 
 
 def _fmt_pct(v: Decimal | None) -> str:
@@ -420,9 +426,13 @@ def build_daily_digest_message(
         lines.append(f"Operating KPIs unavailable: {exc}")
         return subject, "\n".join(lines), False
 
+    prop_currency = prop.currency or "USD"
+    prop_locale = prop.locale or "en-US"
+
     lines.append(
-        f"Occ: {_fmt_pct(m.occupancy)} | ADR: {_fmt_money(m.adr)} | "
-        f"RevPAR: {_fmt_money(m.revpar)} | TRevPAR: {_fmt_money(m.trevpar)}"
+        f"Occ: {_fmt_pct(m.occupancy)} | ADR: {_fmt_money(m.adr, currency=prop_currency, locale=prop_locale)} | "
+        f"RevPAR: {_fmt_money(m.revpar, currency=prop_currency, locale=prop_locale)} | "
+        f"TRevPAR: {_fmt_money(m.trevpar, currency=prop_currency, locale=prop_locale)}"
     )
     lines.append(
         f"Rooms Sold: {m.rooms_sold.quantize(Decimal('1'))} / "
@@ -433,14 +443,17 @@ def build_daily_digest_message(
         redacted = True
         lines.append("Labor CPOR: Withheld (disclosure guard)")
     else:
-        lines.append(f"Labor CPOR: {_fmt_money(labor.cost_per_occupied_room)}")
+        lines.append(
+            f"Labor CPOR: {_fmt_money(labor.cost_per_occupied_room, currency=prop_currency, locale=prop_locale)}"
+        )
 
     if prof.gop_suppressed:
         redacted = True
         lines.append("GOPPAR: Withheld (disclosure guard)")
     elif prof.has_operating_expenses:
         lines.append(
-            f"GOPPAR: {_fmt_money(prof.goppar)} | Non-Labor CPOR: {_fmt_money(prof.non_labor_cpor)}"
+            f"GOPPAR: {_fmt_money(prof.goppar, currency=prop_currency, locale=prop_locale)} | "
+            f"Non-Labor CPOR: {_fmt_money(prof.non_labor_cpor, currency=prop_currency, locale=prop_locale)}"
         )
     else:
         lines.append("GOPPAR: — (no operating expenses posted)")

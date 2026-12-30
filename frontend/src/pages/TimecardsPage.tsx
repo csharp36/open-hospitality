@@ -16,6 +16,7 @@ import { approveTimecard, getPunchPhoto, getTimecard, getTimecards, reopenTimeca
 import type { TimecardDayPunch, TimecardSummary } from '../api/types'
 import { errorMessage } from '../lib/errors'
 import { barRampCss } from '../lib/chartBars'
+import { usePropertyFormat } from '../lib/usePropertyFormat'
 
 const PAGE_SIZE = 20
 
@@ -27,23 +28,23 @@ function hm(minutes: number): string {
   return m === 0 ? `${h}h` : `${h}h ${m}m`
 }
 
-/** 2026-07-20 -> "July 20, 2026". Built from the PARTS, never
+/** 2026-07-20 -> "July 20, 2026" (locale-aware). Built from the PARTS, never
  *  `new Date('2026-07-20')`, which reads a bare ISO date as UTC and prints the
  *  19th anywhere west of Greenwich. */
-function longDate(isoDate: string): string {
+function longDate(isoDate: string, locale = 'en-US'): string {
   const [y, m, d] = isoDate.split('-').map(Number)
   if (y === undefined || m === undefined || d === undefined) return isoDate
-  return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+  return new Date(y, m - 1, d).toLocaleDateString(locale, {
     day: 'numeric', month: 'long', year: 'numeric',
   })
 }
 
 /** "July 20 – August 2, 2026", dropping the repeated year on the left. */
-function dateRange(from: string, to: string): string {
+function dateRange(from: string, to: string, locale = 'en-US'): string {
   const [fy] = from.split('-')
   const [ty] = to.split('-')
-  const left = fy === ty ? longDate(from).replace(`, ${fy}`, '') : longDate(from)
-  return `${left} – ${longDate(to)}`
+  const left = fy === ty ? longDate(from, locale).replace(`, ${fy}`, '') : longDate(from, locale)
+  return `${left} – ${longDate(to, locale)}`
 }
 
 /** Wire values are snake_case lower ('no_meal_break', 'approved'); this is the
@@ -342,6 +343,7 @@ const pagerButtonCls =
 
 export default function TimecardsPage() {
   const qc = useQueryClient()
+  const { locale } = usePropertyFormat()
   const [selected, setSelected] = useState<number | null>(null)
   // F6: red-punch ids the approver has ticked. Reset on card switch — an
   // acknowledgment is per card, never carried to the next one.
@@ -473,7 +475,7 @@ export default function TimecardsPage() {
             >
               <option value="">All Periods</option>
               {periods.map((p) => (
-                <option key={p} value={p}>{longDate(p)}</option>
+                <option key={p} value={p}>{longDate(p, locale)}</option>
               ))}
             </select>
           </label>
@@ -541,7 +543,7 @@ export default function TimecardsPage() {
                         >{c.employee_name}</button>
                       </td>
                       <td className={`${rowCellCls} whitespace-nowrap text-ink-muted`}>
-                        {longDate(c.period_start)}
+                        {longDate(c.period_start, locale)}
                       </td>
                       <td className={`${rowCellCls} text-right font-medium tabular-nums text-ink`}>
                         {hm(c.total_minutes)}
@@ -589,7 +591,7 @@ export default function TimecardsPage() {
           title={detail.data?.employee_name ?? 'Timecard'}
           size="xl"
           subtitle={
-            detail.data ? dateRange(detail.data.period_start, detail.data.period_end) : undefined
+            detail.data ? dateRange(detail.data.period_start, detail.data.period_end, locale) : undefined
           }
           onClose={() => setSelected(null)}
         >
@@ -659,7 +661,7 @@ export default function TimecardsPage() {
                       {detail.data.days.map((d) => (
                         <tr key={d.business_date} className="border-b border-line last:border-0">
                           <td className={`${rowCellCls} whitespace-nowrap font-medium text-ink`}>
-                            {longDate(d.business_date)}
+                            {longDate(d.business_date, locale)}
                           </td>
                           <td className={`${rowCellCls} text-right tabular-nums`}>
                             {hm(d.worked_minutes)}

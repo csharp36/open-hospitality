@@ -1,20 +1,20 @@
 <#import "template.ftl" as layout>
 <@layout.registrationLayout displayInfo=false displayMessage=true; section>
     <#if section = "header">
-        Check your email
+        ${msg("ohOtpHeader")}
     <#elseif section = "form">
         <div id="kc-form">
             <div id="kc-form-wrapper">
                 <p class="instruction" style="margin-bottom: 18px; line-height: 1.5;">
-                    We sent a ${codeLength!6}-digit sign-in code to
+                    ${msg("ohOtpInstructionPrefix", codeLength!6)}
                     <strong style="color: var(--oh-ivory, #f1ebde);">${maskedEmail!''}</strong>.
-                    It expires in ${ttlMinutes!5} minutes.
+                    ${msg("ohOtpInstructionExpiry", ttlMinutes!5)}
                 </p>
 
                 <form id="kc-form-login" action="${url.loginAction}" method="post">
                     <div class="${properties.kcFormGroupClass!}">
                         <label for="code" class="${properties.kcLabelClass!}">
-                            Sign-in code
+                            ${msg("ohOtpCodeLabel")}
                         </label>
                         <input
                             id="code"
@@ -37,7 +37,7 @@
                             id="kc-login"
                             type="submit"
                             class="${properties.kcButtonClass!} ${properties.kcButtonPrimaryClass!} ${properties.kcButtonBlockClass!} ${properties.kcButtonLargeClass!}">
-                            Verify &amp; sign in
+                            ${msg("ohOtpVerifyButton")}
                         </button>
                     </div>
                 </form>
@@ -51,7 +51,7 @@
                             formnovalidate
                             class="pf-c-button pf-m-link"
                             style="padding-left: 0; padding-right: 0;">
-                            Resend code
+                            ${msg("ohOtpResendButton")}
                         </button>
                     </form>
 
@@ -63,7 +63,7 @@
                                 id="try-another-way"
                                 class="pf-c-button pf-m-link"
                                 style="padding-left: 0; padding-right: 0;">
-                                Use a Passkey or another method
+                                ${msg("ohOtpTryAnotherWay")}
                             </button>
                         </form>
                     </#if>

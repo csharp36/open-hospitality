@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
 import {
   ApiError, getKioskConfig, getKioskMyWeek, getKioskPunchState, getKioskRoster,
   getKioskSearch, postKioskIdentify, postPunch,
@@ -46,12 +47,7 @@ function saveEnrollments(list: Enrollment[]): void {
   localStorage.setItem(ENROLLMENTS_KEY, JSON.stringify(list))
 }
 
-const PUNCHES: { type: PunchType; label: string; done: string }[] = [
-  { type: 'clock_in', label: 'Clock In', done: 'Clocked in' },
-  { type: 'lunch_start', label: 'Start Lunch', done: 'Lunch started' },
-  { type: 'lunch_end', label: 'End Lunch', done: 'Lunch ended' },
-  { type: 'clock_out', label: 'Clock Out', done: 'Clocked out' },
-]
+const PUNCH_TYPES: readonly PunchType[] = ['clock_in', 'lunch_start', 'lunch_end', 'clock_out']
 
 // The kiosk runs full-screen on an iPad, so it asks for the system face
 // first: on iPadOS that resolves to SF Pro and the whole surface stops
@@ -236,12 +232,6 @@ const TILE_STATE = {
   },
 } as const
 
-const STATE_TEXT = {
-  in: 'On the clock',
-  on_break: 'On lunch',
-  out: 'Not clocked in',
-} as const
-
 function RosterTile({
   employee, onPick, theme,
 }: {
@@ -249,9 +239,14 @@ function RosterTile({
   onPick: () => void
   theme: KioskTheme
 }) {
+  const { t } = useTranslation('kiosk')
   const palette = TILE_STATE[theme]
   const tone = palette[employee.state] ?? palette.out
   const on = employee.state !== 'out'
+  const stateKey =
+    employee.state === 'in' || employee.state === 'on_break' || employee.state === 'out'
+      ? `state.${employee.state}`
+      : 'state.out'
   return (
     <button
       onClick={onPick}
@@ -277,35 +272,18 @@ function RosterTile({
           className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${tone.pill}`}
         >
           <span aria-hidden="true" className={`size-1.5 rounded-full ${tone.dot}`} />
-          {STATE_TEXT[employee.state] ?? STATE_TEXT.out}
+          {t(stateKey)}
         </span>
       </span>
     </button>
   )
 }
 
-/** What the kiosk says you are doing right now. The server derives the same
- *  thing from your last punch and refuses anything else — this is the reading
- *  of it, so the screen never offers a button that would 409. */
-const STATE_LABEL: Record<string, string> = {
-  out: 'Not clocked in',
-  in: 'On the clock',
-  on_break: 'On lunch',
-}
-
-// What the identify miss screen says, per state. Every path leads to the same
-// SEARCH — a failed match never blocks the punch (the wage rule), it just
-// stops being face-first.
-const MISS_MESSAGES: Record<string, string> = {
-  no_match: 'No match found — search your name to clock in.',
-  no_face: 'No face detected — try again, or search your name.',
-  error: 'Face matching is unavailable — search your name to clock in.',
-}
-
 /** Enrollment: a location label + device token, entered ONCE per hotel. */
 function Enroll({
   onSaved, onCancel,
 }: { onSaved: (e: Enrollment) => void; onCancel?: () => void }) {
+  const { t } = useTranslation('kiosk')
   const [label, setLabel] = useState('')
   const [value, setValue] = useState('')
   return (
@@ -318,24 +296,24 @@ function Enroll({
         }}
       >
         <label className="flex flex-col gap-1 text-sm">
-          <span className="text-xs font-medium text-ink-muted">Location name</span>
-          <input className={controlClass} value={label} aria-label="Location name"
-            placeholder="Holiday Inn Express" onChange={(e) => setLabel(e.target.value)} required />
+          <span className="text-xs font-medium text-ink-muted">{t('enroll.locationName')}</span>
+          <input className={controlClass} value={label} aria-label={t('enroll.locationName')}
+            placeholder={t('enroll.locationPlaceholder')} onChange={(e) => setLabel(e.target.value)} required />
         </label>
         <label className="flex flex-col gap-1 text-sm">
-          <span className="text-xs font-medium text-ink-muted">Device token</span>
-          <input className={controlClass} value={value} aria-label="Device token"
+          <span className="text-xs font-medium text-ink-muted">{t('enroll.deviceToken')}</span>
+          <input className={controlClass} value={value} aria-label={t('enroll.deviceToken')}
             onChange={(e) => setValue(e.target.value)} required />
         </label>
         <div className="flex gap-2">
           <button type="submit"
             className="rounded-control bg-accent px-3 py-2 text-sm font-medium text-accent-contrast">
-            Enroll this kiosk
+            {t('enroll.submit')}
           </button>
           {onCancel && (
             <button type="button" onClick={onCancel}
               className="rounded-control border border-line px-3 py-2 text-sm text-ink-muted">
-              Cancel
+              {t('enroll.cancel')}
             </button>
           )}
         </div>
@@ -345,6 +323,7 @@ function Enroll({
 }
 
 export default function KioskPage() {
+  const { t } = useTranslation('kiosk')
   const [enrollments, setEnrollments] = useState<Enrollment[]>(loadEnrollments)
   const [active, setActive] = useState<Enrollment | null>(null)
   const [adding, setAdding] = useState(false)
@@ -417,10 +396,15 @@ export default function KioskPage() {
     queryFn: () => getKioskPunchState(current!.token, selected!.id),
     enabled: current !== null && selected !== null,
   })
+  const punches = PUNCH_TYPES.map((type) => ({
+    type,
+    label: t(`punches.${type}.label`),
+    done: t(`punches.${type}.done`),
+  }))
   const allowed = punchState.data?.allowed
   const offered = allowed === undefined
-    ? PUNCHES
-    : PUNCHES.filter((p) => allowed.includes(p.type))
+    ? punches
+    : punches.filter((p) => allowed.includes(p.type))
 
   // Only on the roster screen: the face-first flow never lists anyone, so
   // there is no population to count without disclosing one.
@@ -515,8 +499,8 @@ export default function KioskPage() {
       return postPunch(current!.token, selected!.id, type, photo)
     },
     onSuccess: (_r, type) => {
-      const entry = PUNCHES.find((p) => p.type === type)
-      setDone(`${entry?.done ?? 'Punched'} — ${selected?.name}`)
+      const doneText = t(`punches.${type}.done`, { defaultValue: 'Punched' })
+      setDone(`${doneText} — ${selected?.name}`)
       resetToIdle()
       setTimeout(() => setDone(null), 4000)
     },
@@ -568,7 +552,7 @@ export default function KioskPage() {
   if (current === null) {
     return (
       <div className="flex flex-col gap-4 p-6">
-        <h1 className="text-xl font-semibold text-ink">Where are you working today?</h1>
+        <h1 className="text-xl font-semibold text-ink">{t('whereWorking')}</h1>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {enrollments.map((e) => (
             <button key={e.token}
@@ -580,7 +564,7 @@ export default function KioskPage() {
         </div>
         <button onClick={() => setAdding(true)}
           className="self-start rounded-control border border-line px-3 py-2 text-sm text-ink-muted">
-          Add a location
+          {t('addLocation')}
         </button>
       </div>
     )
@@ -636,19 +620,21 @@ export default function KioskPage() {
         <div className="flex items-center gap-2.5">
           {onShift !== null && (
             <span className={`rounded-full border px-4 py-2 text-sm font-medium backdrop-blur-xl ${chrome.chip}`}>
-              {onShift} on the clock
+              {t('onTheClockCount', { count: onShift })}
             </span>
           )}
           {selected && (
             <span className={`rounded-full border px-4 py-2 text-sm font-medium backdrop-blur-xl ${chrome.chip}`}>
-              {STATE_LABEL[punchState.data?.state ?? ''] ?? 'Checking …'}
+              {punchState.data?.state
+                ? t(`state.${punchState.data.state}`, { defaultValue: t('state.checking') })
+                : t('state.checking')}
             </span>
           )}
           {enrollments.length > 1 && (
             <button
               onClick={() => { setActive(null); resetToIdle() }}
               className={`rounded-full border px-4 py-2 text-sm backdrop-blur-xl transition-colors ${chrome.chip}`}>
-              Switch location
+              {t('switchLocation')}
             </button>
           )}
           {/* Day/night is a property of the ROOM this tablet is mounted in, so
@@ -659,7 +645,7 @@ export default function KioskPage() {
               setTheme(next)
               localStorage.setItem(THEME_KEY, next)
             }}
-            aria-label={theme === 'light' ? 'Switch to dark' : 'Switch to light'}
+            aria-label={theme === 'light' ? t('switchToDark') : t('switchToLight')}
             className={`rounded-full border px-3.5 py-2 text-sm backdrop-blur-xl transition-colors ${chrome.chip}`}>
             {theme === 'light' ? '☾' : '☀'}
           </button>
@@ -676,7 +662,7 @@ export default function KioskPage() {
         // on a scroller centres the overflow too, which clips the first and
         // last rows out of reach.
         <div className="relative flex min-h-0 flex-1 flex-col overflow-y-auto px-8 py-6">
-          {roster.isPending && <p className={`text-center ${chrome.mutedInk}`}>Loading roster …</p>}
+          {roster.isPending && <p className={`text-center ${chrome.mutedInk}`}>{t('loadingRoster')}</p>}
           {roster.isError && (
             <p className="text-center text-danger-red">
               Roster failed: {errorMessage(roster.error)}
@@ -695,7 +681,7 @@ export default function KioskPage() {
             </div>
           )}
           {roster.data && roster.data.length === 0 && (
-            <p className={`text-center ${chrome.mutedInk}`}>Nobody is assigned to this property yet.</p>
+            <p className={`text-center ${chrome.mutedInk}`}>{t('noOneAssigned')}</p>
           )}
         </div>
       ) : (
@@ -722,14 +708,14 @@ export default function KioskPage() {
         {matching && !selected && !searching && (
           <>
             <p className="text-base text-white/80">
-              Step up to the camera and tap — we&apos;ll find your timecard.
+              {t('cameraPrompt')}
             </p>
             <button
               disabled={identify.isPending}
               onClick={() => identify.mutate()}
-              aria-label="Tap to clock in or out"
+              aria-label={t('tapToPunch')}
               className="w-full max-w-2xl rounded-[28px] bg-accent px-8 py-7 text-2xl font-semibold text-accent-contrast shadow-[0_16px_44px_-16px_rgb(79_70_229/0.9)] transition-transform active:scale-[0.98] disabled:opacity-50">
-              {identify.isPending ? 'Looking …' : 'Tap to clock in or out'}
+              {identify.isPending ? t('looking') : t('tapToPunch')}
             </button>
           </>
         )}
@@ -739,17 +725,17 @@ export default function KioskPage() {
         {!selected && ((matching && searching) || configDown) && (
           <div className="w-full max-w-2xl rounded-[26px] border border-white/10 bg-white/[0.08] p-6 shadow-[0_20px_60px_-20px_rgb(0_0_0/0.8)] backdrop-blur-2xl backdrop-saturate-150">
             {configDown && !missState && (
-              <p className="mb-3 text-sm text-ink">{MISS_MESSAGES['error']}</p>
+              <p className="mb-3 text-sm text-ink">{t('miss.error')}</p>
             )}
             {missState && (
               <p className="mb-3 text-sm text-ink">
-                {MISS_MESSAGES[missState] ?? MISS_MESSAGES['error']}
+                {t(`miss.${missState}`, { defaultValue: t('miss.error') })}
               </p>
             )}
             <input
               className={`${controlClass} h-14 w-full px-4 text-lg`}
-              aria-label="Search your name"
-              placeholder="Type at least 3 letters of your name"
+              aria-label={t('searchNameLabel')}
+              placeholder={t('searchNamePlaceholder')}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               autoFocus
@@ -763,13 +749,13 @@ export default function KioskPage() {
                 </button>
               ))}
               {search.data && search.data.length === 0 && needle.length >= 3 && (
-                <p className="text-sm text-ink-muted">No one found — check the spelling.</p>
+                <p className="text-sm text-ink-muted">{t('noOneFound')}</p>
               )}
             </div>
             <button
               onClick={() => { if (configDown) void config.refetch(); else resetToIdle() }}
               className="mt-4 h-12 w-full rounded-control border border-line text-sm text-ink-muted">
-              {configDown ? 'Try again' : 'Back to camera'}
+              {configDown ? t('tryAgain') : t('backToCamera')}
             </button>
           </div>
         )}
@@ -777,7 +763,7 @@ export default function KioskPage() {
         {selected && !showWeek && (
           <div className="flex w-full max-w-5xl flex-col items-center gap-5">
             <p className="text-2xl font-semibold text-white">
-              {identified ? `Hi ${selected.name}` : selected.name}
+              {identified ? t('greeting', { name: selected.name }) : selected.name}
             </p>
             {/* Only the punches the server would ACCEPT. You cannot start a
                 lunch you have not clocked in for, and you cannot clock out
@@ -794,13 +780,13 @@ export default function KioskPage() {
             </div>
             {allowed !== undefined && offered.length === 0 && (
               <p className="text-base text-white/80">
-                Nothing to punch right now — see a manager.
+                {t('nothingToPunch')}
               </p>
             )}
             <div className="flex flex-wrap justify-center gap-3">
               <button onClick={() => setShowWeek(true)}
                 className="rounded-full border border-white/15 bg-white/[0.06] px-6 py-3 text-base font-medium text-white backdrop-blur-xl transition-colors hover:bg-white/[0.14]">
-                My week
+                {t('myWeek')}
               </button>
               {identified && (
                 <button
@@ -811,12 +797,12 @@ export default function KioskPage() {
                     setSearching(true)
                   }}
                   className="rounded-full border border-white/15 bg-white/[0.06] px-6 py-3 text-base text-white/80 backdrop-blur-xl transition-colors hover:bg-white/[0.14]">
-                  Not me
+                  {t('notMe')}
                 </button>
               )}
               <button onClick={resetToIdle}
                 className="rounded-full border border-white/15 bg-white/[0.06] px-6 py-3 text-base text-white/80 backdrop-blur-xl transition-colors hover:bg-white/[0.14]">
-                Cancel
+                {t('cancel')}
               </button>
             </div>
           </div>
@@ -825,9 +811,9 @@ export default function KioskPage() {
         {selected && showWeek && (
           <div className="w-full max-w-3xl rounded-[26px] border border-white/10 bg-white/[0.08] p-6 shadow-[0_20px_60px_-20px_rgb(0_0_0/0.8)] backdrop-blur-2xl backdrop-saturate-150">
           <p className="mb-3 text-lg text-ink">
-            {selected.name} — week of {weekStart}
+            {t('weekOf', { name: selected.name, weekStart })}
           </p>
-          {myWeek.isPending && <p className="text-sm text-ink-muted">Loading week …</p>}
+          {myWeek.isPending && <p className="text-sm text-ink-muted">{t('loadingWeek')}</p>}
           {myWeek.isError && (
             <p className="text-sm text-danger-red">
               Week failed: {errorMessage(myWeek.error)}
@@ -861,11 +847,11 @@ export default function KioskPage() {
                 })}
               </ul>
             ) : (
-              <p className="py-3 text-lg text-ink-muted">No published schedule yet</p>
+              <p className="py-3 text-lg text-ink-muted">{t('noPublishedSchedule')}</p>
             ))}
           <button onClick={() => setShowWeek(false)}
             className="mt-4 h-12 w-full rounded-control border border-line text-sm text-ink-muted">
-            Back
+            {t('back')}
           </button>
           </div>
         )}

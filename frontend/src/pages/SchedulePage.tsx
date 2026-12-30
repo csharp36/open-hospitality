@@ -52,7 +52,7 @@ import type {
   StandardBasis,
   TargetDay,
 } from '../api/types'
-import { fmtMoney } from '../lib/format'
+import { usePropertyFormat } from '../lib/usePropertyFormat'
 import Modal from '../components/Modal'
 import { hasRole } from '../lib/roles'
 import { useGlobalProperty } from '../lib/propertyContext'
@@ -1592,6 +1592,7 @@ function warningLine(w: ScheduleProjectionWarning): string {
 }
 
 function ProjectionPanel({ scheduleId }: { scheduleId: number }) {
+  const { fmtMoney } = usePropertyFormat()
   const projection = useQuery({
     queryKey: ['schedule-projection', scheduleId],
     queryFn: () => getProjection(scheduleId),
