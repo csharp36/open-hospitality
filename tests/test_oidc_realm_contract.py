@@ -180,3 +180,56 @@ def test_the_test_harness_org_claim_matches_the_realm() -> None:
     # The pinned SHAPE: list of alias strings — the KC 26 default-mapper
     # output (multivalued, JSON type "String"; no ids, no attributes).
     assert claims["organization"] == [_DEV_ORG_ALIAS]
+
+
+def _parse_properties_file(path: Path) -> dict[str, str]:
+    entries: dict[str, str] = {}
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or line.startswith("!"):
+            continue
+        key, sep, value = line.partition("=")
+        assert sep == "=", f"malformed line in {path.name}: {raw_line!r}"
+        entries[key.strip()] = value.strip()
+    return entries
+
+
+def test_keycloak_login_theme_has_complete_messages_for_every_supported_locale() -> None:
+    """Every locale declared in `realm-usali.json["supportedLocales"]` must have
+    a matching `messages_{locale}.properties` file with exact key parity to
+    `messages_en.properties`, non-empty values, and properly escaped apostrophes
+    (Java `MessageFormat` strips lone single quotes unless doubled as `''`)."""
+    realm = _realm()
+    supported_locales = realm.get("supportedLocales", [])
+    assert supported_locales, "realm must declare supportedLocales"
+    assert "de" in supported_locales
+
+    messages_dir = (
+        Path(__file__).resolve().parents[1]
+        / "keycloak"
+        / "themes"
+        / "usali"
+        / "login"
+        / "messages"
+    )
+    en_path = messages_dir / "messages_en.properties"
+    assert en_path.exists(), f"missing base locale file: {en_path}"
+    en_entries = _parse_properties_file(en_path)
+    assert len(en_entries) >= 11
+
+    for locale in supported_locales:
+        path = messages_dir / f"messages_{locale}.properties"
+        assert path.exists(), f"missing Keycloak messages file for locale {locale!r}: {path}"
+        entries = _parse_properties_file(path)
+        assert set(entries) == set(en_entries), (
+            f"{path.name} keys differ from messages_en.properties: "
+            f"missing={set(en_entries) - set(entries)}, extra={set(entries) - set(en_entries)}"
+        )
+        for key, value in entries.items():
+            assert value.strip(), f"{path.name} has empty value for {key!r}"
+            # Java MessageFormat requires apostrophes to be doubled as `''`.
+            without_escaped = value.replace("''", "")
+            assert "'" not in without_escaped, (
+                f"{path.name} key {key!r} contains an unescaped single apostrophe: {value!r}"
+            )
+

@@ -26,6 +26,12 @@ _CREDENTIAL_URL_FIELDS = (
     "cloudbeds_base_url",
     "cloudbeds_authorize_url",
     "cloudbeds_token_url",
+    "apaleo_base_url",
+    "apaleo_authorize_url",
+    "apaleo_token_url",
+    "enable_banking_base_url",
+    "truelayer_base_url",
+    "truelayer_auth_url",
 )
 
 

@@ -7,6 +7,8 @@ vi.mock('../api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/client')>()),
   getMe: vi.fn(),
   getProperties: vi.fn(),
+  getBankProviders: vi.fn(),
+  createBankLinkToken: vi.fn(),
   getBankConnections: vi.fn(),
   connectBank: vi.fn(),
   disconnectBank: vi.fn(),
@@ -21,9 +23,11 @@ vi.mock('../api/client', async (importOriginal) => ({
 
 import {
   connectBank,
+  createBankLinkToken,
   disconnectBank,
   excludeBankTransaction,
   getBankConnections,
+  getBankProviders,
   getBankReconciliation,
   getBankTransactions,
   getMe,
@@ -53,6 +57,37 @@ beforeEach(() => {
   vi.mocked(getProperties).mockResolvedValue([
     { property_id: 'HISJ', pms_source: 'OPERA', first_date: '2026-07-07', last_date: '2026-07-07', name: 'HISJ' },
   ])
+  vi.mocked(getBankProviders).mockResolvedValue({
+    providers: [
+      {
+        provider: 'plaid',
+        label: 'Plaid (US/CA/UK/EU)',
+        regions: ['US', 'CA', 'UK', 'EU'],
+        countries: ['US', 'CA', 'GB', 'IE', 'FR', 'DE', 'ES', 'NL'],
+        configured: true,
+      },
+      {
+        provider: 'enable_banking',
+        label: 'Enable Banking (EU/DACH PSD2)',
+        regions: ['EU', 'DACH'],
+        countries: ['DE', 'AT', 'CH', 'FR', 'ES', 'IT', 'NL', 'IE'],
+        configured: true,
+      },
+      {
+        provider: 'truelayer',
+        label: 'TrueLayer (UK/EU Open Banking)',
+        regions: ['UK', 'EU'],
+        countries: ['GB', 'IE', 'FR', 'DE', 'ES', 'IT', 'NL'],
+        configured: true,
+      },
+    ],
+  })
+  vi.mocked(createBankLinkToken).mockResolvedValue({
+    link_token: 'eb-session-token-1',
+    expiration: '2026-12-30T21:00:00Z',
+    provider: 'enable_banking',
+    auth_url: 'https://tilisy.enablebanking.com/auth?session=1',
+  })
   vi.mocked(getBankConnections).mockResolvedValue({
     connections: [
       {
@@ -315,5 +350,81 @@ describe('BankPage', () => {
     const table = await screen.findByRole('table', { name: 'Bank transactions' })
     expect(within(table).getByText('£740.25')).toBeInTheDocument()
     expect(within(table).getByText('€315.00')).toBeInTheDocument()
+  })
+
+  // --- Phase 2A: Multi-Provider Open Banking (Enable Banking & TrueLayer) ----
+
+  it('starts an Enable Banking Open Banking session and connects with provider enable_banking', async () => {
+    renderBankPage()
+    await screen.findByText(/first hotel bank/i)
+
+    const providerSelect = screen.getByLabelText(/bank feed provider/i)
+    fireEvent.change(providerSelect, { target: { value: 'enable_banking' } })
+
+    // Label switches from Plaid public token to Open Banking auth code/session token.
+    const codeInput = screen.getByLabelText(/authorization code \/ session token/i)
+    expect(codeInput).toBeInTheDocument()
+
+    // Start Open Banking session calls createBankLinkToken('enable_banking') and displays auth_url.
+    fireEvent.click(screen.getByRole('button', { name: /start open banking session/i }))
+    await waitFor(() => {
+      expect(createBankLinkToken).toHaveBeenCalledWith('enable_banking')
+    })
+    const status = await screen.findByRole('status')
+    expect(status).toHaveTextContent(/eb-session-token-1/i)
+    const consentLink = within(status).getByRole('link', { name: /open bank consent portal/i })
+    expect(consentLink).toHaveAttribute(
+      'href',
+      'https://tilisy.enablebanking.com/auth?session=1',
+    )
+
+    fireEvent.change(codeInput, { target: { value: 'eb-auth-code-99' } })
+    fireEvent.change(screen.getByLabelText(/institution label/i), {
+      target: { value: 'Deutsche Bank' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /connect bank/i }))
+
+    await waitFor(() => {
+      expect(connectBank).toHaveBeenCalledWith({
+        public_token: 'eb-auth-code-99',
+        institution_name: 'Deutsche Bank',
+        provider: 'enable_banking',
+      })
+    })
+  })
+
+  it('selects TrueLayer and connects with provider truelayer', async () => {
+    vi.mocked(createBankLinkToken).mockResolvedValue({
+      link_token: 'tl-link-token-7',
+      expiration: '2026-12-30T21:00:00Z',
+      provider: 'truelayer',
+      auth_url: 'https://auth.truelayer.com/?state=tl-7',
+    })
+
+    renderBankPage()
+    await screen.findByText(/first hotel bank/i)
+
+    fireEvent.change(screen.getByLabelText(/bank feed provider/i), {
+      target: { value: 'truelayer' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /start open banking session/i }))
+
+    await waitFor(() => {
+      expect(createBankLinkToken).toHaveBeenCalledWith('truelayer')
+    })
+    expect(await screen.findByRole('status')).toHaveTextContent(/tl-link-token-7/i)
+
+    fireEvent.change(screen.getByLabelText(/authorization code \/ session token/i), {
+      target: { value: 'tl-code-55' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /connect bank/i }))
+
+    await waitFor(() => {
+      expect(connectBank).toHaveBeenCalledWith({
+        public_token: 'tl-code-55',
+        institution_name: null,
+        provider: 'truelayer',
+      })
+    })
   })
 })

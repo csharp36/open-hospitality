@@ -113,6 +113,24 @@ describe('i18n initialization', () => {
     // Global active language remains 'en'.
     expect(i18n.language).toBe('en')
   })
+
+  it('resolves de, de-DE, de-AT, and de-CH bundles cleanly via getFixedT without changing default language', () => {
+    for (const lng of ['de', 'de-DE', 'de-AT', 'de-CH'] as const) {
+      const tKiosk = i18n.getFixedT(lng, 'kiosk')
+      expect(tKiosk('punches.clock_in.label')).toBe('Einstempeln')
+      expect(tKiosk('punches.lunch_start.label')).toBe('Pause starten')
+      expect(tKiosk('punches.lunch_end.label')).toBe('Pause beenden')
+      expect(tKiosk('punches.clock_out.label')).toBe('Ausstempeln')
+      expect(tKiosk('state.in')).toBe('Im Dienst')
+      expect(tKiosk('pin.enterPrompt')).toBe('4–6-stellige PIN eingeben')
+      expect(i18n.getFixedT(lng, 'common')('actions.save')).toBe('Speichern')
+      expect(i18n.getFixedT(lng, 'nav')('items.employees')).toBe('Mitarbeitende')
+      expect(i18n.getFixedT(lng, 'nav')('items.gl')).toBe('Hauptbuch')
+    }
+
+    // Global active language remains 'en'.
+    expect(i18n.language).toBe('en')
+  })
 })
 
 describe('pct', () => {

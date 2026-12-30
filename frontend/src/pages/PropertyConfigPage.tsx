@@ -6,9 +6,9 @@ import { Badge, Card, PageHeader, cellClass, controlClass, controlLargeClass, he
 import Modal from '../components/Modal'
 import {
   addOoo, createProperty, deletePropertyPmsConnection, getCloudbedsAuthorizeUrl,
-  getFiscalPeriods, getMe, getPropertyConfig, getPropertyPmsConnection, removeOoo,
-  savePropertyPmsConnection, setCrmRef, setFiscalCalendar, setInventory, syncPropertyPms,
-  updateProperty,
+  getFiscalPeriods, getMe, getPmsAuthorizeUrl, getPropertyConfig, getPropertyPmsConnection,
+  removeOoo, savePropertyPmsConnection, setCrmRef, setFiscalCalendar, setInventory,
+  syncPropertyPms, updateProperty,
 } from '../api/client'
 import {
   OOO_REASONS, type BiometricPosture, type CreatePropertyRequest, type CreatePropertyResponse,
@@ -27,6 +27,7 @@ const route = getRouteApi('/property-config')
 function pmsProviderLabel(provider: string): string {
   if (provider === 'mews') return 'Mews'
   if (provider === 'cloudbeds') return 'Cloudbeds'
+  if (provider === 'apaleo') return 'Apaleo'
   return provider
 }
 
@@ -315,6 +316,8 @@ type RegionPresetKey =
   | 'AU'
   | 'NZ'
   | 'DE'
+  | 'AT'
+  | 'CH'
   | 'AE'
   | 'IN'
 
@@ -336,6 +339,8 @@ const REGION_PRESETS: readonly RegionPreset[] = [
   { key: 'AU', label: 'Australia (AUD · en-AU)', country_code: 'AU', currency: 'AUD', locale: 'en-AU', timezone: 'Australia/Sydney' },
   { key: 'NZ', label: 'New Zealand (NZD · en-NZ)', country_code: 'NZ', currency: 'NZD', locale: 'en-NZ', timezone: 'Pacific/Auckland' },
   { key: 'DE', label: 'Germany (EUR · de-DE)', country_code: 'DE', currency: 'EUR', locale: 'de-DE', timezone: 'Europe/Berlin' },
+  { key: 'AT', label: 'Austria (EUR · de-AT)', country_code: 'AT', currency: 'EUR', locale: 'de-AT', timezone: 'Europe/Vienna' },
+  { key: 'CH', label: 'Switzerland (CHF · de-CH)', country_code: 'CH', currency: 'CHF', locale: 'de-CH', timezone: 'Europe/Zurich' },
   { key: 'AE', label: 'UAE (AED · en-AE)', country_code: 'AE', currency: 'AED', locale: 'en-AE', timezone: 'Asia/Dubai' },
   { key: 'IN', label: 'India (INR · en-IN)', country_code: 'IN', currency: 'INR', locale: 'en-IN', timezone: 'Asia/Kolkata' },
 ]
@@ -356,7 +361,7 @@ function matchRegionPreset(
 
 // --- Add property modal ------------------------------------------------------
 
-const PMS_SOURCES = ['OPERA', 'AUTOCLERK', 'CHOICEADVANTAGE', 'HOTELKEY', 'MEWS', 'CLOUDBEDS'] as const
+const PMS_SOURCES = ['OPERA', 'AUTOCLERK', 'CHOICEADVANTAGE', 'HOTELKEY', 'MEWS', 'CLOUDBEDS', 'APALEO'] as const
 
 function AddPropertyModal({
   onClose,
@@ -1842,7 +1847,7 @@ function PmsConnectorSection({
   const [accessToken, setAccessToken] = useState('')
   const [externalPropertyId, setExternalPropertyId] = useState('')
   const [apiBaseUrl, setApiBaseUrl] = useState('')
-  const [showCloudbedsDirect, setShowCloudbedsDirect] = useState(false)
+  const [showDirectToken, setShowDirectToken] = useState(false)
   const [editingCredentials, setEditingCredentials] = useState(false)
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false)
   const [businessDate, setBusinessDate] = useState<string>(() => yesterdayIso())
@@ -1860,14 +1865,17 @@ function PmsConnectorSection({
       setExternalPropertyId('')
       setApiBaseUrl('')
       setEditingCredentials(false)
-      setShowCloudbedsDirect(false)
+      setShowDirectToken(false)
       void qc.invalidateQueries({ queryKey: ['property-pms-connection', propertyId] })
       void qc.invalidateQueries({ queryKey: ['pms-connections'] })
     },
   })
 
   const oauthMutation = useMutation({
-    mutationFn: () => getCloudbedsAuthorizeUrl(propertyId),
+    mutationFn: (provider: 'cloudbeds' | 'apaleo') =>
+      provider === 'cloudbeds'
+        ? getCloudbedsAuthorizeUrl(propertyId)
+        : getPmsAuthorizeUrl(propertyId, provider),
     onSuccess: (res) => {
       window.location.assign(res.url)
     },
@@ -1915,8 +1923,8 @@ function PmsConnectorSection({
         <div>
           <h2 className="text-sm font-semibold text-ink">Direct Cloud PMS API connector</h2>
           <p className="mt-0.5 text-xs text-ink-muted">
-            Pull daily revenue, taxes, settlements, and KPIs directly from Mews or Cloudbeds into
-            the USALI ledger without manual file exports.
+            Pull daily revenue, taxes, settlements, and KPIs directly from Mews, Cloudbeds, or
+            Apaleo into the USALI ledger without manual file exports.
           </p>
         </div>
         {connection !== null && (
@@ -2095,7 +2103,7 @@ function PmsConnectorSection({
           {!canManage ? (
             <p className="text-sm text-ink-muted">
               No direct Cloud PMS API connection configured. Ask an organization admin to connect
-              Mews or Cloudbeds.
+              Mews, Cloudbeds, or Apaleo.
             </p>
           ) : (
             <div className="flex flex-col gap-4">
@@ -2107,12 +2115,14 @@ function PmsConnectorSection({
                   value={providerChoice}
                   onChange={(e) => {
                     setProviderChoice(e.target.value as PmsApiProvider)
+                    setShowDirectToken(false)
                     saveMutation.reset()
                     oauthMutation.reset()
                   }}
                 >
                   <option value="mews">Mews Connector API</option>
                   <option value="cloudbeds">Cloudbeds REST API</option>
+                  <option value="apaleo">Apaleo Open API</option>
                 </select>
               </label>
 
@@ -2174,19 +2184,27 @@ function PmsConnectorSection({
                     <button
                       type="button"
                       disabled={oauthMutation.isPending}
-                      onClick={() => oauthMutation.mutate()}
+                      onClick={() => oauthMutation.mutate(providerChoice)}
                       className="rounded-control bg-accent px-3 py-2 text-sm font-medium text-accent-contrast disabled:opacity-50"
                     >
-                      {oauthMutation.isPending ? 'Redirecting…' : 'Connect Cloudbeds (OAuth)'}
+                      {oauthMutation.isPending
+                        ? 'Redirecting…'
+                        : providerChoice === 'apaleo'
+                          ? 'Connect Apaleo (OAuth)'
+                          : 'Connect Cloudbeds (OAuth)'}
                     </button>
                     <button
                       type="button"
-                      onClick={() => setShowCloudbedsDirect((prev) => !prev)}
+                      onClick={() => setShowDirectToken((prev) => !prev)}
                       className="rounded-control border border-line px-3 py-2 text-xs font-medium text-ink hover:bg-surface-sunken"
                     >
-                      {showCloudbedsDirect
-                        ? 'Hide direct API token form'
-                        : 'Use direct API token instead'}
+                      {providerChoice === 'apaleo'
+                        ? showDirectToken
+                          ? 'Hide direct Bearer token form'
+                          : 'Use direct Bearer token instead'
+                        : showDirectToken
+                          ? 'Hide direct API token form'
+                          : 'Use direct API token instead'}
                     </button>
                   </div>
 
@@ -2199,7 +2217,7 @@ function PmsConnectorSection({
                     </p>
                   )}
 
-                  {showCloudbedsDirect && (
+                  {showDirectToken && (
                     <form
                       className="flex flex-col gap-3 border-t border-line pt-3"
                       onSubmit={handleDirectSubmit}
@@ -2207,11 +2225,13 @@ function PmsConnectorSection({
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                         <label
                           className="flex flex-col gap-1 text-sm"
-                          htmlFor="pms-cloudbeds-access-token"
+                          htmlFor={`pms-${providerChoice}-access-token`}
                         >
-                          <span className="text-xs font-medium text-ink-muted">API token</span>
+                          <span className="text-xs font-medium text-ink-muted">
+                            {providerChoice === 'apaleo' ? 'Bearer token' : 'API token'}
+                          </span>
                           <input
-                            id="pms-cloudbeds-access-token"
+                            id={`pms-${providerChoice}-access-token`}
                             type="password"
                             required
                             autoComplete="off"
@@ -2222,15 +2242,19 @@ function PmsConnectorSection({
                         </label>
                         <label
                           className="flex flex-col gap-1 text-sm"
-                          htmlFor="pms-cloudbeds-external-id"
+                          htmlFor={`pms-${providerChoice}-external-id`}
                         >
                           <span className="text-xs font-medium text-ink-muted">
                             Property ID (optional)
                           </span>
                           <input
-                            id="pms-cloudbeds-external-id"
+                            id={`pms-${providerChoice}-external-id`}
                             type="text"
-                            placeholder="Auto-detected on verify"
+                            placeholder={
+                              providerChoice === 'apaleo'
+                                ? 'e.g. BER (auto-detected if omitted)'
+                                : 'Auto-detected on verify'
+                            }
                             className={controlClass}
                             value={externalPropertyId}
                             onChange={(e) => setExternalPropertyId(e.target.value)}
@@ -2238,15 +2262,19 @@ function PmsConnectorSection({
                         </label>
                         <label
                           className="flex flex-col gap-1 text-sm"
-                          htmlFor="pms-cloudbeds-base-url"
+                          htmlFor={`pms-${providerChoice}-base-url`}
                         >
                           <span className="text-xs font-medium text-ink-muted">
                             API base URL (optional)
                           </span>
                           <input
-                            id="pms-cloudbeds-base-url"
+                            id={`pms-${providerChoice}-base-url`}
                             type="url"
-                            placeholder="https://api.cloudbeds.com/api/v1.2"
+                            placeholder={
+                              providerChoice === 'apaleo'
+                                ? 'https://api.apaleo.com'
+                                : 'https://api.cloudbeds.com/api/v1.2'
+                            }
                             className={controlClass}
                             value={apiBaseUrl}
                             onChange={(e) => setApiBaseUrl(e.target.value)}

@@ -27,12 +27,13 @@ vi.mock('../api/client', async (importOriginal) => ({
   getPropertyPmsConnection: vi.fn(),
   savePropertyPmsConnection: vi.fn(),
   getCloudbedsAuthorizeUrl: vi.fn(),
+  getPmsAuthorizeUrl: vi.fn(),
   deletePropertyPmsConnection: vi.fn(),
   syncPropertyPms: vi.fn(),
 }))
 import {
   ApiError, createProperty, deletePropertyPmsConnection, getCloudbedsAuthorizeUrl,
-  getFiscalPeriods, getIntakeAddress, getIntakeEvents, getMe, getProperties,
+  getFiscalPeriods, getIntakeAddress, getIntakeEvents, getMe, getPmsAuthorizeUrl, getProperties,
   getPropertyConfig, getPropertyPmsConnection, savePropertyPmsConnection, setCrmRef,
   syncPropertyPms, updateProperty,
 } from '../api/client'
@@ -686,6 +687,7 @@ describe('PropertyConfigPage', () => {
     )
     expect(values).toContain('MEWS')
     expect(values).toContain('CLOUDBEDS')
+    expect(values).toContain('APALEO')
   })
 
   it('connects Mews Connector API with access token and optional enterprise ID', async () => {
@@ -854,6 +856,139 @@ describe('PropertyConfigPage', () => {
     expect(alert).toHaveTextContent(/PMS connection failed: access_denied/i)
     await waitFor(() => {
       expect(router.state.location.search).not.toHaveProperty('pms_error')
+    })
+  })
+
+  // --- Phase 2A: DACH presets (AT/CH) & Apaleo PMS connector -----------------
+
+  it('offers Austria (AT) and Switzerland (CH) DACH presets in Region & Currency', async () => {
+    vi.mocked(getPropertyConfig).mockResolvedValue({
+      property_id: 'HISJ',
+      country_code: 'DE',
+      currency: 'EUR',
+      locale: 'de-DE',
+      timezone: 'Europe/Berlin',
+      inventory: [],
+      out_of_order: [],
+      fiscal_calendar: null,
+      crm_ref: null,
+    })
+    vi.mocked(updateProperty).mockResolvedValue({
+      property_id: 'HISJ',
+      name: 'Alpine Hotel',
+      pms_source: 'APALEO',
+      detection_aliases: ['Alpine Hotel'],
+      country_code: 'CH',
+      currency: 'CHF',
+      locale: 'de-CH',
+      timezone: 'Europe/Zurich',
+    })
+
+    renderPage()
+
+    const section = await screen.findByRole('region', { name: /region and currency/i })
+    const presetSelect = within(section).getByLabelText(/country preset/i)
+
+    fireEvent.change(presetSelect, { target: { value: 'AT' } })
+    expect(within(section).getByLabelText(/country code/i)).toHaveValue('AT')
+    expect(within(section).getByLabelText(/currency/i)).toHaveValue('EUR')
+    expect(within(section).getByLabelText(/locale/i)).toHaveValue('de-AT')
+    expect(within(section).getByLabelText(/timezone/i)).toHaveValue('Europe/Vienna')
+
+    fireEvent.change(presetSelect, { target: { value: 'CH' } })
+    expect(within(section).getByLabelText(/country code/i)).toHaveValue('CH')
+    expect(within(section).getByLabelText(/currency/i)).toHaveValue('CHF')
+    expect(within(section).getByLabelText(/locale/i)).toHaveValue('de-CH')
+    expect(within(section).getByLabelText(/timezone/i)).toHaveValue('Europe/Zurich')
+
+    fireEvent.click(within(section).getByRole('button', { name: /save region & currency/i }))
+
+    await waitFor(() => {
+      expect(updateProperty).toHaveBeenCalledWith('HISJ', {
+        country_code: 'CH',
+        currency: 'CHF',
+        locale: 'de-CH',
+        timezone: 'Europe/Zurich',
+      })
+    })
+  })
+
+  it('starts Apaleo OAuth authorization via getPmsAuthorizeUrl and redirects to returned URL', async () => {
+    vi.mocked(getPmsAuthorizeUrl).mockResolvedValue({
+      url: 'https://identity.apaleo.com/connect/authorize?state=pms_apaleo%3A1',
+    })
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+
+    renderPage()
+
+    const section = await screen.findByRole('region', { name: /direct cloud pms api connector/i })
+    const providerSelect = await within(section).findByLabelText(/cloud pms provider/i)
+    fireEvent.change(providerSelect, { target: { value: 'apaleo' } })
+
+    fireEvent.click(within(section).getByRole('button', { name: /connect apaleo \(oauth\)/i }))
+
+    await waitFor(() => {
+      expect(getPmsAuthorizeUrl).toHaveBeenCalledWith('HISJ', 'apaleo')
+      expect(assign).toHaveBeenCalledWith(
+        'https://identity.apaleo.com/connect/authorize?state=pms_apaleo%3A1',
+      )
+    })
+    vi.unstubAllGlobals()
+  })
+
+  it('connects Apaleo via collapsible direct Bearer token form', async () => {
+    vi.mocked(savePropertyPmsConnection).mockResolvedValue({
+      connection: {
+        property_id: 'HISJ',
+        provider: 'apaleo',
+        external_property_id: 'BER',
+        api_base_url: null,
+        has_access_token: true,
+        has_refresh_token: false,
+        token_expires_at: null,
+        last_synced_at: null,
+        last_sync_business_date: null,
+        last_sync_status: null,
+        last_sync_error: null,
+        connected_at: '2026-12-30T10:00:00Z',
+        connected_by: 'u',
+      },
+    })
+
+    renderPage()
+
+    const section = await screen.findByRole('region', { name: /direct cloud pms api connector/i })
+    fireEvent.change(await within(section).findByLabelText(/cloud pms provider/i), {
+      target: { value: 'apaleo' },
+    })
+    fireEvent.click(
+      within(section).getByRole('button', { name: /use direct bearer token instead/i }),
+    )
+
+    const tokenInput = within(section).getByLabelText(/bearer token/i)
+    expect(tokenInput).toHaveAttribute('type', 'password')
+    fireEvent.change(tokenInput, { target: { value: 'apaleo-bearer-secret' } })
+    fireEvent.change(within(section).getByLabelText(/property id/i), {
+      target: { value: 'BER' },
+    })
+    fireEvent.click(within(section).getByRole('button', { name: /verify & connect/i }))
+
+    await waitFor(() => {
+      expect(savePropertyPmsConnection).toHaveBeenCalledWith('HISJ', {
+        provider: 'apaleo',
+        access_token: 'apaleo-bearer-secret',
+        external_property_id: 'BER',
+      })
+    })
+  })
+
+  it('shows Apaleo OAuth callback banner and clears URL search params', async () => {
+    const { router } = renderPage('/property-config?pms_connected=apaleo&property=HISJ')
+    const status = await screen.findByRole('status')
+    expect(status).toHaveTextContent(/Apaleo connected for HISJ/i)
+    await waitFor(() => {
+      expect(router.state.location.search).not.toHaveProperty('pms_connected')
     })
   })
 })

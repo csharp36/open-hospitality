@@ -84,3 +84,18 @@
 - {source: CLOUDBEDS, label: "Departures", code: DEPARTURES}
 - {source: CLOUDBEDS, label: "No Shows", code: NO_SHOWS}
 - {source: CLOUDBEDS, label: "In-House Guests", code: IN_HOUSE_PERSONS}
+# Apaleo Headless PMS API (Phase 2A)
+- {source: APALEO, label: "Total Rooms", code: TOTAL_ROOMS}
+- {source: APALEO, label: "Rooms Available", code: ROOMS_AVAILABLE}
+- {source: APALEO, label: "Rooms Occupied", code: ROOMS_OCCUPIED}
+- {source: APALEO, label: "Occupancy %", code: OCCUPANCY_PCT}
+- {source: APALEO, label: "ADR", code: ADR}
+- {source: APALEO, label: "RevPAR", code: REVPAR}
+- {source: APALEO, label: "Room Revenue", code: ROOM_REVENUE}
+- {source: APALEO, label: "F&B Revenue", code: FB_REVENUE}
+- {source: APALEO, label: "Other Revenue", code: OTHER_REVENUE}
+- {source: APALEO, label: "Total Revenue", code: TOTAL_REVENUE}
+- {source: APALEO, label: "Arrivals", code: ARRIVALS}
+- {source: APALEO, label: "Departures", code: DEPARTURES}
+- {source: APALEO, label: "No Shows", code: NO_SHOWS}
+- {source: APALEO, label: "In-House Guests", code: IN_HOUSE_PERSONS}

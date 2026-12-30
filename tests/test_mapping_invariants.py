@@ -30,6 +30,7 @@ _KNOWN_DICTIONARIES = {
     "hotelkey.yaml",
     "mews.yaml",
     "cloudbeds.yaml",
+    "apaleo.yaml",
 }
 
 

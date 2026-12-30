@@ -54,6 +54,12 @@ _CREDENTIAL_URL_FIELDS = (
     "cloudbeds_base_url",
     "cloudbeds_authorize_url",
     "cloudbeds_token_url",
+    "apaleo_base_url",
+    "apaleo_authorize_url",
+    "apaleo_token_url",
+    "enable_banking_base_url",
+    "truelayer_base_url",
+    "truelayer_auth_url",
 )
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
@@ -334,7 +340,7 @@ class Settings(BaseSettings):
     stripe_tax_id_collection_enabled: bool = False
     stripe_local_payment_methods_enabled: bool = False
 
-    # Direct Cloud PMS API connectors (Phase 1C — Mews & Cloudbeds).
+    # Direct Cloud PMS API connectors (Phase 1C / 2A — Mews, Cloudbeds & Apaleo).
     # All optional with safe HTTPS defaults; credential URLs are enforced
     # HTTPS-only for non-loopback hosts in production via _CREDENTIAL_URL_FIELDS.
     mews_base_url: str = "https://api.mews.com"
@@ -344,6 +350,20 @@ class Settings(BaseSettings):
     cloudbeds_token_url: str = "https://hotels.cloudbeds.com/api/v1.1/access_token"
     cloudbeds_client_id: str = ""
     cloudbeds_client_secret: str = ""
+    apaleo_base_url: str = "https://api.apaleo.com"
+    apaleo_authorize_url: str = "https://identity.apaleo.com/connect/authorize"
+    apaleo_token_url: str = "https://identity.apaleo.com/connect/token"
+    apaleo_client_id: str = ""
+    apaleo_client_secret: str = ""
+
+    # EU/DACH & UK Open Banking aggregators (Phase 2A — Enable Banking & TrueLayer).
+    enable_banking_base_url: str = "https://api.enablebanking.com"
+    enable_banking_app_id: str = ""
+    enable_banking_private_key: str = ""
+    truelayer_base_url: str = "https://api.truelayer.com"
+    truelayer_auth_url: str = "https://auth.truelayer.com"
+    truelayer_client_id: str = ""
+    truelayer_client_secret: str = ""
 
     @property
     def is_production(self) -> bool:

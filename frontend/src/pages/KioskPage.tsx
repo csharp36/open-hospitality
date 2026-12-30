@@ -60,12 +60,13 @@ function isDeadDeviceTokenError(e: unknown): boolean {
 
 const PUNCH_TYPES: readonly PunchType[] = ['clock_in', 'lunch_start', 'lunch_end', 'clock_out']
 
-type KioskLang = 'en' | 'es' | 'fr'
+type KioskLang = 'en' | 'es' | 'fr' | 'de'
 
 const KIOSK_LANGS: readonly { code: KioskLang; label: string; locale: string }[] = [
   { code: 'en', label: 'EN', locale: 'en-US' },
   { code: 'es', label: 'ES', locale: 'es-US' },
   { code: 'fr', label: 'FR', locale: 'fr-CA' },
+  { code: 'de', label: 'DE', locale: 'de-DE' },
 ]
 
 function localeToKioskLang(locale: string | null | undefined): KioskLang | null {
@@ -73,6 +74,7 @@ function localeToKioskLang(locale: string | null | undefined): KioskLang | null 
   const lower = locale.toLowerCase()
   if (lower.startsWith('es')) return 'es'
   if (lower.startsWith('fr')) return 'fr'
+  if (lower.startsWith('de')) return 'de'
   if (lower.startsWith('en')) return 'en'
   return null
 }

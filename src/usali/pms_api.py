@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from usali.apaleo_adapter import ApaleoAdapter, exchange_apaleo_code
 from usali.auth import (
     ORG_ADMIN,
     PROPERTY_GM,
@@ -63,9 +64,22 @@ require_pms_admin = require_grants(ORG_ADMIN)
 require_pms_syncer = require_grants(ORG_ADMIN, PROPERTY_GM)
 
 _CLOUDBEDS_STATE_PREFIX = "pms_cloudbeds"
+_APALEO_STATE_PREFIX = "pms_apaleo"
 _STATE_TTL_SECONDS = 600
 _BAD_STATE_DETAIL = "invalid authorization state"
 _MAX_ERROR_DETAIL = 200
+
+PmsProviderName = Literal["mews", "cloudbeds", "apaleo"]
+
+
+def _as_provider_literal(value: str) -> PmsProviderName:
+    if value == "mews":
+        return "mews"
+    if value == "cloudbeds":
+        return "cloudbeds"
+    if value == "apaleo":
+        return "apaleo"
+    raise ValueError(f"unsupported PMS API provider: {value!r}")
 
 
 def _session(request: Request) -> Session:
@@ -79,7 +93,7 @@ class PmsConnectionStatus(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     property_id: str
-    provider: Literal["mews", "cloudbeds"]
+    provider: PmsProviderName
     external_property_id: str | None
     api_base_url: str | None
     has_access_token: bool
@@ -108,7 +122,7 @@ class PropertyPmsConnectionResponse(BaseModel):
 class SavePmsConnectionBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    provider: Literal["mews", "cloudbeds"]
+    provider: PmsProviderName
     access_token: str = Field(min_length=1, max_length=2000)
     external_property_id: str | None = Field(default=None, max_length=128)
     api_base_url: str | None = Field(default=None, max_length=255)
@@ -137,7 +151,7 @@ class PmsSyncResultModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     property_id: str
-    provider: Literal["mews", "cloudbeds"]
+    provider: PmsProviderName
     business_date: str
     batch_id: int
     financial_rows: int
@@ -150,9 +164,7 @@ class PmsSyncResultModel(BaseModel):
 
 
 def _to_status(row: PmsConnection) -> PmsConnectionStatus:
-    provider: Literal["mews", "cloudbeds"] = (
-        "mews" if row.provider == "mews" else "cloudbeds"
-    )
+    provider = _as_provider_literal(row.provider)
     return PmsConnectionStatus(
         property_id=row.property_id,
         provider=provider,
@@ -207,12 +219,28 @@ def build_pms_provider_from_settings(
             client_id=settings.cloudbeds_client_id,
             client_secret=settings.cloudbeds_client_secret,
         )
+    if provider == "apaleo":
+        return ApaleoAdapter(
+            access_token=access_token,
+            refresh_token=refresh_token,
+            token_expires_at=token_expires_at,
+            external_property_id=external_property_id,
+            base_url=api_base_url or settings.apaleo_base_url,
+            token_url=settings.apaleo_token_url,
+            client_id=settings.apaleo_client_id,
+            client_secret=settings.apaleo_client_secret,
+        )
     raise ValueError(f"unsupported PMS API provider: {provider!r}")
 
 
 def cloudbeds_redirect_uri(settings: Settings, public_base_url: str | None = None) -> str:
     base = (public_base_url if public_base_url is not None else settings.public_base_url).rstrip("/")
     return f"{base}/api/pms/cloudbeds/callback"
+
+
+def apaleo_redirect_uri(settings: Settings, public_base_url: str | None = None) -> str:
+    base = (public_base_url if public_base_url is not None else settings.public_base_url).rstrip("/")
+    return f"{base}/api/pms/apaleo/callback"
 
 
 def exchange_cloudbeds_code_from_settings(
@@ -228,33 +256,37 @@ def exchange_cloudbeds_code_from_settings(
     )
 
 
+def exchange_apaleo_code_from_settings(
+    code: str, *, public_base_url: str | None = None
+) -> PmsTokenUpdate:
+    settings = get_settings()
+    return exchange_apaleo_code(
+        code,
+        token_url=settings.apaleo_token_url,
+        client_id=settings.apaleo_client_id,
+        client_secret=settings.apaleo_client_secret,
+        redirect_uri=apaleo_redirect_uri(settings, public_base_url=public_base_url),
+    )
+
+
 # ---------------------------------------------- Domain-tagged OAuth2 HMAC state
 
 
-def sign_cloudbeds_state(
+def _sign_pms_state(
+    prefix: str,
     *,
     org_id: int,
     property_id: str,
     subject: str,
     now: float | None = None,
 ) -> str:
-    """Sign `pms_cloudbeds:{org_id}:{property_id}:{subject}:{expiry}:{mac}`.
-
-    The explicit `pms_cloudbeds:` domain prefix ensures `integrations_api`'s
-    accounting OAuth callback rejects this state immediately (and vice versa).
-    """
     expiry = int((now if now is not None else time.time()) + _STATE_TTL_SECONDS)
-    payload = f"{_CLOUDBEDS_STATE_PREFIX}:{org_id}:{property_id}:{subject}:{expiry}"
+    payload = f"{prefix}:{org_id}:{property_id}:{subject}:{expiry}"
     mac = hmac.new(oauth_state_key(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
     return f"{payload}:{mac}"
 
 
-def verify_cloudbeds_state(state: str) -> tuple[int, str, str] | None:
-    """Verify domain-tagged Cloudbeds state and return `(org_id, property_id, subject)`.
-
-    Checks constant-time MAC BEFORE parsing attacker-controlled bytes and folds
-    every failure mode into `None` (no oracle).
-    """
+def _verify_pms_state(state: str, *, expected_prefix: str) -> tuple[int, str, str] | None:
     payload, separator, mac = state.rpartition(":")
     if not separator:
         return None
@@ -264,7 +296,7 @@ def verify_cloudbeds_state(state: str) -> tuple[int, str, str] | None:
     if not hmac.compare_digest(mac.encode("utf-8"), expected.encode("utf-8")):
         return None
     prefix, sep0, rest = payload.partition(":")
-    if not sep0 or prefix != _CLOUDBEDS_STATE_PREFIX:
+    if not sep0 or prefix != expected_prefix:
         return None
     org_raw, sep1, rest = rest.partition(":")
     if not sep1:
@@ -283,6 +315,58 @@ def verify_cloudbeds_state(state: str) -> tuple[int, str, str] | None:
     if expiry < time.time():
         return None
     return org_id, property_id, subject
+
+
+def sign_cloudbeds_state(
+    *,
+    org_id: int,
+    property_id: str,
+    subject: str,
+    now: float | None = None,
+) -> str:
+    """Sign `pms_cloudbeds:{org_id}:{property_id}:{subject}:{expiry}:{mac}`.
+
+    The explicit `pms_cloudbeds:` domain prefix ensures `integrations_api`'s
+    accounting OAuth callback and Apaleo's callback reject this state immediately.
+    """
+    return _sign_pms_state(
+        _CLOUDBEDS_STATE_PREFIX,
+        org_id=org_id,
+        property_id=property_id,
+        subject=subject,
+        now=now,
+    )
+
+
+def verify_cloudbeds_state(state: str) -> tuple[int, str, str] | None:
+    """Verify domain-tagged Cloudbeds state and return `(org_id, property_id, subject)`."""
+    return _verify_pms_state(state, expected_prefix=_CLOUDBEDS_STATE_PREFIX)
+
+
+def sign_apaleo_state(
+    *,
+    org_id: int,
+    property_id: str,
+    subject: str,
+    now: float | None = None,
+) -> str:
+    """Sign `pms_apaleo:{org_id}:{property_id}:{subject}:{expiry}:{mac}`.
+
+    The explicit `pms_apaleo:` domain prefix ensures Cloudbeds and accounting
+    OAuth callbacks reject this state immediately (and vice versa).
+    """
+    return _sign_pms_state(
+        _APALEO_STATE_PREFIX,
+        org_id=org_id,
+        property_id=property_id,
+        subject=subject,
+        now=now,
+    )
+
+
+def verify_apaleo_state(state: str) -> tuple[int, str, str] | None:
+    """Verify domain-tagged Apaleo state and return `(org_id, property_id, subject)`."""
+    return _verify_pms_state(state, expected_prefix=_APALEO_STATE_PREFIX)
 
 
 # --------------------------------------------------------------- Authenticated routes
@@ -415,9 +499,10 @@ def save_property_pms_connection(
 
 
 @router.get("/properties/{property_id}/pms-connection/authorize")
-def authorize_cloudbeds(
+def authorize_pms_oauth(
     property_id: str,
     request: Request,
+    provider: Literal["cloudbeds", "apaleo"] = Query(default="cloudbeds"),
     principal: Principal = Depends(require_pms_admin),
 ) -> AuthorizeUrlResponse:
     with _session(request) as session:
@@ -436,6 +521,23 @@ def authorize_cloudbeds(
 
     settings = get_settings()
     public_base = str(request.app.state.public_base_url).rstrip("/")
+    if provider == "apaleo":
+        state = sign_apaleo_state(
+            org_id=org_id,
+            property_id=property_id,
+            subject=principal.subject,
+        )
+        params = urlencode(
+            {
+                "client_id": settings.apaleo_client_id,
+                "redirect_uri": apaleo_redirect_uri(settings, public_base_url=public_base),
+                "response_type": "code",
+                "scope": "offline_access openid profile accounting.read reservations.read setup.read",
+                "state": state,
+            }
+        )
+        return AuthorizeUrlResponse(url=f"{settings.apaleo_authorize_url}?{params}")
+
     state = sign_cloudbeds_state(
         org_id=org_id,
         property_id=property_id,
@@ -555,9 +657,7 @@ def sync_property_pms_connection(
         )
         session.commit()
 
-    res_provider: Literal["mews", "cloudbeds"] = (
-        "mews" if result.provider == "mews" else "cloudbeds"
-    )
+    res_provider = _as_provider_literal(result.provider)
     return PmsSyncResultModel(
         property_id=result.property_id,
         provider=res_provider,
@@ -680,4 +780,105 @@ def cloudbeds_oauth_callback(
         session.commit()
 
     qs = urlencode({"pms_connected": "cloudbeds", "property": property_id})
+    return RedirectResponse(url=f"{public_base}/property-config?{qs}", status_code=302)
+
+
+@pms_callback_router.get("/pms/apaleo/callback")
+def apaleo_oauth_callback(
+    request: Request,
+    code: str | None = Query(default=None),
+    state: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+) -> RedirectResponse:
+    """Complete the Apaleo OAuth2 grant and persist encrypted tokens.
+
+    Mounted WITHOUT `operator_gates` in `server.py`; authorization comes
+    exclusively from the domain-tagged `pms_apaleo:...` HMAC `state`.
+    """
+    public_base = str(request.app.state.public_base_url).rstrip("/")
+    verified = verify_apaleo_state(state or "")
+    if verified is None:
+        return _callback_error_redirect(public_base, _BAD_STATE_DETAIL)
+    org_id, property_id, subject = verified
+
+    if error:
+        return _callback_error_redirect(
+            public_base,
+            scrub_error_text(f"Apaleo declined authorization: {error}"),
+        )
+    if not code:
+        return _callback_error_redirect(
+            public_base, "Apaleo returned no authorization code"
+        )
+
+    try:
+        tokens: PmsTokenUpdate = request.app.state.exchange_apaleo_code(code)
+    except PmsError as exc:
+        return _callback_error_redirect(
+            public_base, scrub_error_text(f"Apaleo token exchange failed: {exc}")
+        )
+
+    provider = request.app.state.build_pms_provider(
+        provider="apaleo",
+        access_token=tokens.access_token,
+        refresh_token=tokens.refresh_token,
+        token_expires_at=tokens.token_expires_at,
+        external_property_id=None,
+        api_base_url=None,
+    )
+    try:
+        info = provider.verify()
+    except PmsError as exc:
+        return _callback_error_redirect(
+            public_base,
+            scrub_error_text(
+                f"Apaleo verification failed: {exc}",
+                tokens.access_token,
+                tokens.refresh_token,
+            ),
+        )
+
+    now = datetime.now(UTC)
+    org_factory = OrgBoundSessionFactory(request.app.state.db_session_factory, org_id)
+    with org_factory() as session:
+        prop = session.get(Property, property_id)
+        if prop is None:
+            return _callback_error_redirect(public_base, "property not found")
+        conn = session.scalar(
+            select(PmsConnection).where(PmsConnection.property_id == property_id)
+        )
+        if conn is None:
+            conn = PmsConnection(
+                property_id=property_id,
+                provider="apaleo",
+                external_property_id=info.external_property_id,
+                access_token=tokens.access_token,
+                refresh_token=tokens.refresh_token,
+                token_expires_at=tokens.token_expires_at,
+                api_base_url=None,
+                connected_at=now,
+                connected_by=subject[:64],
+            )
+            session.add(conn)
+        else:
+            conn.provider = "apaleo"
+            conn.external_property_id = info.external_property_id
+            conn.access_token = tokens.access_token
+            conn.refresh_token = tokens.refresh_token
+            conn.token_expires_at = tokens.token_expires_at
+            conn.api_base_url = None
+            conn.last_sync_error = None
+            conn.connected_at = now
+            conn.connected_by = subject[:64]
+        session.add(
+            AuditEvent(
+                actor_subject=subject,
+                action="pms_connection_saved",
+                resource_type="property",
+                resource_id=property_id,
+            )
+        )
+        session.commit()
+
+    qs = urlencode({"pms_connected": "apaleo", "property": property_id})
     return RedirectResponse(url=f"{public_base}/property-config?{qs}", status_code=302)

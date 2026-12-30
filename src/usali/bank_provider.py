@@ -27,6 +27,7 @@ class BankProviderError(Exception):
 class LinkTokenResult:
     link_token: str
     expiration: str
+    auth_url: str | None = None
 
 
 @dataclass(frozen=True)

@@ -37,6 +37,7 @@ _DISPLAY_NAMES = {
     "HOTELKEY": "HotelKey",
     "MEWS": "Mews",
     "CLOUDBEDS": "Cloudbeds",
+    "APALEO": "Apaleo",
 }
 
 

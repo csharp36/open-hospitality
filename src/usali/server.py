@@ -50,9 +50,11 @@ from usali.budget_api import router as budget_router
 from usali.daily_reports_api import router as daily_reports_router
 from usali.packet_api import router as packet_router
 from usali.portfolio_api import router as portfolio_router
+from usali.enable_banking_adapter import EnableBankingAdapter
 from usali.gl_api import router as gl_router
 from usali.mapping_api import router as mapping_router
 from usali.plaid_adapter import PlaidAdapter
+from usali.truelayer_adapter import TrueLayerAdapter
 from usali.kiosk import admin_router as kiosk_admin_router
 from usali.kiosk import kiosk_router
 from usali.llm_provider import LLMProvider, llm_provider_from_settings
@@ -64,6 +66,7 @@ from usali.photo_store import PhotoStore, photo_store_from_settings
 from usali.pii_api import router as pii_router
 from usali.pms_api import (
     build_pms_provider_from_settings,
+    exchange_apaleo_code_from_settings,
     exchange_cloudbeds_code_from_settings,
     pms_callback_router,
 )
@@ -365,7 +368,9 @@ def create_app(
     exchange_xero_code: Callable[[str], tuple[str, str]] | None = None,
     pms_provider_factory: Callable[..., PmsProvider] | None = None,
     exchange_cloudbeds_code: Callable[[str], PmsTokenUpdate] | None = None,
+    exchange_apaleo_code: Callable[[str], PmsTokenUpdate] | None = None,
     bank_provider: BankFeedProvider | None = None,
+    bank_providers: dict[str, BankFeedProvider] | None = None,
     billing_provider: BillingProvider | None = None,
     llm_provider: LLMProvider | None = None,
     auth_mode: Literal["password", "passwordless"] | None = None,
@@ -503,7 +508,8 @@ def create_app(
         payroll_provider_factory or integrations.resolve_payroll
     )
     app.state.get_crm_feed = crm_feed_factory or integrations.resolve_crm_feed
-    app.state.bank_provider = (
+    resolved_bank_providers: dict[str, BankFeedProvider] = {}
+    default_bank_provider: BankFeedProvider = (
         bank_provider
         if bank_provider is not None
         else PlaidAdapter(
@@ -511,6 +517,31 @@ def create_app(
             client_id=settings.plaid_client_id,
             secret=settings.plaid_secret,
         )
+    )
+    resolved_bank_providers[default_bank_provider.provider_name] = default_bank_provider
+    _pub_base_bank = str(app.state.public_base_url).rstrip("/")
+    if settings.enable_banking_app_id and settings.enable_banking_private_key:
+        resolved_bank_providers["enable_banking"] = EnableBankingAdapter(
+            base_url=settings.enable_banking_base_url,
+            app_id=settings.enable_banking_app_id,
+            private_key=settings.enable_banking_private_key,
+            redirect_url=f"{_pub_base_bank}/bank",
+        )
+    if settings.truelayer_client_id and settings.truelayer_client_secret:
+        resolved_bank_providers["truelayer"] = TrueLayerAdapter(
+            base_url=settings.truelayer_base_url,
+            auth_url=settings.truelayer_auth_url,
+            client_id=settings.truelayer_client_id,
+            client_secret=settings.truelayer_client_secret,
+            redirect_uri=f"{_pub_base_bank}/bank",
+        )
+    if bank_providers is not None:
+        resolved_bank_providers.update(bank_providers)
+    app.state.bank_providers = resolved_bank_providers
+    app.state.bank_provider = (
+        bank_provider
+        if bank_provider is not None
+        else resolved_bank_providers.get("plaid", default_bank_provider)
     )
     # The CONNECT-TIME verification call (D-OH17.8), and the one seam here
     # that is not a resolution: one live provider call made before a
@@ -539,6 +570,15 @@ def create_app(
         _pub_base = str(app.state.public_base_url)
         app.state.exchange_cloudbeds_code = (
             lambda code, _base=_pub_base: exchange_cloudbeds_code_from_settings(
+                code, public_base_url=_base
+            )
+        )
+    if exchange_apaleo_code is not None:
+        app.state.exchange_apaleo_code = exchange_apaleo_code
+    else:
+        _pub_base_apaleo = str(app.state.public_base_url)
+        app.state.exchange_apaleo_code = (
+            lambda code, _base=_pub_base_apaleo: exchange_apaleo_code_from_settings(
                 code, public_base_url=_base
             )
         )

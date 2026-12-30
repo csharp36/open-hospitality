@@ -30,24 +30,97 @@ from usali.auth import (
     require_grants,
 )
 from usali.bank_provider import BankFeedProvider, BankProviderError
+from usali.enable_banking_adapter import ENABLE_BANKING_COUNTRIES
 from usali.models import BankAccount, BankConnection, BankMatch, BankTransaction, Property
 from usali.plaid_adapter import PLAID_SUPPORTED_COUNTRIES, PLAID_SUPPORTED_LANGUAGES
+from usali.truelayer_adapter import TRUELAYER_COUNTRIES
 
 router = APIRouter(prefix="/api/bank")
 
 require_bank_admin = require_grants(ORG_ADMIN)
 require_reconciler = require_grants(ORG_ADMIN, ACCOUNTANT)
 
+_BANK_PROVIDER_CATALOG: tuple[tuple[str, str, list[str], list[str]], ...] = (
+    (
+        "plaid",
+        "Plaid (US / Canada / UK / EU)",
+        ["US", "CA", "UK", "EU"],
+        sorted(PLAID_SUPPORTED_COUNTRIES),
+    ),
+    (
+        "enable_banking",
+        "Enable Banking (EU / DACH PSD2 & FinTS)",
+        ["DACH", "EU", "EEA"],
+        list(ENABLE_BANKING_COUNTRIES),
+    ),
+    (
+        "truelayer",
+        "TrueLayer (UK FCA & EU Open Banking)",
+        ["UK", "EU"],
+        list(TRUELAYER_COUNTRIES),
+    ),
+)
+_KNOWN_BANK_PROVIDERS: frozenset[str] = frozenset(p[0] for p in _BANK_PROVIDER_CATALOG)
+
 
 def _session(request: Request) -> Session:
     return request_session_factory(request)()
 
 
-def _provider(request: Request) -> BankFeedProvider:
-    return cast(BankFeedProvider, request.app.state.bank_provider)
+def _configured_providers(request: Request) -> dict[str, BankFeedProvider]:
+    providers: dict[str, BankFeedProvider] = {}
+    raw_map = getattr(request.app.state, "bank_providers", None)
+    if isinstance(raw_map, dict):
+        for name, prov in raw_map.items():
+            if prov is not None:
+                providers[str(name)] = cast(BankFeedProvider, prov)
+    single = getattr(request.app.state, "bank_provider", None)
+    if single is not None:
+        prov_obj = cast(BankFeedProvider, single)
+        providers.setdefault(prov_obj.provider_name, prov_obj)
+    return providers
+
+
+def _resolve_provider(
+    request: Request, provider_name: str | None = None
+) -> BankFeedProvider:
+    configured = _configured_providers(request)
+    target = (provider_name or "").strip().lower()
+    if not target:
+        single = getattr(request.app.state, "bank_provider", None)
+        if single is not None:
+            return cast(BankFeedProvider, single)
+        target = "plaid"
+    if target not in _KNOWN_BANK_PROVIDERS and target not in configured:
+        raise HTTPException(
+            status_code=422, detail=f"unsupported bank feed provider: {target!r}"
+        )
+    resolved = configured.get(target)
+    if resolved is None:
+        raise HTTPException(
+            status_code=503,
+            detail=f"bank feed provider {target!r} is not configured",
+        )
+    return resolved
 
 
 # --- Wire models -------------------------------------------------------------
+
+
+class BankProviderInfo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str
+    label: str
+    regions: list[str]
+    countries: list[str]
+    configured: bool
+
+
+class BankProvidersResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    providers: list[BankProviderInfo]
 
 
 class LinkTokenResponse(BaseModel):
@@ -56,6 +129,7 @@ class LinkTokenResponse(BaseModel):
     link_token: str
     expiration: str
     provider: str
+    auth_url: str | None = None
 
 
 class ConnectBankBody(BaseModel):
@@ -63,6 +137,7 @@ class ConnectBankBody(BaseModel):
 
     public_token: str = Field(min_length=1, max_length=200)
     institution_name: str | None = Field(default=None, max_length=120)
+    provider: str | None = Field(default=None, max_length=32)
 
 
 class BankAccountModel(BaseModel):
@@ -230,12 +305,31 @@ def _match_model(m: BankMatch) -> MatchModel:
 # --- Endpoints ---------------------------------------------------------------
 
 
+@router.get("/providers")
+def list_providers(request: Request) -> BankProvidersResponse:
+    configured = _configured_providers(request)
+    return BankProvidersResponse(
+        providers=[
+            BankProviderInfo(
+                provider=prov_key,
+                label=label,
+                regions=list(regions),
+                countries=list(countries),
+                configured=prov_key in configured,
+            )
+            for prov_key, label, regions, countries in _BANK_PROVIDER_CATALOG
+        ]
+    )
+
+
 @router.post("/link-token")
 def create_link_token(
     request: Request,
+    provider: str | None = Query(default=None),
     principal: Principal = Depends(require_bank_admin),
 ) -> LinkTokenResponse:
-    provider = _provider(request)
+    resolved = _resolve_provider(request, provider)
+    is_plaid = resolved.provider_name == "plaid"
     country_codes: list[str] = []
     seen_countries: set[str] = set()
     language = "en"
@@ -247,17 +341,19 @@ def create_link_token(
         ).all()
         for idx, (raw_country, raw_locale) in enumerate(prop_rows):
             code = (raw_country or "").strip().upper()
-            if code in PLAID_SUPPORTED_COUNTRIES and code not in seen_countries:
-                seen_countries.add(code)
-                country_codes.append(code)
+            if code and code not in seen_countries:
+                if not is_plaid or code in PLAID_SUPPORTED_COUNTRIES:
+                    seen_countries.add(code)
+                    country_codes.append(code)
             if idx == 0 and raw_locale:
                 prefix = raw_locale.strip().replace("_", "-").split("-", 1)[0].lower()
-                if prefix in PLAID_SUPPORTED_LANGUAGES:
+                if prefix and (not is_plaid or prefix in PLAID_SUPPORTED_LANGUAGES):
                     language = prefix
+    effective_countries = country_codes or (["US"] if is_plaid else None)
     try:
-        res = provider.create_link_token(
+        res = resolved.create_link_token(
             client_user_id=principal.subject,
-            country_codes=country_codes or ["US"],
+            country_codes=effective_countries,
             language=language,
         )
     except BankProviderError as exc:
@@ -265,7 +361,8 @@ def create_link_token(
     return LinkTokenResponse(
         link_token=res.link_token,
         expiration=res.expiration,
-        provider=provider.provider_name,
+        provider=resolved.provider_name,
+        auth_url=res.auth_url,
     )
 
 
@@ -275,12 +372,12 @@ def create_connection(
     request: Request,
     principal: Principal = Depends(require_bank_admin),
 ) -> BankConnectionModel:
-    provider = _provider(request)
+    resolved = _resolve_provider(request, body.provider)
     with _session(request) as session:
         try:
             conn, accounts = bank_reconciliation.connect_bank(
                 session,
-                provider,
+                resolved,
                 public_token=body.public_token,
                 institution_name=body.institution_name,
                 actor=principal.subject,
@@ -343,11 +440,16 @@ def remove_connection(
     request: Request,
     principal: Principal = Depends(require_bank_admin),
 ) -> None:
-    provider = _provider(request)
     with _session(request) as session:
+        conn = session.get(BankConnection, connection_id)
+        if conn is None:
+            raise HTTPException(
+                status_code=404, detail=f"bank connection {connection_id} not found"
+            )
+        resolved = _resolve_provider(request, conn.provider)
         try:
             bank_reconciliation.disconnect_bank(
-                session, provider, connection_id=connection_id, actor=principal.subject
+                session, resolved, connection_id=connection_id, actor=principal.subject
             )
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from None
@@ -386,11 +488,16 @@ def sync_bank_connection(
     request: Request,
     principal: Principal = Depends(require_reconciler),
 ) -> SyncResponse:
-    provider = _provider(request)
     with _session(request) as session:
+        conn = session.get(BankConnection, connection_id)
+        if conn is None:
+            raise HTTPException(
+                status_code=404, detail=f"bank connection {connection_id} not found"
+            )
+        resolved = _resolve_provider(request, conn.provider)
         try:
             res = bank_reconciliation.sync_connection(
-                session, provider, connection_id=connection_id, actor=principal.subject
+                session, resolved, connection_id=connection_id, actor=principal.subject
             )
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from None

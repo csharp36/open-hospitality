@@ -298,14 +298,16 @@ export default function IntegrationsPage() {
           ? 'Mews'
           : c.provider === 'cloudbeds'
             ? 'Cloudbeds'
-            : c.provider,
+            : c.provider === 'apaleo'
+              ? 'Apaleo'
+              : c.provider,
       ),
     ),
   )
   const pmsConnectorSummary =
     connectedPms.length > 0
       ? `${connectedPms.length} ${connectedPms.length === 1 ? 'property' : 'properties'} connected (${connectedPmsProviders.join(', ')})`
-      : 'Connect Mews or Cloudbeds per property for direct automated night-audit sync.'
+      : 'Connect Mews, Cloudbeds & Apaleo per property for direct automated night-audit sync.'
 
   return (
     <>

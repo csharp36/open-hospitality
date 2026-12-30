@@ -547,4 +547,52 @@ describe('KioskPage', () => {
     expect(within(langGroup).getByRole('button', { name: 'FR' })).toHaveAttribute('aria-pressed', 'true')
     expect(i18n.language).toBe('en')
   })
+
+  // --- Phase 2A: German (DACH) kiosk switcher & auto-switch -----------------
+
+  it('1-tap DE language pill translates kiosk + roster labels without mutating global i18n', async () => {
+    localStorage.setItem('usali.kiosk.token', 'dev-tok')
+    vi.mocked(getKioskRoster).mockResolvedValue([
+      { employee_id: 7, full_name: 'Lukas Weber', state: 'in' },
+      { employee_id: 8, full_name: 'Anna Keller', state: 'on_break' },
+      { employee_id: 9, full_name: 'Max Bauer', state: 'out' },
+    ])
+    renderKiosk()
+
+    expect(await screen.findByText('On the clock')).toBeInTheDocument()
+    const langGroup = screen.getByRole('group', { name: 'Kiosk language' })
+
+    await userEvent.click(within(langGroup).getByRole('button', { name: 'DE' }))
+    expect(within(langGroup).getByRole('button', { name: 'DE' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('Im Dienst')).toBeInTheDocument()
+    expect(screen.getByText('In der Pause')).toBeInTheDocument()
+    expect(screen.getByText('Nicht eingestempelt')).toBeInTheDocument()
+    expect(screen.getByText('2 im Dienst')).toBeInTheDocument()
+    expect(i18n.language).toBe('en')
+  })
+
+  it('auto-switches to German for a de-DE employee preferred_locale and resets to idle default after punching', async () => {
+    localStorage.setItem('usali.kiosk.token', 'dev-tok')
+    vi.mocked(getKioskConfig).mockResolvedValue({
+      matching_enabled: false,
+      property_locale: 'en-US',
+    })
+    vi.mocked(getKioskRoster).mockResolvedValue([
+      { employee_id: 7, full_name: 'Lukas Weber', state: 'out', preferred_locale: 'de-DE' },
+    ])
+    renderKiosk()
+
+    expect(await screen.findByText('Not clocked in')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: /Lukas Weber/ }))
+    const clockInDe = await screen.findByRole('button', { name: 'Einstempeln' })
+    expect(clockInDe).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Meine Woche' })).toBeInTheDocument()
+    expect(i18n.language).toBe('en')
+
+    await userEvent.click(clockInDe)
+    expect(await screen.findByText(/Eingestempelt — Lukas Weber/)).toBeInTheDocument()
+    expect(await screen.findByText('Not clocked in')).toBeInTheDocument()
+    expect(i18n.language).toBe('en')
+  })
 })

@@ -19,8 +19,10 @@ import type {
   AuthorizeUrl,
   BankAccount,
   BankConnection,
+  BankFeedProviderName,
   BankLinkToken,
   BankMatch,
+  BankProvidersResponse,
   BankReconciliation,
   BankSyncResponse,
   BankTransaction,
@@ -1416,8 +1418,15 @@ export async function reapplyMapping(
 
 // --- Bank feeds & reconciliation (OH-28 / ADR-012) ----------------------------
 
-export async function createBankLinkToken(): Promise<BankLinkToken> {
-  const res = await fetch('/api/bank/link-token', {
+export function getBankProviders(): Promise<BankProvidersResponse> {
+  return getJson('/api/bank/providers')
+}
+
+export async function createBankLinkToken(
+  provider?: BankFeedProviderName,
+): Promise<BankLinkToken> {
+  const qs = provider ? `?${new URLSearchParams({ provider })}` : ''
+  const res = await fetch(`/api/bank/link-token${qs}`, {
     method: 'POST',
     headers: await authHeaders(),
   })
@@ -1429,6 +1438,7 @@ export async function createBankLinkToken(): Promise<BankLinkToken> {
 export async function connectBank(body: {
   public_token: string
   institution_name?: string | null
+  provider?: BankFeedProviderName
 }): Promise<BankConnection> {
   const res = await fetch('/api/bank/connections', {
     method: 'POST',
@@ -2373,6 +2383,15 @@ export async function savePropertyPmsConnection(
 
 export function getCloudbedsAuthorizeUrl(propertyId: string): Promise<AuthorizeUrl> {
   return getJson(`/api/properties/${encodeURIComponent(propertyId)}/pms-connection/authorize`)
+}
+
+export function getPmsAuthorizeUrl(
+  propertyId: string,
+  provider: 'cloudbeds' | 'apaleo' = 'cloudbeds',
+): Promise<AuthorizeUrl> {
+  return getJson(`/api/properties/${encodeURIComponent(propertyId)}/pms-connection/authorize`, {
+    provider,
+  })
 }
 
 export async function deletePropertyPmsConnection(

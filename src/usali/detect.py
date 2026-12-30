@@ -71,9 +71,9 @@ _REPORT_SIGNATURES: list[_Signature] = [
 # of table bodies further down the page.
 _HEADER_WORD_LIMIT = 120
 
-# Direct Cloud PMS API sources (Phase 1C): ingested via native API connectors
-# (`pms_sync`) rather than PDF/XLSX file signatures.
-_API_PMS_SOURCES: frozenset[str] = frozenset({"mews", "cloudbeds"})
+# Direct Cloud PMS API sources (Phase 1C / 2A): ingested via native API
+# connectors (`pms_sync`) rather than PDF/XLSX file signatures.
+_API_PMS_SOURCES: frozenset[str] = frozenset({"mews", "cloudbeds", "apaleo"})
 
 
 def supported_pms_sources() -> frozenset[str]:

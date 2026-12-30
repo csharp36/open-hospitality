@@ -1,0 +1,70 @@
+{
+  "punches": {
+    "clock_in": {
+      "label": "Einstempeln",
+      "done": "Eingestempelt"
+    },
+    "lunch_start": {
+      "label": "Pause starten",
+      "done": "Pause gestartet"
+    },
+    "lunch_end": {
+      "label": "Pause beenden",
+      "done": "Pause beendet"
+    },
+    "clock_out": {
+      "label": "Ausstempeln",
+      "done": "Ausgestempelt"
+    }
+  },
+  "state": {
+    "in": "Im Dienst",
+    "on_break": "In der Pause",
+    "out": "Nicht eingestempelt",
+    "checking": "Wird geprüft …"
+  },
+  "onTheClockCount": "{{count}} im Dienst",
+  "miss": {
+    "no_match": "Kein Treffer — suchen Sie Ihren Namen zum Einstempeln.",
+    "no_face": "Kein Gesicht erkannt — versuchen Sie es erneut oder suchen Sie Ihren Namen.",
+    "error": "Gesichtserkennung nicht verfügbar — suchen Sie Ihren Namen zum Einstempeln."
+  },
+  "enroll": {
+    "locationName": "Standortname",
+    "locationPlaceholder": "Holiday Inn Express",
+    "deviceToken": "Geräte-Token",
+    "submit": "Dieses Terminal registrieren",
+    "cancel": "Abbrechen",
+    "thisLocation": "Dieser Standort"
+  },
+  "whereWorking": "Wo arbeiten Sie heute?",
+  "addLocation": "Standort hinzufügen",
+  "switchLocation": "Standort wechseln",
+  "switchToDark": "Zum Dunkelmodus wechseln",
+  "switchToLight": "Zum Hellmodus wechseln",
+  "loadingRoster": "Team wird geladen …",
+  "noOneAssigned": "Diesem Hotel ist noch niemand zugewiesen.",
+  "cameraPrompt": "Treten Sie vor die Kamera und tippen Sie — wir finden Ihren Zeitnachweis.",
+  "tapToPunch": "Tippen zum Ein- oder Ausstempeln",
+  "looking": "Suche läuft …",
+  "searchNameLabel": "Namen suchen",
+  "searchNamePlaceholder": "Mindestens 3 Buchstaben Ihres Namens eingeben",
+  "noOneFound": "Niemand gefunden — Schreibweise prüfen.",
+  "tryAgain": "Erneut versuchen",
+  "backToCamera": "Zurück zur Kamera",
+  "greeting": "Hallo {{name}}",
+  "nothingToPunch": "Derzeit keine Buchung möglich — wenden Sie sich an die Leitung.",
+  "myWeek": "Meine Woche",
+  "notMe": "Nicht ich",
+  "cancel": "Abbrechen",
+  "back": "Zurück",
+  "loadingWeek": "Woche wird geladen …",
+  "noPublishedSchedule": "Noch kein veröffentlichter Dienstplan",
+  "weekOf": "{{name}} — Woche ab {{weekStart}}",
+  "pin": {
+    "enterPrompt": "4–6-stellige PIN eingeben",
+    "digitsEntered": "{{count}} von 4–6 PIN-Ziffern eingegeben",
+    "backspace": "Löschen",
+    "reset": "PIN zurücksetzen"
+  }
+}

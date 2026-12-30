@@ -455,7 +455,7 @@ describe('IntegrationsPage', () => {
     renderPage()
 
     const card = await screen.findByRole('region', { name: 'Cloud PMS Connectors' })
-    expect(card).toHaveTextContent(/Connect Mews or Cloudbeds per property/i)
+    expect(card).toHaveTextContent(/Connect Mews, Cloudbeds & Apaleo per property/i)
     const link = card.querySelector('a[href="/property-config"]')
     expect(link).not.toBeNull()
   })
@@ -494,6 +494,21 @@ describe('IntegrationsPage', () => {
           connected_at: '2026-12-29T10:00:00Z',
           connected_by: 'u',
         },
+        {
+          property_id: 'BER1',
+          provider: 'apaleo',
+          external_property_id: 'BER',
+          api_base_url: null,
+          has_access_token: true,
+          has_refresh_token: true,
+          token_expires_at: '2026-12-31T00:00:00Z',
+          last_synced_at: null,
+          last_sync_business_date: null,
+          last_sync_status: null,
+          last_sync_error: null,
+          connected_at: '2026-12-30T10:00:00Z',
+          connected_by: 'u',
+        },
       ],
     })
 
@@ -501,7 +516,7 @@ describe('IntegrationsPage', () => {
 
     const card = await screen.findByRole('region', { name: 'Cloud PMS Connectors' })
     await waitFor(() => {
-      expect(card).toHaveTextContent('2 properties connected (Mews, Cloudbeds)')
+      expect(card).toHaveTextContent('3 properties connected (Mews, Cloudbeds, Apaleo)')
     })
     const link = card.querySelector('a[href="/property-config"]')
     expect(link).not.toBeNull()

@@ -23,6 +23,7 @@ export type PmsSource =
   | 'hotelkey'
   | 'mews'
   | 'cloudbeds'
+  | 'apaleo'
   | 'other'
 
 export type AuthMode = 'password' | 'passwordless'

@@ -9,9 +9,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
   connectBank,
+  createBankLinkToken,
   disconnectBank,
   excludeBankTransaction,
   getBankConnections,
+  getBankProviders,
   getBankReconciliation,
   getBankTransactions,
   getMe,
@@ -21,7 +23,14 @@ import {
   syncBankConnection,
   unmatchBankTransaction,
 } from '../api/client'
-import type { BankAccount, BankSyncResponse, BankTransaction } from '../api/types'
+import type {
+  BankAccount,
+  BankFeedProviderName,
+  BankLinkToken,
+  BankProviderInfo,
+  BankSyncResponse,
+  BankTransaction,
+} from '../api/types'
 import {
   Badge,
   Card,
@@ -39,12 +48,45 @@ import { usePropertyFormat } from '../lib/usePropertyFormat'
 
 type TxnFilter = 'unmatched' | 'matched' | 'excluded' | 'all'
 
+const DEFAULT_BANK_PROVIDERS: readonly BankProviderInfo[] = [
+  {
+    provider: 'plaid',
+    label: 'Plaid (US/CA/UK/EU)',
+    regions: ['US', 'CA', 'UK', 'EU'],
+    countries: ['US', 'CA', 'GB', 'IE', 'FR', 'DE', 'ES', 'NL'],
+    configured: true,
+  },
+  {
+    provider: 'enable_banking',
+    label: 'Enable Banking (EU/DACH PSD2)',
+    regions: ['EU', 'DACH'],
+    countries: ['DE', 'AT', 'CH', 'FR', 'ES', 'IT', 'NL', 'IE'],
+    configured: false,
+  },
+  {
+    provider: 'truelayer',
+    label: 'TrueLayer (UK/EU Open Banking)',
+    regions: ['UK', 'EU'],
+    countries: ['GB', 'IE', 'FR', 'DE', 'ES', 'IT', 'NL'],
+    configured: false,
+  },
+]
+
+function bankProviderBadgeLabel(provider: string): string {
+  if (provider === 'plaid') return 'Plaid'
+  if (provider === 'enable_banking') return 'Enable Banking'
+  if (provider === 'truelayer') return 'TrueLayer'
+  return provider
+}
+
 export default function BankPage() {
   const { currency: propertyCurrency, locale } = usePropertyFormat()
   const qc = useQueryClient()
   const [selectedAccountId, setSelectedAccountId] = useState<number | null>(null)
   const [txnFilter, setTxnFilter] = useState<TxnFilter>('unmatched')
   const [periodKey, setPeriodKey] = useState('')
+  const [selectedProvider, setSelectedProvider] = useState<BankFeedProviderName>('plaid')
+  const [linkSession, setLinkSession] = useState<BankLinkToken | null>(null)
   const [publicToken, setPublicToken] = useState('')
   const [institutionName, setInstitutionName] = useState('')
   const [confirmDisconnectId, setConfirmDisconnectId] = useState<number | null>(null)
@@ -55,6 +97,10 @@ export default function BankPage() {
   const isAdmin = hasRole(meQuery.data, 'org_admin')
   const canReconcile = hasRole(meQuery.data, 'org_admin', 'accountant')
 
+  const providersQuery = useQuery({
+    queryKey: ['bank-providers'],
+    queryFn: getBankProviders,
+  })
   const connectionsQuery = useQuery({
     queryKey: ['bank-connections'],
     queryFn: getBankConnections,
@@ -63,6 +109,11 @@ export default function BankPage() {
     queryKey: ['properties'],
     queryFn: getProperties,
   })
+
+  const availableProviders =
+    providersQuery.data?.providers && providersQuery.data.providers.length > 0
+      ? providersQuery.data.providers
+      : DEFAULT_BANK_PROVIDERS
 
   const allAccounts: BankAccount[] = (connectionsQuery.data?.connections ?? []).flatMap(
     (c) => c.accounts,
@@ -97,15 +148,26 @@ export default function BankPage() {
     void qc.invalidateQueries({ queryKey: ['bank-reconciliation'] })
   }
 
+  const linkTokenMutation = useMutation({
+    mutationFn: (provider: BankFeedProviderName) => createBankLinkToken(provider),
+    onSuccess: (res) => {
+      setLinkSession(res)
+      setActionError(null)
+    },
+    onError: (err) => setActionError(errorMessage(err)),
+  })
+
   const connectMutation = useMutation({
     mutationFn: () =>
       connectBank({
         public_token: publicToken.trim(),
         institution_name: institutionName.trim() || null,
+        ...(selectedProvider !== 'plaid' ? { provider: selectedProvider } : {}),
       }),
     onSuccess: () => {
       setPublicToken('')
       setInstitutionName('')
+      setLinkSession(null)
       setActionError(null)
       invalidateAll()
     },
@@ -241,7 +303,7 @@ export default function BankPage() {
                   <div>
                     <div className="font-medium text-ink">
                       {conn.institution_name}{' '}
-                      <Badge tone="neutral">{conn.provider}</Badge>
+                      <Badge tone="neutral">{bankProviderBadgeLabel(conn.provider)}</Badge>
                     </div>
                     <div className="text-xs text-ink-muted">
                       {conn.last_synced_at
@@ -316,44 +378,119 @@ export default function BankPage() {
         )}
 
         {isAdmin && (
-          <form
-            className="mt-4 flex flex-wrap items-end gap-3 border-t border-line pt-4"
-            onSubmit={(e) => {
-              e.preventDefault()
-              connectMutation.mutate()
-            }}
-          >
-            <label className="flex flex-col gap-1 text-sm" htmlFor="bank-public-token">
-              <span className="text-xs font-medium text-ink-muted">Plaid public token</span>
-              <input
-                id="bank-public-token"
-                type="text"
-                required
-                placeholder="public-sandbox-..."
-                className={`${controlClass} w-60`}
-                value={publicToken}
-                onChange={(e) => setPublicToken(e.target.value)}
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm" htmlFor="bank-institution">
-              <span className="text-xs font-medium text-ink-muted">Institution label (optional)</span>
-              <input
-                id="bank-institution"
-                type="text"
-                placeholder="e.g. First Regional Bank"
-                className={`${controlClass} w-56`}
-                value={institutionName}
-                onChange={(e) => setInstitutionName(e.target.value)}
-              />
-            </label>
-            <button
-              type="submit"
-              disabled={connectMutation.isPending}
-              className="rounded-control bg-accent px-3 py-2 text-sm font-medium text-accent-contrast disabled:opacity-50"
+          <div className="mt-4 space-y-3 border-t border-line pt-4">
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="flex flex-col gap-1 text-sm" htmlFor="bank-feed-provider">
+                <span className="text-xs font-medium text-ink-muted">Bank feed provider</span>
+                <select
+                  id="bank-feed-provider"
+                  className={`${controlClass} w-64`}
+                  value={selectedProvider}
+                  onChange={(e) => {
+                    setSelectedProvider(e.target.value as BankFeedProviderName)
+                    setLinkSession(null)
+                    setActionError(null)
+                  }}
+                >
+                  {availableProviders.map((p) => (
+                    <option key={p.provider} value={p.provider}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {selectedProvider !== 'plaid' && (
+                <button
+                  type="button"
+                  disabled={linkTokenMutation.isPending}
+                  onClick={() => linkTokenMutation.mutate(selectedProvider)}
+                  className="rounded-control border border-line bg-surface px-3 py-2 text-sm font-medium text-ink hover:bg-surface-sunken disabled:opacity-50"
+                >
+                  {linkTokenMutation.isPending
+                    ? 'Starting session…'
+                    : 'Start Open Banking Session'}
+                </button>
+              )}
+            </div>
+
+            {linkSession !== null && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-control border border-line bg-surface-sunken px-3 py-2 text-xs text-ink"
+              >
+                <span>
+                  Open Banking session ready ({bankProviderBadgeLabel(linkSession.provider)}):{' '}
+                  <code className="font-mono">{linkSession.link_token}</code>
+                </span>
+                {linkSession.auth_url && (
+                  <a
+                    href={linkSession.auth_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-medium text-accent underline underline-offset-2"
+                  >
+                    Open bank consent portal
+                  </a>
+                )}
+              </div>
+            )}
+
+            <form
+              className="flex flex-wrap items-end gap-3"
+              onSubmit={(e) => {
+                e.preventDefault()
+                connectMutation.mutate()
+              }}
             >
-              Connect bank
-            </button>
-          </form>
+              <label className="flex flex-col gap-1 text-sm" htmlFor="bank-public-token">
+                <span className="text-xs font-medium text-ink-muted">
+                  {selectedProvider === 'plaid'
+                    ? 'Plaid public token'
+                    : 'Authorization code / session token'}
+                </span>
+                <input
+                  id="bank-public-token"
+                  type="text"
+                  required
+                  placeholder={
+                    selectedProvider === 'plaid'
+                      ? 'public-sandbox-...'
+                      : selectedProvider === 'enable_banking'
+                        ? 'eb-auth-code-...'
+                        : 'tl-auth-code-...'
+                  }
+                  className={`${controlClass} w-60`}
+                  value={publicToken}
+                  onChange={(e) => setPublicToken(e.target.value)}
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-sm" htmlFor="bank-institution">
+                <span className="text-xs font-medium text-ink-muted">
+                  Institution label (optional)
+                </span>
+                <input
+                  id="bank-institution"
+                  type="text"
+                  placeholder={
+                    selectedProvider === 'plaid'
+                      ? 'e.g. First Regional Bank'
+                      : 'e.g. Deutsche Bank'
+                  }
+                  className={`${controlClass} w-56`}
+                  value={institutionName}
+                  onChange={(e) => setInstitutionName(e.target.value)}
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={connectMutation.isPending}
+                className="rounded-control bg-accent px-3 py-2 text-sm font-medium text-accent-contrast disabled:opacity-50"
+              >
+                Connect bank
+              </button>
+            </form>
+          </div>
         )}
       </Card>
 

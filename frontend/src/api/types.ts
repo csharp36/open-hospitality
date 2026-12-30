@@ -1728,10 +1728,25 @@ export interface ReapplyResponse {
 
 export type BankTxnStatus = 'unmatched' | 'matched' | 'excluded'
 
+export type BankFeedProviderName = 'plaid' | 'enable_banking' | 'truelayer'
+
+export interface BankProviderInfo {
+  provider: BankFeedProviderName
+  label: string
+  regions: string[]
+  countries: string[]
+  configured: boolean
+}
+
+export interface BankProvidersResponse {
+  providers: BankProviderInfo[]
+}
+
 export interface BankLinkToken {
   link_token: string
   expiration: string
   provider: string
+  auth_url?: string | null
 }
 
 export interface BankAccount {
@@ -2762,7 +2777,7 @@ export interface StrUploadResponse {
 
 // --- Direct Cloud PMS API connectors (Phase 1C) ------------------------------
 
-export type PmsApiProvider = 'mews' | 'cloudbeds'
+export type PmsApiProvider = 'mews' | 'cloudbeds' | 'apaleo'
 
 export interface PmsConnectionStatus {
   property_id: string

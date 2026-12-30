@@ -90,6 +90,9 @@ const KIOSK_LOCALE_OPTIONS: { value: string; label: string }[] = [
   { value: 'en-US', label: 'English (en-US)' },
   { value: 'es-US', label: 'Español (es-US)' },
   { value: 'fr-CA', label: 'Français (fr-CA)' },
+  { value: 'de-DE', label: 'Deutsch (de-DE)' },
+  { value: 'de-AT', label: 'Deutsch — Österreich (de-AT)' },
+  { value: 'de-CH', label: 'Deutsch — Schweiz (de-CH)' },
 ]
 
 /** Titles a wire value for display. `pay_type` travels as 'hourly' | 'salary'

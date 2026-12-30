@@ -3920,15 +3920,15 @@ class StrBenchmarkFact(OrgScoped, Base):
 
 
 # =============================================================================
-# DIRECT CLOUD PMS API CONNECTORS (Phase 1C — Mews & Cloudbeds)
+# DIRECT CLOUD PMS API CONNECTORS (Phase 1C / 2A — Mews, Cloudbeds & Apaleo)
 # =============================================================================
 
-PMS_API_PROVIDERS: tuple[str, ...] = ("mews", "cloudbeds")
+PMS_API_PROVIDERS: tuple[str, ...] = ("mews", "cloudbeds", "apaleo")
 PMS_SYNC_STATUSES: tuple[str, ...] = ("ok", "error")
 
 
 class PmsConnection(OrgScoped, Base):
-    """Per-property direct Cloud PMS API connection (Mews or Cloudbeds).
+    """Per-property direct Cloud PMS API connection (Mews, Cloudbeds, or Apaleo).
 
     Tokens (`access_token`, `refresh_token`) are AES-256-GCM encrypted at rest
     via `EncryptedString` and never returned over any API response. Strictly
@@ -3939,7 +3939,7 @@ class PmsConnection(OrgScoped, Base):
     __tablename__ = "pms_connection"
     __table_args__ = (
         CheckConstraint(
-            "provider IN ('mews', 'cloudbeds')",
+            "provider IN ('mews', 'cloudbeds', 'apaleo')",
             name="ck_pms_connection_provider",
         ),
         CheckConstraint(

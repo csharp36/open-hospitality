@@ -188,6 +188,7 @@ def test_hotelkey_is_now_a_supported_source():
         "hotelkey",
         "mews",
         "cloudbeds",
+        "apaleo",
     }
 
 

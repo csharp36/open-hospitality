@@ -97,6 +97,7 @@ RETENTION: dict[tuple[str, str], Policy] = {
 _API_RETENTION: dict[tuple[str, str], Policy] = {
     ("MEWS", "pms_api_sync"): KEEP_ALL,
     ("CLOUDBEDS", "pms_api_sync"): KEEP_ALL,
+    ("APALEO", "pms_api_sync"): KEEP_ALL,
 }
 
 _XLSX_HEADER_DROP_PREFIXES = ("User:",)
