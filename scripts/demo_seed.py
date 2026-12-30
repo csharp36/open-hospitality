@@ -506,7 +506,13 @@ def _seed_property_config(session: Session) -> None:
     effective-dated path); nets comp/house-use out of ADR's denominator.
     SSSJ: 4-4-5 fiscal year; ROOMS_OCCUPIED as reported.
     """
-    def _room(property_id: str, effective_date: date, total_rooms: int) -> None:
+    def _room(
+        property_id: str,
+        effective_date: date,
+        total_rooms: int,
+        *,
+        legacy_defaults: tuple[int, ...] = (),
+    ) -> None:
         exists = session.execute(
             select(RoomInventory).where(
                 RoomInventory.property_id == property_id,
@@ -517,6 +523,8 @@ def _seed_property_config(session: Session) -> None:
             session.add(RoomInventory(property_id=property_id,
                                       effective_date=effective_date,
                                       total_rooms=total_rooms))
+        elif exists.total_rooms in legacy_defaults:
+            exists.total_rooms = total_rooms
 
     def _fiscal(property_id: str, **kwargs: object) -> None:
         if session.get(FiscalCalendar, property_id) is None:
@@ -527,9 +535,11 @@ def _seed_property_config(session: Session) -> None:
             session.add(PropertyStatConfig(property_id=property_id,
                                            adr_room_basis=adr_room_basis))
 
-    _room("HISJ", date(2025, 1, 1), 140)
-    _room("HISJ", date(2026, 3, 1), 138)
-    _room("SSSJ", date(2025, 1, 1), 90)
+    # Aligned with synthetic_year._ROOMS (HISJ=120, SSSJ=62) so the demo
+    # occupancy denominator reconciles cleanly without phantom discrepancies.
+    _room("HISJ", date(2025, 1, 1), 122, legacy_defaults=(140,))
+    _room("HISJ", date(2026, 3, 1), 120, legacy_defaults=(138,))
+    _room("SSSJ", date(2025, 1, 1), 62, legacy_defaults=(90,))
     _fiscal("HISJ", calendar_type="calendar_month",
             fiscal_year_start_month=1, week_start_weekday=None)
     _fiscal("SSSJ", calendar_type="445",

@@ -48,7 +48,7 @@ from typing import Annotated, TypeVar
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from usali import qbo_push, reporting
@@ -71,7 +71,14 @@ from usali.integrations import (
     not_connected_detail,
 )
 from usali.inventory import InventoryInconsistent, InventoryNotConfigured
-from usali.models import Property, QboPushLedger, UsaliFinancialFact
+from usali.models import (
+    IngestionCoverage,
+    NightAuditState,
+    Property,
+    QboPushLedger,
+    UsaliFinancialFact,
+    UsaliStatisticFact,
+)
 from usali.performance import (
     AdrBasisUnavailable,
     Comparison,
@@ -956,6 +963,8 @@ class CoreMetricsModel(BaseModel):
     revpar: str | None
     trevpar: str | None
     adr_room_basis: str
+    total_rooms_capacity: str | None = None
+    ooo_rooms: str | None = None
 
 
 class ReconLineModel(BaseModel):
@@ -1038,6 +1047,7 @@ class PerformanceResponse(BaseModel):
     labor: LaborProductivityModel
     profitability: OperatingProfitabilityModel
     days_excluded: int
+    latest_night_audit_date: str | None = None
 
 
 class RoomRevenueTxnsModel(BaseModel):
@@ -1076,6 +1086,8 @@ def _core_metrics_model(m: CoreMetrics) -> CoreMetricsModel:
         revpar=_dec(m.revpar),
         trevpar=_dec(m.trevpar),
         adr_room_basis=m.adr_room_basis,
+        total_rooms_capacity=str(m.total_rooms_capacity),
+        ooo_rooms=str(m.ooo_rooms),
     )
 
 
@@ -1145,6 +1157,28 @@ def _profitability_model(p: OperatingProfitability) -> OperatingProfitabilityMod
     )
 
 
+def _latest_night_audit_date(session: Session, property_id: str) -> date | None:
+    """Most recent landed night-audit business date for `property_id`:
+    `max(IngestionCoverage.business_date)`, falling back to
+    `NightAuditState.current_business_date` and then
+    `max(UsaliStatisticFact.business_date)`."""
+    latest = session.execute(
+        select(func.max(IngestionCoverage.business_date)).where(
+            IngestionCoverage.property_id == property_id
+        )
+    ).scalar_one_or_none()
+    if latest is not None:
+        return latest
+    state = session.get(NightAuditState, property_id)
+    if state is not None:
+        return state.current_business_date
+    return session.execute(
+        select(func.max(UsaliStatisticFact.business_date)).where(
+            UsaliStatisticFact.property_id == property_id
+        )
+    ).scalar_one_or_none()
+
+
 def _performance_response(
     property_id: str,
     basis: str,
@@ -1159,6 +1193,7 @@ def _performance_response(
     pp_prof_deltas: dict[str, Decimal | None],
     py_prof_deltas: dict[str, Decimal | None],
     excluded: int,
+    latest_night_audit_date: date | None = None,
 ) -> PerformanceResponse:
     pp_merged = {**cmp.prior_period_delta_pct, **pp_prof_deltas}
     py_merged = {**cmp.prior_year_delta_pct, **py_prof_deltas}
@@ -1178,6 +1213,11 @@ def _performance_response(
         labor=_labor_productivity_model(labor),
         profitability=_profitability_model(profitability),
         days_excluded=excluded,
+        latest_night_audit_date=(
+            latest_night_audit_date.isoformat()
+            if latest_night_audit_date is not None
+            else None
+        ),
     )
 
 
@@ -1247,6 +1287,7 @@ def get_performance(
             prior_year=cmp.prior_year,
         )
         excluded = (end - start).days + 1 - len(complete_days(session, property, start, end))
+        latest_na = _latest_night_audit_date(session, property)
     except (InventoryNotConfigured, InventoryInconsistent, AdrBasisUnavailable) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     return _performance_response(
@@ -1263,6 +1304,7 @@ def get_performance(
         pp_prof_deltas,
         py_prof_deltas,
         excluded,
+        latest_night_audit_date=latest_na,
     )
 
 

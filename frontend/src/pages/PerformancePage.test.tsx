@@ -279,4 +279,32 @@ describe('PerformancePage', () => {
     expect(await screen.findByText(/GOP, GOPPAR, and Total CPOR are withheld/i)).toBeInTheDocument()
     expect(screen.getByText(/5100 — Rooms Operating Expenses/)).toBeInTheDocument()
   })
+
+  it('displays capacity minus OOO room-night basis on Occupancy KPI and Window card', async () => {
+    const base = sampleResponse()
+    vi.mocked(getPerformance).mockResolvedValue({
+      ...base,
+      latest_night_audit_date: '2026-07-31',
+      current: metrics({
+        rooms_sold: '1680',
+        rooms_available: '2979',
+        total_rooms_capacity: '3000',
+        ooo_rooms: '21',
+        occupancy: '0.5639',
+      }),
+    })
+    renderPage()
+    expect(
+      await screen.findByText('1,680 / 2,979 avail (3,000 capacity − 21 OOO)'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('3,000 capacity − 21 OOO = 2,979 available')).toBeInTheDocument()
+    expect(screen.getByText('Latest Night Audit: 2026-07-31')).toBeInTheDocument()
+  })
+
+  it('formats occupancy reconciliation values as percentages without colliding with KPI value', async () => {
+    renderPage()
+    expect(await screen.findByText('80.0%')).toBeInTheDocument()
+    expect(screen.getByText('computed 80.0% vs ingested 71.0%')).toBeInTheDocument()
+    expect(screen.getByText('Latest Night Audit: 2026-07-30')).toBeInTheDocument()
+  })
 })

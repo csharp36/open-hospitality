@@ -238,6 +238,8 @@ def test_l1_round_trips_on_an_empty_database():
                 "ix_str_benchmark_fact_org_id",
                 # e2e0pmsapi (Phase 1C): direct Cloud PMS API connections.
                 "ix_pms_connection_org_id",
+                # g2g0anomalies (Pilot Trust & Polish): dismissible anomaly resolutions.
+                "ix_anomaly_resolution_org_id",
             }
             assert set(_l1._ORG_TABLES) | {"property"} <= org_id_tables()
 

@@ -420,7 +420,7 @@ def test_stripe_provider_multi_currency_price_tax_and_lpms():
     assert jpy_form["payment_method_types[0]"] == ["card"]
     assert "payment_method_types[1]" not in jpy_form
 
-    assert payment_method_types_for_currency("USD") == ("card",)
+    assert payment_method_types_for_currency("USD") == ("card", "us_bank_account")
 
 
 def test_billing_provider_from_settings_parses_json_safely_and_disabled_accepts_currency():

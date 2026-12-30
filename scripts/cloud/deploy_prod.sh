@@ -71,13 +71,23 @@ fi
 # Leave BILLING_PROVIDER empty or 'none' to deploy without Stripe bindings.
 BILLING_PROVIDER="${BILLING_PROVIDER:-none}"
 STRIPE_PRICE_ID="${STRIPE_PRICE_ID:-}"
+STRIPE_CORE_PRICE_ID="${STRIPE_CORE_PRICE_ID:-}"
 BILLING_TRIAL_DAYS="${BILLING_TRIAL_DAYS:-30}"
-BILLING_PRICE_DISPLAY="${BILLING_PRICE_DISPLAY:-\$39 / property / month}"
+BILLING_PRICE_DISPLAY="${BILLING_PRICE_DISPLAY:-\$149 / property / month}"
+BILLING_CORE_PRICE_DISPLAY="${BILLING_CORE_PRICE_DISPLAY:-\$49 / property / month}"
+STRIPE_LOCAL_PAYMENT_METHODS_ENABLED="${STRIPE_LOCAL_PAYMENT_METHODS_ENABLED:-}"
 if [[ "${BILLING_PROVIDER}" == "stripe" && -z "${STRIPE_PRICE_ID}" ]]; then
   echo "ERROR: BILLING_PROVIDER=stripe but STRIPE_PRICE_ID is empty." >&2
   echo "  Set STRIPE_PRICE_ID (and create secrets 'usali-stripe-secret-key' and 'usali-stripe-webhook-secret') or unset BILLING_PROVIDER." >&2
   exit 2
 fi
+for _disp_var in BILLING_PRICE_DISPLAY BILLING_CORE_PRICE_DISPLAY; do
+  _disp_val="${!_disp_var}"
+  if [[ "${_disp_val}" == *,* ]]; then
+    echo "ERROR: ${_disp_var} must not contain commas (breaks gcloud --set-env-vars): ${_disp_val}" >&2
+    exit 2
+  fi
+done
 
 CLOUDSQL="${PROJECT}:${REGION}:${SQL_INSTANCE}"
 APP_SA="usali-app@${PROJECT}.iam.gserviceaccount.com"
@@ -175,8 +185,15 @@ fi
 if [[ "${BILLING_PROVIDER}" == "stripe" ]]; then
   APP_ENV+=",USALI_BILLING_PROVIDER=stripe"
   APP_ENV+=",USALI_STRIPE_PRICE_ID=${STRIPE_PRICE_ID}"
+  if [[ -n "${STRIPE_CORE_PRICE_ID}" ]]; then
+    APP_ENV+=",USALI_STRIPE_CORE_PRICE_ID=${STRIPE_CORE_PRICE_ID}"
+  fi
   APP_ENV+=",USALI_BILLING_TRIAL_DAYS=${BILLING_TRIAL_DAYS}"
   APP_ENV+=",USALI_BILLING_PRICE_DISPLAY=${BILLING_PRICE_DISPLAY}"
+  APP_ENV+=",USALI_BILLING_CORE_PRICE_DISPLAY=${BILLING_CORE_PRICE_DISPLAY}"
+  if [[ -n "${STRIPE_LOCAL_PAYMENT_METHODS_ENABLED}" ]]; then
+    APP_ENV+=",USALI_STRIPE_LOCAL_PAYMENT_METHODS_ENABLED=${STRIPE_LOCAL_PAYMENT_METHODS_ENABLED}"
+  fi
   APP_SECRETS+=",USALI_STRIPE_SECRET_KEY=usali-stripe-secret-key:latest"
   APP_SECRETS+=",USALI_STRIPE_WEBHOOK_SECRET=usali-stripe-webhook-secret:latest"
   echo "Stripe Billing: binding price ${STRIPE_PRICE_ID} (${BILLING_TRIAL_DAYS}-day trial) from Secret Manager"

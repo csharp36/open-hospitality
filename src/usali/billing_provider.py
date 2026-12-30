@@ -28,7 +28,7 @@ DEFAULT_PLAN_CODE: BillingPlanCode = "pro_per_property"
 _WEBHOOK_TOLERANCE_SECONDS = 300
 
 REGIONAL_PAYMENT_METHOD_TYPES: dict[str, tuple[str, ...]] = {
-    "USD": ("card",),
+    "USD": ("card", "us_bank_account"),
     "CAD": ("card", "acss_debit"),
     "GBP": ("card", "bacs_debit"),
     "AUD": ("card", "au_becs_debit"),

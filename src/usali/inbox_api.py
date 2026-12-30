@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from usali.adaptors.magic import sniff_format
@@ -325,6 +325,11 @@ class ReprocessInboxItemBody(BaseModel):
     property_id: str | None = None
 
 
+def _escape_like(term: str) -> str:
+    """Escape SQL LIKE wildcard characters (`\\`, `%`, `_`)."""
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 @router.get("")
 def list_inbox_items(
     request: Request,
@@ -332,6 +337,9 @@ def list_inbox_items(
     status: str | None = Query(default=None),
     channel: str | None = Query(default=None),
     format: str | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=200),
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     principal: Principal = Depends(require_inbox_admin),
@@ -344,6 +352,11 @@ def list_inbox_items(
         raise HTTPException(status_code=422, detail=f"invalid channel filter: {channel}")
     if format is not None and format not in (*INBOX_FORMATS, "other"):
         raise HTTPException(status_code=422, detail=f"invalid format filter: {format}")
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise HTTPException(
+            status_code=422,
+            detail="date_from must not be after date_to",
+        )
 
     with _session(request) as session:
         base_filters = []
@@ -355,8 +368,26 @@ def list_inbox_items(
             base_filters.append(InboxItem.detected_format.in_(_OTHER_FORMATS))
         elif format:
             base_filters.append(InboxItem.detected_format == format)
+        if date_from is not None:
+            base_filters.append(InboxItem.business_date >= date_from)
+        if date_to is not None:
+            base_filters.append(InboxItem.business_date <= date_to)
+        if q is not None and q.strip():
+            pattern = f"%{_escape_like(q.strip())}%"
+            base_filters.append(
+                or_(
+                    InboxItem.filename.ilike(pattern, escape="\\"),
+                    InboxItem.sender.ilike(pattern, escape="\\"),
+                    InboxItem.subject.ilike(pattern, escape="\\"),
+                    InboxItem.report_type.ilike(pattern, escape="\\"),
+                    InboxItem.pms_source.ilike(pattern, escape="\\"),
+                    InboxItem.error_message.ilike(pattern, escape="\\"),
+                    InboxItem.property_id.ilike(pattern, escape="\\"),
+                    cast(InboxItem.business_date, String).ilike(pattern, escape="\\"),
+                )
+            )
 
-        # Status tab counts scoped to the active property/channel/format filters.
+        # Status tab counts scoped to the active property/channel/format/search/date filters.
         grouped = session.execute(
             select(InboxItem.status, func.count())
             .where(*base_filters)

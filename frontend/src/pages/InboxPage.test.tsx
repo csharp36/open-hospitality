@@ -281,6 +281,57 @@ describe('InboxPage — filters', () => {
       ),
     )
   })
+
+  it('passes search query and business date range to getInboxItems and clears them cleanly', async () => {
+    vi.mocked(getInboxItems).mockResolvedValue({
+      items: [makeInboxItem()],
+      total: 1,
+      counts: { all: 1, needs_attention: 0, processed: 1, duplicate: 0 },
+    })
+    vi.mocked(getInboxItem).mockResolvedValue({ item: makeInboxItem(), batch: null })
+    vi.mocked(getInboxPreview).mockResolvedValue(makePreview())
+
+    renderInboxRoute()
+    await screen.findByRole('region', { name: 'Inbox items' })
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull()
+
+    fireEvent.change(screen.getByLabelText('Search inbox'), {
+      target: { value: 'trial_balance' },
+    })
+    await waitFor(() =>
+      expect(getInboxItems).toHaveBeenCalledWith(
+        expect.objectContaining({ q: 'trial_balance' }),
+      ),
+    )
+
+    fireEvent.change(screen.getByLabelText('Business date from'), {
+      target: { value: '2026-12-01' },
+    })
+    fireEvent.change(screen.getByLabelText('Business date to'), {
+      target: { value: '2026-12-31' },
+    })
+    await waitFor(() =>
+      expect(getInboxItems).toHaveBeenCalledWith(
+        expect.objectContaining({
+          q: 'trial_balance',
+          date_from: '2026-12-01',
+          date_to: '2026-12-31',
+        }),
+      ),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await waitFor(() =>
+      expect(getInboxItems).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          q: undefined,
+          date_from: undefined,
+          date_to: undefined,
+        }),
+      ),
+    )
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull()
+  })
 })
 
 describe('InboxPage — safe preview formats & XSS protection', () => {

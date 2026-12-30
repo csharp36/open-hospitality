@@ -3985,5 +3985,55 @@ class PmsConnection(OrgScoped, Base):
     connected_by: Mapped[str] = mapped_column(String(64))
 
 
+# =============================================================================
+# DISMISSIBLE ANOMALY RESOLUTIONS (OH-9 / OH-12 — Pilot Trust & Polish)
+# =============================================================================
+
+ANOMALY_RESOLUTION_STATUSES: tuple[str, ...] = ("acknowledged", "dismissed")
+
+
+class AnomalyResolution(OrgScoped, Base):
+    """Per-property operator resolution for a deterministic Morning Briefing anomaly.
+
+    Records whether an alert (`anomaly_id`) has been `acknowledged` or `dismissed`
+    with an optional operator note. Strictly isolated behind the L2 `org_wall`
+    FORCE-RLS policy and bound to a single property via composite FK
+    `(org_id, property_id) -> property`.
+    """
+
+    __tablename__ = "anomaly_resolution"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('acknowledged', 'dismissed')",
+            name="ck_anomaly_resolution_status",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "property_id"],
+            ["property.org_id", "property.property_id"],
+            name="fk_anomaly_resolution_property",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint(
+            "org_id",
+            "property_id",
+            "anomaly_id",
+            name="uq_anomaly_resolution_org_prop_anomaly",
+        ),
+    )
+
+    resolution_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, autoincrement=True
+    )
+    property_id: Mapped[str] = mapped_column(String(50))
+    anomaly_id: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(20))
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    resolved_by: Mapped[str] = mapped_column(String(64))
+    resolved_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+
 
 

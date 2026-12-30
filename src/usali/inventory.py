@@ -58,9 +58,11 @@ def total_rooms_on(session: Session, property_id: str, day: date) -> int:
     return _in_force(_inventory_rows(session, property_id), day)
 
 
-def rooms_available(session: Session, property_id: str, start: date, end: date) -> int:
-    """Room-nights available over the inclusive window [start, end]:
-    Σ_day max(0, in-force total − Σ_block-covering-day room_count).
+def availability_breakdown(
+    session: Session, property_id: str, start: date, end: date
+) -> tuple[int, int, int]:
+    """Return `(total_capacity, ooo_room_nights, available)` over the inclusive
+    window `[start, end]`.
 
     Computed per day rather than as one total minus one OOO sum so that (a) a
     day whose out-of-order rooms exceed inventory is caught at that day and
@@ -82,7 +84,9 @@ def rooms_available(session: Session, property_id: str, start: date, end: date) 
         ).scalars()
     )
 
-    total = 0
+    total_capacity = 0
+    total_ooo = 0
+    total_available = 0
     day = start
     while day <= end:
         in_force = _in_force(rows, day)  # raises if any day is unconfigured
@@ -96,6 +100,15 @@ def rooms_available(session: Session, property_id: str, start: date, end: date) 
                 f"force on {day.isoformat()} for {property_id} — availability would be "
                 "negative; correct the room count or the out-of-order blocks"
             )
-        total += net
+        total_capacity += in_force
+        total_ooo += ooo_today
+        total_available += net
         day += timedelta(days=1)
-    return total
+    return total_capacity, total_ooo, total_available
+
+
+def rooms_available(session: Session, property_id: str, start: date, end: date) -> int:
+    """Room-nights available over the inclusive window [start, end]:
+    Σ_day max(0, in-force total − Σ_block-covering-day room_count).
+    """
+    return availability_breakdown(session, property_id, start, end)[2]

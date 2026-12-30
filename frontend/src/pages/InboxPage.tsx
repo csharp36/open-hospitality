@@ -741,18 +741,37 @@ function AdminInboxWorkspace() {
   const [propertyFilter, setPropertyFilter] = useState<string>('')
   const [formatFilter, setFormatFilter] = useState<InboxFormat | ''>('')
   const [channelFilter, setChannelFilter] = useState<InboxChannel | ''>('')
+  const [searchQuery, setSearchQuery] = useState<string>('')
+  const [dateFrom, setDateFrom] = useState<string>('')
+  const [dateTo, setDateTo] = useState<string>('')
   const [pickedItemId, setPickedItemId] = useState<number | null>(null)
 
   const apiStatus = STATUS_TABS.find((t) => t.key === statusTab)?.apiStatus
+  const trimmedSearch = searchQuery.trim()
+  const hasSearchFilters = trimmedSearch !== '' || dateFrom !== '' || dateTo !== ''
 
   const listQuery = useQuery({
-    queryKey: ['inbox', { status: apiStatus, propertyFilter, formatFilter, channelFilter }],
+    queryKey: [
+      'inbox',
+      {
+        status: apiStatus,
+        propertyFilter,
+        formatFilter,
+        channelFilter,
+        q: trimmedSearch,
+        dateFrom,
+        dateTo,
+      },
+    ],
     queryFn: () =>
       getInboxItems({
         status: apiStatus,
         property_id: propertyFilter || undefined,
         format: formatFilter || undefined,
         channel: channelFilter || undefined,
+        q: trimmedSearch || undefined,
+        date_from: dateFrom || undefined,
+        date_to: dateTo || undefined,
         limit: 100,
       }),
   })
@@ -883,6 +902,52 @@ function AdminInboxWorkspace() {
               <option value="email">Email</option>
               <option value="upload">Upload</option>
             </select>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 border-t border-line/70 pt-3">
+          <input
+            type="search"
+            aria-label="Search inbox"
+            placeholder="Search filename, sender, subject, report, or error…"
+            className={`${controlClass} min-w-[16rem] flex-1`}
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1.5 text-xs text-ink-muted">
+              <span>From</span>
+              <input
+                type="date"
+                aria-label="Business date from"
+                className={controlClass}
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+              />
+            </label>
+            <label className="flex items-center gap-1.5 text-xs text-ink-muted">
+              <span>To</span>
+              <input
+                type="date"
+                aria-label="Business date to"
+                className={controlClass}
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+              />
+            </label>
+            {hasSearchFilters && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('')
+                  setDateFrom('')
+                  setDateTo('')
+                }}
+                className="rounded-control border border-line bg-surface-raised px-2.5 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:border-line-strong hover:text-ink"
+              >
+                Clear filters
+              </button>
+            )}
           </div>
         </div>
       </Card>

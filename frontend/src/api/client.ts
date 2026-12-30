@@ -8,6 +8,7 @@ import type {
   AiAskResponse,
   AiBriefing,
   AiStatus,
+  AnomalyResolutionStatus,
   ApAgingResponse,
   ApBatchExportRequest,
   ApBatchFormat,
@@ -2180,6 +2181,54 @@ export async function postAiAsk(body: AiAskRequest): Promise<AiAskResponse> {
   return res.json() as Promise<AiAskResponse>
 }
 
+export async function resolveAnomaly(
+  anomalyId: string,
+  body: {
+    property_id: string
+    status: AnomalyResolutionStatus
+    note?: string | null
+  },
+): Promise<{
+  anomaly_id: string
+  property_id: string
+  status: AnomalyResolutionStatus
+  note: string | null
+  resolved_by: string
+  resolved_at: string
+}> {
+  const res = await fetch(`/api/ai/anomalies/${encodeURIComponent(anomalyId)}/resolve`, {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<{
+    anomaly_id: string
+    property_id: string
+    status: AnomalyResolutionStatus
+    note: string | null
+    resolved_by: string
+    resolved_at: string
+  }>
+}
+
+export async function restoreAnomaly(
+  anomalyId: string,
+  propertyId: string,
+): Promise<{ restored: boolean; anomaly_id: string }> {
+  const res = await fetch(
+    `/api/ai/anomalies/${encodeURIComponent(anomalyId)}/resolve?property_id=${encodeURIComponent(propertyId)}`,
+    {
+      method: 'DELETE',
+      headers: await authHeaders(),
+    },
+  )
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  return res.json() as Promise<{ restored: boolean; anomaly_id: string }>
+}
+
 // --- Consent-Gated Support Access (Sprint 3) ---------------------------------
 
 export function getSupportGrants(): Promise<SupportGrantsResponse> {
@@ -2268,16 +2317,23 @@ export type InboxListParams = {
   status?: InboxStatusFilter
   channel?: InboxChannel
   format?: InboxFormat
+  q?: string
+  date_from?: string
+  date_to?: string
   limit?: number
   offset?: number
 }
 
 export function getInboxItems(params: InboxListParams = {}): Promise<InboxListResponse> {
+  const trimmedQ = params.q?.trim()
   return getJson('/api/inbox', {
     property_id: params.property_id,
     status: params.status,
     channel: params.channel,
     format: params.format,
+    q: trimmedQ ? trimmedQ : undefined,
+    date_from: params.date_from || undefined,
+    date_to: params.date_to || undefined,
     limit: params.limit !== undefined ? String(params.limit) : undefined,
     offset: params.offset !== undefined ? String(params.offset) : undefined,
   })

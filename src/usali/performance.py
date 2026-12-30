@@ -20,7 +20,11 @@ from typing import Literal
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from usali.inventory import InventoryNotConfigured, rooms_available, total_rooms_on
+from usali.inventory import (
+    InventoryNotConfigured,
+    availability_breakdown,
+    total_rooms_on,
+)
 from usali.models import (
     GlAccount,
     IngestionCoverage,
@@ -197,6 +201,8 @@ class CoreMetrics:
     revpar: Decimal | None
     trevpar: Decimal | None
     adr_room_basis: str
+    total_rooms_capacity: Decimal = Decimal("0")
+    ooo_rooms: Decimal = Decimal("0")
 
 
 @dataclass(frozen=True)
@@ -654,7 +660,10 @@ def core_metrics(
     """Occupancy, ADR, RevPAR, TRevPAR over [start, end]. Denominator is
     inventory.rooms_available (fail-loud). ADR divides room revenue by the
     basis-adjusted rooms-sold; occupancy uses ROOMS_OCCUPIED as-is."""
-    avail = Decimal(str(rooms_available(session, property_id, start, end)))
+    cap_i, ooo_i, avail_i = availability_breakdown(session, property_id, start, end)
+    cap = Decimal(str(cap_i))
+    ooo = Decimal(str(ooo_i))
+    avail = Decimal(str(avail_i))
     sold = sum(
         _stat_by_day(session, property_id, start, end, "ROOMS_OCCUPIED").values(),
         Decimal("0"),
@@ -674,6 +683,8 @@ def core_metrics(
         occupancy=_ratio(sold, avail), adr=_ratio(room_rev, adr_sold),
         revpar=_ratio(room_rev, avail), trevpar=_ratio(total_rev, avail),
         adr_room_basis=basis,
+        total_rooms_capacity=cap,
+        ooo_rooms=ooo,
     )
 
 

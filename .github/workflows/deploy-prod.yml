@@ -65,8 +65,11 @@ jobs:
           QBO_CLIENT_ID: ${{ vars.PROD_QBO_CLIENT_ID }}
           BILLING_PROVIDER: ${{ vars.PROD_BILLING_PROVIDER }}
           STRIPE_PRICE_ID: ${{ vars.PROD_STRIPE_PRICE_ID }}
+          STRIPE_CORE_PRICE_ID: ${{ vars.PROD_STRIPE_CORE_PRICE_ID }}
           BILLING_TRIAL_DAYS: ${{ vars.PROD_BILLING_TRIAL_DAYS }}
           BILLING_PRICE_DISPLAY: ${{ vars.PROD_BILLING_PRICE_DISPLAY }}
+          BILLING_CORE_PRICE_DISPLAY: ${{ vars.PROD_BILLING_CORE_PRICE_DISPLAY }}
+          STRIPE_LOCAL_PAYMENT_METHODS_ENABLED: ${{ vars.PROD_STRIPE_LOCAL_PAYMENT_METHODS_ENABLED }}
         run: |
           set -euo pipefail
           project="${{ vars.PROD_GCP_PROJECT }}"

@@ -1292,6 +1292,8 @@ export interface CoreMetrics {
   start: string
   end: string
   rooms_available: string
+  total_rooms_capacity?: string | null
+  ooo_rooms?: string | null
   rooms_sold: string
   adr_rooms_sold: string
   room_revenue: string
@@ -1395,6 +1397,7 @@ export interface PerformanceResponse {
   profitability?: OperatingProfitability
   // Window length minus its data-complete days.
   days_excluded: number
+  latest_night_audit_date?: string | null
 }
 
 // --- Public preview (anonymous front door, Part 1 backend) ------------------
@@ -2383,6 +2386,15 @@ export interface AiStatus {
   live_llm_configured: boolean
 }
 
+export type AnomalyResolutionStatus = 'acknowledged' | 'dismissed'
+
+export interface AnomalyResolutionInfo {
+  status: AnomalyResolutionStatus
+  note: string | null
+  resolved_by: string
+  resolved_at: string
+}
+
 export interface BriefingAlert {
   id: string
   severity: 'critical' | 'warning' | 'info' | 'positive'
@@ -2392,6 +2404,7 @@ export interface BriefingAlert {
   metric_label: string | null
   deep_link: string
   ask_prompt: string
+  resolution?: AnomalyResolutionInfo | null
 }
 
 export interface BriefingHighlight {
@@ -2414,6 +2427,8 @@ export interface AiBriefing {
   grounding_verified: boolean
   grounding_warnings: string[]
   alerts: BriefingAlert[]
+  resolved_alerts?: BriefingAlert[]
+  resolved_count?: number
   highlights: BriefingHighlight[]
 }
 

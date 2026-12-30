@@ -14,10 +14,18 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from '@tanstack/react-router'
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { getAiBriefing, getSos } from '../api/client'
-import type { AiBriefing, BriefingAlert, MetricRow, PropertyInfo, SosReport } from '../api/types'
+import { getAiBriefing, getSos, resolveAnomaly, restoreAnomaly } from '../api/client'
+import type {
+  AiBriefing,
+  AnomalyResolutionStatus,
+  BriefingAlert,
+  MetricRow,
+  PropertyInfo,
+  SosReport,
+} from '../api/types'
+import { errorMessage } from '../lib/errors'
 import { Badge, Card, controlClass, sectionHeadClass, type BadgeTone } from '../components/ui'
 import StrSummaryStrip from '../components/StrSummaryStrip'
 import BarGradients from '../components/BarGradients'
@@ -425,7 +433,11 @@ function Kpi({
         <span className="truncate text-[26px] font-bold leading-tight tabular-nums tracking-tight text-ink">
           {value}
         </span>
-        {sub !== undefined && <span className="truncate text-xs text-ink-muted">{sub}</span>}
+        {sub !== undefined && (
+          <span className="truncate text-xs text-ink-muted" title={sub}>
+            {sub}
+          </span>
+        )}
       </div>
     </Card>
   )
@@ -517,11 +529,64 @@ function parseBriefingLink(deepLink: string): { to: string; search?: Record<stri
 
 function MorningBriefingCard({
   briefing,
+  propertyId,
+  date,
   onAsk,
 }: {
   briefing: AiBriefing
+  propertyId: string
+  date: string
   onAsk: (prompt: string) => void
 }) {
+  const queryClient = useQueryClient()
+  const [pendingAction, setPendingAction] = useState<{
+    alertId: string
+    status: AnomalyResolutionStatus
+  } | null>(null)
+  const [noteDraft, setNoteDraft] = useState('')
+  const [showResolved, setShowResolved] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  const resolveMutation = useMutation({
+    mutationFn: ({
+      alertId,
+      status,
+      note,
+    }: {
+      alertId: string
+      status: AnomalyResolutionStatus
+      note: string | null
+    }) =>
+      resolveAnomaly(alertId, {
+        property_id: propertyId,
+        status,
+        note,
+      }),
+    onSuccess: () => {
+      setPendingAction(null)
+      setNoteDraft('')
+      setActionError(null)
+      void queryClient.invalidateQueries({ queryKey: ['ai-briefing', propertyId, date] })
+    },
+    onError: (err) => {
+      setActionError(errorMessage(err))
+    },
+  })
+
+  const restoreMutation = useMutation({
+    mutationFn: (alertId: string) => restoreAnomaly(alertId, propertyId),
+    onSuccess: () => {
+      setActionError(null)
+      void queryClient.invalidateQueries({ queryKey: ['ai-briefing', propertyId, date] })
+    },
+    onError: (err) => {
+      setActionError(errorMessage(err))
+    },
+  })
+
+  const resolvedAlerts = briefing.resolved_alerts ?? []
+  const resolvedCount = briefing.resolved_count ?? resolvedAlerts.length
+
   const providerBadge: { text: string; tone: BadgeTone } =
     briefing.provider_mode === 'gemini'
       ? { text: 'Gemini · Grounded', tone: 'info' }
@@ -558,18 +623,31 @@ function MorningBriefingCard({
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() =>
-            onAsk(
-              `Walk me through today's morning briefing for ${briefing.property_id} as of ${briefing.as_of_date} and what needs attention first.`,
-            )
-          }
-          className="inline-flex items-center gap-1.5 rounded-control border border-accent/40 bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent hover:text-accent-contrast"
-        >
-          <SparklesIcon width={14} height={14} />
-          Ask AI about briefing
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {resolvedAlerts.length > 0 && (
+            <button
+              type="button"
+              aria-expanded={showResolved}
+              onClick={() => setShowResolved((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:border-line-strong hover:text-ink"
+            >
+              <span>{resolvedCount} resolved / dismissed</span>
+              <span aria-hidden="true">{showResolved ? '▴' : '▾'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() =>
+              onAsk(
+                `Walk me through today's morning briefing for ${briefing.property_id} as of ${briefing.as_of_date} and what needs attention first.`,
+              )
+            }
+            className="inline-flex items-center gap-1.5 rounded-control border border-accent/40 bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent hover:text-accent-contrast"
+          >
+            <SparklesIcon width={14} height={14} />
+            Ask AI about briefing
+          </button>
+        </div>
       </div>
 
       {briefing.provider_warning !== null && (
@@ -577,6 +655,12 @@ function MorningBriefingCard({
           <AlertIcon width={14} height={14} className="shrink-0" />
           <span>{briefing.provider_warning}</span>
         </div>
+      )}
+
+      {actionError !== null && (
+        <p role="alert" className="mt-2 text-xs font-medium text-danger-red">
+          {actionError}
+        </p>
       )}
 
       <p className="mt-3 text-sm leading-relaxed text-ink-muted">{briefing.narrative}</p>
@@ -610,6 +694,7 @@ function MorningBriefingCard({
           {briefing.alerts.map((alert) => {
             const meta = alertSeverityMeta(alert.severity)
             const link = parseBriefingLink(alert.deep_link)
+            const isEditing = pendingAction?.alertId === alert.id
             return (
               <div
                 key={alert.id}
@@ -632,26 +717,156 @@ function MorningBriefingCard({
                   <p className="mt-2 text-sm font-semibold text-ink">{alert.title}</p>
                   <p className="mt-1 text-xs leading-relaxed text-ink-muted">{alert.detail}</p>
                 </div>
-                <div className="flex items-center justify-between gap-2 border-t border-line pt-2 text-xs">
-                  <Link
-                    to={link.to as '/dashboard'}
-                    search={link.search as never}
-                    className="font-medium text-accent hover:underline"
-                  >
-                    Inspect details →
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => onAsk(alert.ask_prompt)}
-                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold text-accent-ink hover:bg-accent-soft"
-                  >
-                    <SparklesIcon width={12} height={12} />
-                    Ask AI
-                  </button>
+                <div className="flex flex-col gap-2 border-t border-line pt-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <Link
+                      to={link.to as '/dashboard'}
+                      search={link.search as never}
+                      className="font-medium text-accent hover:underline"
+                    >
+                      Inspect details →
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => onAsk(alert.ask_prompt)}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold text-accent-ink hover:bg-accent-soft"
+                    >
+                      <SparklesIcon width={12} height={12} />
+                      Ask AI
+                    </button>
+                  </div>
+
+                  {isEditing ? (
+                    <form
+                      className="flex flex-col gap-2 border-t border-line/70 pt-2"
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        const trimmed = noteDraft.trim()
+                        resolveMutation.mutate({
+                          alertId: alert.id,
+                          status: pendingAction.status,
+                          note: trimmed === '' ? null : trimmed,
+                        })
+                      }}
+                    >
+                      <input
+                        type="text"
+                        value={noteDraft}
+                        onChange={(e) => setNoteDraft(e.target.value)}
+                        maxLength={500}
+                        aria-label="Resolution note"
+                        placeholder={
+                          pendingAction.status === 'dismissed'
+                            ? 'Optional note (why dismissing)…'
+                            : 'Optional note (acknowledgment context)…'
+                        }
+                        className="w-full rounded-control border border-line bg-surface-raised px-2.5 py-1 text-xs text-ink placeholder:text-ink-faint focus:border-accent focus:outline-none"
+                      />
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPendingAction(null)
+                            setNoteDraft('')
+                          }}
+                          className="rounded-control border border-line px-2 py-1 text-[11px] font-medium text-ink-muted hover:text-ink"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={resolveMutation.isPending}
+                          className="rounded-control bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-contrast hover:opacity-90 disabled:opacity-50"
+                        >
+                          {resolveMutation.isPending
+                            ? 'Saving…'
+                            : pendingAction.status === 'dismissed'
+                              ? 'Confirm dismiss'
+                              : 'Confirm acknowledge'}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <div className="flex items-center justify-end gap-1.5 border-t border-line/70 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPendingAction({ alertId: alert.id, status: 'acknowledged' })
+                          setNoteDraft('')
+                          setActionError(null)
+                        }}
+                        className="rounded-control border border-line bg-surface-raised px-2 py-1 text-[11px] font-medium text-ink-muted transition-colors hover:border-accent hover:text-accent"
+                      >
+                        Acknowledge
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPendingAction({ alertId: alert.id, status: 'dismissed' })
+                          setNoteDraft('')
+                          setActionError(null)
+                        }}
+                        className="rounded-control border border-line bg-surface-raised px-2 py-1 text-[11px] font-medium text-ink-muted transition-colors hover:border-danger-red/60 hover:text-danger-red"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             )
           })}
+        </div>
+      )}
+
+      {showResolved && resolvedAlerts.length > 0 && (
+        <div
+          role="region"
+          aria-label="Resolved anomalies"
+          className="mt-4 border-t border-line pt-3"
+        >
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-muted">
+            Resolved &amp; dismissed items
+          </p>
+          <div className="flex flex-col gap-2">
+            {resolvedAlerts.map((alert) => {
+              const res = alert.resolution
+              const statusLabel = res?.status === 'acknowledged' ? 'Acknowledged' : 'Dismissed'
+              const statusTone: BadgeTone = res?.status === 'acknowledged' ? 'info' : 'neutral'
+              return (
+                <div
+                  key={alert.id}
+                  className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-line bg-surface-sunken/50 px-3.5 py-2.5 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge tone={statusTone}>{statusLabel}</Badge>
+                      <span className="font-semibold text-ink">{alert.title}</span>
+                      {alert.metric_label !== null && (
+                        <span className="rounded bg-surface-raised px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-ink-muted">
+                          {alert.metric_label}
+                        </span>
+                      )}
+                    </div>
+                    {res?.note && <p className="mt-1 text-ink-muted">Note: {res.note}</p>}
+                    {res && (
+                      <p className="mt-0.5 text-[11px] text-ink-faint">
+                        By {res.resolved_by} · {res.resolved_at.slice(0, 10)}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={restoreMutation.isPending}
+                    onClick={() => restoreMutation.mutate(alert.id)}
+                    className="shrink-0 rounded-control border border-line bg-surface-raised px-2.5 py-1 text-xs font-semibold text-ink transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+                  >
+                    Restore
+                  </button>
+                </div>
+              )
+            })}
+          </div>
         </div>
       )}
     </Card>
@@ -795,7 +1010,7 @@ export default function DashboardPage() {
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/30 bg-amber-400/15 px-3 py-1 font-mono text-xs font-medium text-amber-100 backdrop-blur">
               <span aria-hidden="true" className="inline-block size-1.5 rounded-full bg-amber-300" />
-              {isLatestClosed ? 'Latest closed' : 'Business date'} · {date}
+              {isLatestClosed ? 'Latest Night Audit' : 'Business date'} · {date}
             </span>
           </div>
           <h1 className="mt-4 text-3xl font-bold tracking-tight">
@@ -854,8 +1069,13 @@ export default function DashboardPage() {
           no KPIs yet, so a card below an empty grid is a card below the fold. */}
       <SetupCard />
 
-      {briefingQuery.data !== undefined && (
-        <MorningBriefingCard briefing={briefingQuery.data} onAsk={openAskDrawer} />
+      {briefingQuery.data !== undefined && property !== undefined && (
+        <MorningBriefingCard
+          briefing={briefingQuery.data}
+          propertyId={property}
+          date={date}
+          onAsk={openAskDrawer}
+        />
       )}
 
       <StrSummaryStrip propertyId={property} />
@@ -903,11 +1123,32 @@ export default function DashboardPage() {
             <Kpi
               label="Occupancy"
               value={occ === null ? '—' : `${Number(occ).toFixed(1)}%`}
-              sub={
-                roomsOcc === null || roomsTotal === null
-                  ? 'no statistics for this date'
-                  : `${numFmt.format(Number(roomsOcc))} of ${numFmt.format(Number(roomsTotal))} rooms · ${arrivals === null ? '—' : numFmt.format(Number(arrivals))} arrivals`
-              }
+              sub={(() => {
+                if (roomsOcc === null) return 'no statistics for this date'
+                const occNum = Number(roomsOcc)
+                const availNum = roomsFree !== null ? Number(roomsFree) : null
+                const totalNum = roomsTotal !== null ? Number(roomsTotal) : null
+                if (
+                  availNum !== null &&
+                  totalNum !== null &&
+                  Number.isFinite(availNum) &&
+                  Number.isFinite(totalNum) &&
+                  availNum > 0 &&
+                  availNum < totalNum
+                ) {
+                  const ooo = totalNum - availNum
+                  return `${numFmt.format(occNum)} / ${numFmt.format(availNum)} avail (${numFmt.format(totalNum)} total − ${numFmt.format(ooo)} OOO)`
+                }
+                if (availNum !== null && Number.isFinite(availNum) && availNum > 0) {
+                  const arrPart =
+                    arrivals === null ? '' : ` · ${numFmt.format(Number(arrivals))} arrivals`
+                  return `${numFmt.format(occNum)} / ${numFmt.format(availNum)} avail${arrPart}`
+                }
+                if (totalNum !== null && Number.isFinite(totalNum)) {
+                  return `${numFmt.format(occNum)} of ${numFmt.format(totalNum)} rooms · ${arrivals === null ? '—' : numFmt.format(Number(arrivals))} arrivals`
+                }
+                return 'no statistics for this date'
+              })()}
               visual={<OccRing pct={occ === null ? 0 : Number(occ)} />}
             />
             <Kpi

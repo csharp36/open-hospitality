@@ -1,11 +1,11 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 
 import { Badge, Card, PageHeader, controlClass } from '../components/ui'
 import StrSummaryStrip from '../components/StrSummaryStrip'
 import { getNightAudit, ApiError, getPerformance } from '../api/client'
-import type { CoreMetrics, PerformanceResponse } from '../api/types'
+import type { PerformanceResponse } from '../api/types'
 import { useGlobalProperty } from '../lib/propertyContext'
 import { usePropertyFormat } from '../lib/usePropertyFormat'
 import { errorMessage } from '../lib/errors'
@@ -27,12 +27,33 @@ import { errorMessage } from '../lib/errors'
  */
 
 // The four core KPIs, keyed by the metric name the delta/recon maps use.
-const KPIS: { key: keyof CoreMetrics; label: string; kind: 'pct' | 'money' }[] = [
+const KPIS: {
+  key: 'occupancy' | 'adr' | 'revpar' | 'trevpar'
+  label: string
+  kind: 'pct' | 'money'
+}[] = [
   { key: 'occupancy', label: 'Occupancy', kind: 'pct' },
   { key: 'adr', label: 'ADR', kind: 'money' },
   { key: 'revpar', label: 'RevPAR', kind: 'money' },
   { key: 'trevpar', label: 'TRevPAR', kind: 'money' },
 ]
+
+function formatReconValue(metric: string, value: string | null): string {
+  if (value === null) return '—'
+  if (metric === 'occupancy') {
+    const n = Number(value)
+    if (Number.isNaN(n)) return value
+    return `${(n * 100).toFixed(1)}%`
+  }
+  return value
+}
+
+function formatRoomCount(value: string | null | undefined, numFmt: Intl.NumberFormat): string | null {
+  if (value === null || value === undefined) return null
+  const n = Number(value)
+  if (!Number.isFinite(n)) return null
+  return numFmt.format(n)
+}
 
 function formatValue(
   value: string | null,
@@ -113,6 +134,12 @@ export default function PerformancePage() {
     enabled: property !== undefined && from !== '' && to !== '',
   })
 
+  const latestNightAuditDate =
+    perf.data?.latest_night_audit_date ??
+    nightAudit.data?.closed_through ??
+    selected?.last_date ??
+    null
+
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
@@ -156,11 +183,16 @@ export default function PerformancePage() {
             />
           </label>
           {selected !== undefined && (
-            <p className="pb-1.5 text-xs text-ink-muted">
-              {selected.first_date !== null && selected.last_date !== null
-                ? `Data available ${selected.first_date} – ${selected.last_date}`
-                : 'No night-audit data uploaded yet.'}
-            </p>
+            <div className="flex flex-wrap items-center gap-2 pb-1.5 text-xs text-ink-muted">
+              <p>
+                {selected.first_date !== null && selected.last_date !== null
+                  ? `Data available ${selected.first_date} – ${selected.last_date}`
+                  : 'No night-audit data uploaded yet.'}
+              </p>
+              {latestNightAuditDate !== null && (
+                <Badge tone="info">Latest Night Audit: {latestNightAuditDate}</Badge>
+              )}
+            </div>
           )}
         </form>
       </Card>
@@ -205,13 +237,30 @@ function PerformanceError({ error }: { error: unknown }) {
 }
 
 function PerformanceBody({ data }: { data: PerformanceResponse }) {
-  const { fmtCurrency } = usePropertyFormat()
+  const { locale, fmtCurrency } = usePropertyFormat()
+  const numFmt = useMemo(() => new Intl.NumberFormat(locale), [locale])
   const fmtVal = (value: string | null, kind: 'pct' | 'money') =>
     formatValue(value, kind, fmtCurrency)
   const divergent = Object.entries(data.reconciliation).filter(
     ([, line]) => line.agrees === false,
   )
   const prof = data.profitability
+
+  const hasCapacityBreakdown =
+    data.current.total_rooms_capacity != null || data.current.ooo_rooms != null
+  const soldStr = formatRoomCount(data.current.rooms_sold, numFmt)
+  const availStr = formatRoomCount(data.current.rooms_available, numFmt)
+  const capacityStr = formatRoomCount(data.current.total_rooms_capacity, numFmt)
+  const oooStr = formatRoomCount(data.current.ooo_rooms ?? '0', numFmt)
+
+  const occupancyBasisSub =
+    hasCapacityBreakdown && soldStr !== null && availStr !== null && capacityStr !== null && oooStr !== null
+      ? `${soldStr} / ${availStr} avail (${capacityStr} capacity − ${oooStr} OOO)`
+      : undefined
+  const windowRoomNightBasis =
+    hasCapacityBreakdown && availStr !== null && capacityStr !== null && oooStr !== null
+      ? `${capacityStr} capacity − ${oooStr} OOO = ${availStr} available`
+      : null
 
   return (
     <>
@@ -221,6 +270,7 @@ function PerformanceBody({ data }: { data: PerformanceResponse }) {
             key={kpi.key}
             label={kpi.label}
             value={fmtVal(data.current[kpi.key], kpi.kind)}
+            subtitle={kpi.key === 'occupancy' ? occupancyBasisSub : undefined}
             priorPeriod={data.prior_period_delta_pct[kpi.key]}
             priorYear={data.prior_year_delta_pct[kpi.key]}
           />
@@ -393,6 +443,12 @@ function PerformanceBody({ data }: { data: PerformanceResponse }) {
             <dt className="text-xs font-medium text-ink-muted">Days excluded</dt>
             <dd className="text-ink">{data.days_excluded}</dd>
           </div>
+          {windowRoomNightBasis !== null && (
+            <div className="col-span-2">
+              <dt className="text-xs font-medium text-ink-muted">Room-night basis</dt>
+              <dd className="tabular-nums text-ink">{windowRoomNightBasis}</dd>
+            </div>
+          )}
         </dl>
       </Card>
 
@@ -446,8 +502,8 @@ function PerformanceBody({ data }: { data: PerformanceResponse }) {
           {Object.entries(data.reconciliation).map(([metric, line]) => (
             <li key={metric} className="flex items-center gap-2">
               <span className="w-24 capitalize text-ink-muted">{metric}</span>
-              <span className="text-ink">
-                computed {line.computed ?? '—'} vs ingested {line.ingested ?? '—'}
+              <span className="tabular-nums text-ink">
+                {`computed ${formatReconValue(metric, line.computed)} vs ingested ${formatReconValue(metric, line.ingested)}`}
               </span>
               {line.agrees === false && (
                 <span className="text-xs font-semibold text-danger-red">does not reconcile</span>
@@ -495,6 +551,7 @@ function DeltaPill({
 function KpiCard({
   label,
   value,
+  subtitle,
   badge,
   priorPeriod,
   priorYear,
@@ -502,6 +559,7 @@ function KpiCard({
 }: {
   label: string
   value: string
+  subtitle?: string
   badge?: string
   priorPeriod: string | null | undefined
   priorYear: string | null | undefined
@@ -517,6 +575,9 @@ function KpiCard({
         {badge && <Badge tone="neutral">{badge}</Badge>}
       </div>
       <p className="mt-1.5 text-2xl font-bold tabular-nums tracking-tight text-ink">{value}</p>
+      {subtitle !== undefined && (
+        <p className="mt-1 text-xs tabular-nums text-ink-muted">{subtitle}</p>
+      )}
       <dl className="mt-3 flex flex-col gap-1.5 text-xs">
         <div className="flex items-center justify-between">
           <dt className="text-ink-muted">vs prior period</dt>
