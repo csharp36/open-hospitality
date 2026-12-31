@@ -2850,3 +2850,146 @@ export interface PmsSyncResult {
   retained_report_id: number | null
   idempotent_replay: boolean
 }
+
+// --- 1-Click CPA / Accountant Reconciliation Pack ----------------------------
+
+export interface ArRollforwardMonth {
+  month: string
+  charges: string
+  collections: string
+}
+
+export interface ArRollforwardCustomer {
+  ar_account_id: number
+  account_name: string
+  account_code: string | null
+  opening_balance: string
+  charges: string
+  collections: string
+  adjustments: string
+  closing_balance: string
+  monthly: ArRollforwardMonth[]
+}
+
+export interface ArRollforwardTotals {
+  opening_balance: string
+  charges: string
+  collections: string
+  adjustments: string
+  closing_balance: string
+}
+
+export interface ArRollforwardSection {
+  customers: ArRollforwardCustomer[]
+  totals: ArRollforwardTotals
+  gl_ar_account_code: string | null
+  gl_ar_closing_balance: string | null
+  ar_control_variance: string | null
+  pms_ar_ledger_balance: string | null
+}
+
+export interface TenderCollectionRow {
+  tender: string
+  sub_category: string
+  gl_account_code: string | null
+  monthly: Record<string, string>
+  total: string
+}
+
+export interface CollectionsByTenderSection {
+  rows: TenderCollectionRow[]
+  total_collections: string
+  cash_and_card_total: string
+  direct_bill_total: string
+  matched_bank_inflows: string
+}
+
+export interface BankLedgerTxn {
+  bank_txn_id: number
+  posted_date: string
+  name: string
+  merchant_name: string | null
+  deposit: string
+  withdrawal: string
+  net_amount: string
+  running_balance: string
+  pending: boolean
+  status: string
+  match_kind: string | null
+  target_ref: string | null
+  notes: string | null
+}
+
+export interface BankLedgerAccount {
+  bank_account_id: number
+  name: string
+  mask: string | null
+  currency: string
+  gl_account_code: string | null
+  opening_balance: string
+  opening_basis: string
+  closing_balance: string
+  total_deposits: string
+  total_withdrawals: string
+  net_change: string
+  matched_count: number
+  unmatched_count: number
+  excluded_count: number
+  pending_count: number
+  transactions: BankLedgerTxn[]
+}
+
+export interface BankLedgerSection {
+  accounts: BankLedgerAccount[]
+  total_deposits: string
+  total_withdrawals: string
+  net_change: string
+}
+
+export interface UnclearedDepositItem {
+  side: string
+  date: string
+  days_outstanding: number
+  is_stale: boolean
+  classification: string
+  amount: string
+  account_code: string | null
+  source_type: string | null
+  reference: string | null
+  memo: string | null
+  pending: boolean
+}
+
+export interface UnclearedDepositsAgingBuckets {
+  '0_5_days': string
+  '6_15_days': string
+  '16_30_days': string
+  '31_plus_days': string
+}
+
+export interface UnclearedDepositsSection {
+  items: UnclearedDepositItem[]
+  total_uncleared_book: string
+  total_uncleared_bank: string
+  stale_count: number
+  stale_total: string
+  cash_pending_total: string
+  card_ota_timing_total: string
+  unclassified_bank_total: string
+  aging_buckets: UnclearedDepositsAgingBuckets
+}
+
+export interface ReconciliationPackResponse {
+  property_id: string
+  property_name: string
+  currency: string
+  locale: string
+  from_date: string
+  to_date: string
+  stale_days_threshold: number
+  months: string[]
+  ar_rollforward: ArRollforwardSection
+  collections_by_tender: CollectionsByTenderSection
+  bank_ledger: BankLedgerSection
+  uncleared_deposits: UnclearedDepositsSection
+}

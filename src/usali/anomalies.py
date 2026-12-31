@@ -8,6 +8,7 @@ engines for `(property_id, as_of_date)`:
 4. Forward CRM group demand surges (`crm_pull.latest_demand`, e.g., Delphi blocks).
 5. DSCR & lender covenant proximity (`bridge.compute_gop_bridge`).
 6. Accounting & close hygiene (`packet._assemble_open_items` + AR/AP overdue aging).
+7. CPA Reconciliation Pack variance & stale deposits (`reconciliation_pack`).
 
 Design invariants:
 - ADR-006: Never reads `Employee.full_name`, `AssignmentRate`,
@@ -26,7 +27,7 @@ from typing import Literal
 
 from sqlalchemy.orm import Session
 
-from usali import arap, bridge, crm_pull, inventory, packet, performance, reporting
+from usali import arap, bridge, crm_pull, inventory, packet, performance, reconciliation_pack, reporting
 from usali.locale_fmt import fmt_money as _locale_fmt_money
 from usali.models import Property, PropertyStatConfig
 
@@ -838,6 +839,132 @@ def build_anomaly_radar(
                 ),
                 deep_link="/arap",
                 ask_prompt="Summarize overdue receivables, payables, and draft bills awaiting approval.",
+            )
+        )
+
+    # =========================================================================
+    # DETECTOR 7: CPA Reconciliation Pack (AR vs GL 1200 variance & stale deposits)
+    # =========================================================================
+    ar_rf = reconciliation_pack.build_ar_rollforward(
+        session, property_id=property_id, from_date=month_start, to_date=as_of_date
+    )
+    uncleared_res = reconciliation_pack.build_uncleared_deposits(
+        session, property_id=property_id, to_date=as_of_date, stale_days=5
+    )
+
+    ar_rf_totals = ar_rf.get("totals")
+    subledger_closing = (
+        Decimal(str(ar_rf_totals.get("closing_balance", "0.00")))
+        if isinstance(ar_rf_totals, dict)
+        else _ZERO
+    )
+    gl_ar_code = ar_rf.get("gl_ar_account_code")
+    gl_ar_raw = ar_rf.get("gl_ar_closing_balance")
+    gl_ar_closing = Decimal(str(gl_ar_raw)) if isinstance(gl_ar_raw, str) else None
+    ar_var_raw = ar_rf.get("ar_control_variance")
+    ar_control_var = Decimal(str(ar_var_raw)) if isinstance(ar_var_raw, str) else None
+    abs_ar_var = abs(ar_control_var) if ar_control_var is not None else None
+
+    stale_cnt_raw = uncleared_res.get("stale_count")
+    stale_count = stale_cnt_raw if isinstance(stale_cnt_raw, int) else 0
+    stale_total = Decimal(str(uncleared_res.get("stale_total") or "0.00"))
+    cash_pending_total = Decimal(str(uncleared_res.get("cash_pending_total") or "0.00"))
+    card_ota_timing_total = Decimal(str(uncleared_res.get("card_ota_timing_total") or "0.00"))
+    unclassified_bank_total = Decimal(str(uncleared_res.get("unclassified_bank_total") or "0.00"))
+    uncl_items_raw = uncleared_res.get("items")
+    max_days_outstanding = 0
+    if isinstance(uncl_items_raw, list):
+        for item_obj in uncl_items_raw:
+            if isinstance(item_obj, dict) and item_obj.get("is_stale") is True:
+                d_val = item_obj.get("days_outstanding")
+                if isinstance(d_val, int) and d_val > max_days_outstanding:
+                    max_days_outstanding = d_val
+
+    facts["reconciliation_pack"] = {
+        "gl_ar_account_code": gl_ar_code,
+        "subledger_closing_total": str(_q2(subledger_closing)),
+        "gl_ar_closing_balance": str(_q2(gl_ar_closing)) if gl_ar_closing is not None else None,
+        "ar_control_variance": str(_q2(ar_control_var)) if ar_control_var is not None else None,
+        "abs_ar_control_variance": str(_q2(abs_ar_var)) if abs_ar_var is not None else None,
+        "stale_count": stale_count,
+        "stale_total": str(_q2(stale_total)),
+        "cash_pending_total": str(_q2(cash_pending_total)),
+        "card_ota_timing_total": str(_q2(card_ota_timing_total)),
+        "unclassified_bank_total": str(_q2(unclassified_bank_total)),
+        "max_days_outstanding": max_days_outstanding,
+        "stale_days_threshold": 5,
+    }
+
+    if (
+        gl_ar_closing is not None
+        and ar_control_var is not None
+        and abs_ar_var is not None
+        and (subledger_closing != _ZERO or gl_ar_closing != _ZERO)
+        and abs_ar_var > Decimal("0.01")
+    ):
+        sev_ar: AlertSeverity = "critical" if abs_ar_var >= Decimal("1000") else "warning"
+        acct_lbl = f" ({gl_ar_code})" if isinstance(gl_ar_code, str) and gl_ar_code else ""
+        sub_s = _fmt_money(subledger_closing, currency=prop_currency, locale=prop_locale)
+        gl_s = _fmt_money(gl_ar_closing, currency=prop_currency, locale=prop_locale)
+        var_s = _fmt_money(abs_ar_var, currency=prop_currency, locale=prop_locale)
+        alerts.append(
+            AnomalyAlert(
+                id=f"recon-ar-control-variance-{as_of_date.isoformat()}",
+                severity=sev_ar,
+                category="Reconciliation",
+                title=f"AR Sub-Ledger vs. GL Control Variance ({var_s})",
+                detail=(
+                    f"AR sub-ledger closing balance ({sub_s}) diverges from GL AR control"
+                    f"{acct_lbl} ({gl_s}) by {var_s} as of {as_of_date.isoformat()}."
+                ),
+                metric_label=f"{var_s} variance",
+                deep_link="/reports",
+                ask_prompt=(
+                    "Why does our AR sub-ledger closing balance disagree with the GL AR control "
+                    "account and what reconciliation items need attention?"
+                ),
+            )
+        )
+
+    if stale_count > 0:
+        sev_stale: AlertSeverity = (
+            "critical"
+            if (max_days_outstanding > 15 or stale_total >= Decimal("5000"))
+            else "warning"
+        )
+        stale_s = _fmt_money(stale_total, currency=prop_currency, locale=prop_locale)
+        breakdown_bits: list[str] = []
+        if cash_pending_total > _ZERO:
+            cash_s = _fmt_money(cash_pending_total, currency=prop_currency, locale=prop_locale)
+            breakdown_bits.append(f"{cash_s} cash pending deposit")
+        if card_ota_timing_total > _ZERO:
+            card_s = _fmt_money(card_ota_timing_total, currency=prop_currency, locale=prop_locale)
+            breakdown_bits.append(f"{card_s} card/OTA settlement timing")
+        if unclassified_bank_total > _ZERO:
+            uncl_s = _fmt_money(unclassified_bank_total, currency=prop_currency, locale=prop_locale)
+            breakdown_bits.append(f"{uncl_s} unclassified bank deposit")
+        breakdown_clause = (
+            f" Total uncleared breakdown: {', '.join(breakdown_bits)}."
+            if breakdown_bits
+            else ""
+        )
+        alerts.append(
+            AnomalyAlert(
+                id=f"recon-stale-deposits-{as_of_date.isoformat()}",
+                severity=sev_stale,
+                category="Reconciliation",
+                title=f"{stale_count} Stale Uncleared Deposit(s) ({stale_s})",
+                detail=(
+                    f"{stale_count} deposit(s) totaling {stale_s} remain uncleared past the "
+                    f"5-day threshold (oldest {max_days_outstanding} days) as of "
+                    f"{as_of_date.isoformat()}.{breakdown_clause}"
+                ),
+                metric_label=f"{stale_s} stale",
+                deep_link="/reports",
+                ask_prompt=(
+                    "Break down our stale uncleared deposits and bank reconciliation timing "
+                    "between cash pending deposit and card or OTA settlements."
+                ),
             )
         )
 

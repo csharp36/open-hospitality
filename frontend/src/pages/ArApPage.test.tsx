@@ -29,6 +29,7 @@ vi.mock('../api/client', async (importOriginal) => ({
   approveApBill: vi.fn(),
   recordApPayment: vi.fn(),
   exportApBatch: vi.fn(),
+  downloadReconciliationPackXlsx: vi.fn(),
 }))
 
 import * as client from '../api/client'
@@ -395,5 +396,64 @@ describe('ArApPage', () => {
 
     const alert = await within(dialog).findByRole('alert')
     expect(alert).toHaveTextContent('Invalid IBAN checksum')
+  })
+
+  it('downloads YTD CPA Reconciliation (.xlsx) cleanly for read-only operators without exposing write actions', async () => {
+    const user = userEvent.setup()
+    const fakeBlob = new Blob(['PK\x03\x04'], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    })
+    vi.mocked(client.downloadReconciliationPackXlsx).mockResolvedValue({
+      blob: fakeBlob,
+      filename: 'reconciliation_pack_HISJ_ytd.xlsx',
+    })
+
+    const createUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-recon')
+    const revokeUrlSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    try {
+      renderArApPage(['department_manager'])
+      expect(await screen.findByText('INV-1001')).toBeInTheDocument()
+
+      // Read-only operator still cannot see write buttons, but CAN download the CPA reconciliation pack.
+      expect(screen.queryByRole('button', { name: /apply receipt/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /sync from pms/i })).not.toBeInTheDocument()
+
+      const dlBtn = screen.getByRole('button', { name: 'Download CPA Reconciliation (.xlsx)' })
+      await user.click(dlBtn)
+
+      const today = new Date().toISOString().slice(0, 10)
+      const ytdStart = `${today.slice(0, 4)}-01-01`
+      await waitFor(() => {
+        expect(client.downloadReconciliationPackXlsx).toHaveBeenCalledWith({
+          property_id: 'HISJ',
+          from_date: ytdStart,
+          to_date: today,
+        })
+      })
+      expect(createUrlSpy).toHaveBeenCalledWith(fakeBlob)
+      expect(clickSpy).toHaveBeenCalledTimes(1)
+      expect(revokeUrlSpy).toHaveBeenCalledWith('blob:mock-recon')
+    } finally {
+      createUrlSpy.mockRestore()
+      revokeUrlSpy.mockRestore()
+      clickSpy.mockRestore()
+    }
+  })
+
+  it('shows inline error alert when CPA Reconciliation (.xlsx) download fails', async () => {
+    const user = userEvent.setup()
+    vi.mocked(client.downloadReconciliationPackXlsx).mockRejectedValue(
+      new client.ApiError(500, 'Reconciliation export failed'),
+    )
+
+    renderArApPage(['org_admin'])
+    expect(await screen.findByText('INV-1001')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Download CPA Reconciliation (.xlsx)' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Reconciliation export failed')
   })
 })

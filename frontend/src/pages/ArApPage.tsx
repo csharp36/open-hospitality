@@ -8,6 +8,7 @@ import {
   createApVendor,
   createArAccount,
   createArInvoice,
+  downloadReconciliationPackXlsx,
   exportApBatch,
   getApAging,
   getApBills,
@@ -336,11 +337,51 @@ function ReceivablesPanel({ propertyId, canWrite }: { propertyId: string; canWri
     },
   })
 
+  const reconDownloadMut = useMutation({
+    mutationFn: () => {
+      const toDate = todayIso()
+      const fromDate = `${toDate.slice(0, 4)}-01-01`
+      return downloadReconciliationPackXlsx({
+        property_id: propertyId,
+        from_date: fromDate,
+        to_date: toDate,
+      })
+    },
+    onSuccess: ({ blob, filename }) => {
+      triggerBlobDownload(blob, filename)
+    },
+  })
+
   const accounts = accountsQuery.data?.accounts ?? []
   const invoices = invoicesQuery.data?.invoices ?? []
 
   return (
     <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className={sectionHeadClass}>City-ledger receivables &amp; CPA tie-out</h2>
+          <p className="mt-0.5 text-xs text-ink-muted">
+            Download the YTD 5-tab CPA Reconciliation Pack (AR Roll-Forward, Collections by Tender,
+            Bank Ledger &amp; Uncleared Deposits).
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={reconDownloadMut.isPending}
+          onClick={() => reconDownloadMut.mutate()}
+          className="rounded-control border border-line px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-sunken disabled:opacity-50"
+        >
+          {reconDownloadMut.isPending
+            ? 'Downloading CPA Reconciliation…'
+            : 'Download CPA Reconciliation (.xlsx)'}
+        </button>
+      </div>
+      {reconDownloadMut.isError && (
+        <p role="alert" className="text-xs text-danger-red">
+          Failed to download CPA reconciliation: {errorMessage(reconDownloadMut.error)}
+        </p>
+      )}
+
       {agingQuery.data !== undefined && (
         <AgingSummaryStrip title="AR Aging Summary" buckets={agingQuery.data.totals} />
       )}

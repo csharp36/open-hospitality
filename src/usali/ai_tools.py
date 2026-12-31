@@ -601,6 +601,7 @@ def tool_anomalies_and_open_items(
         "alerts": [a.to_dict() for a in radar.alerts],
         "close_hygiene": radar.facts.get("close_hygiene"),
         "reconciliation_breaks": radar.facts.get("reconciliation_breaks"),
+        "reconciliation_pack": radar.facts.get("reconciliation_pack"),
     }
     return payload, radar.disclosure_redacted, list(radar.disclosure_notes)
 

@@ -128,6 +128,7 @@ import type {
   PacketFormat,
   PacketSection,
   PortfolioRollupResponse,
+  ReconciliationPackResponse,
   ReportingPacketPayload,
   CreateSupportGrantBody,
   CreatedSupportGrant,
@@ -2012,6 +2013,50 @@ export async function downloadReportingPacket(params: {
   if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
   if (!res.ok) await raiseApiError(res)
   return res.blob()
+}
+
+// --- 1-Click CPA / Accountant Reconciliation Pack ----------------------------
+
+export function getReconciliationPack(params: {
+  property_id: string
+  from_date: string
+  to_date: string
+  stale_days?: number
+}): Promise<ReconciliationPackResponse> {
+  const query: Record<string, string | undefined> = {
+    property_id: params.property_id,
+    from_date: params.from_date,
+    to_date: params.to_date,
+    format: 'json',
+    stale_days: params.stale_days !== undefined ? String(params.stale_days) : undefined,
+  }
+  return getJson('/api/reports/reconciliation-pack', query)
+}
+
+export async function downloadReconciliationPackXlsx(params: {
+  property_id: string
+  from_date: string
+  to_date: string
+  stale_days?: number
+}): Promise<{ blob: Blob; filename: string }> {
+  const qs = new URLSearchParams({
+    property_id: params.property_id,
+    from_date: params.from_date,
+    to_date: params.to_date,
+    format: 'xlsx',
+  })
+  if (params.stale_days !== undefined) {
+    qs.set('stale_days', String(params.stale_days))
+  }
+  const res = await fetch(`/api/reports/reconciliation-pack?${qs.toString()}`, {
+    headers: await authHeaders(),
+  })
+  if (res.status === 401) { redirectToLogin(); await raiseApiError(res) }
+  if (!res.ok) await raiseApiError(res)
+  const blob = await res.blob()
+  const fallback = `reconciliation_pack_${params.property_id}_${params.from_date}_${params.to_date}.xlsx`
+  const filename = parseContentDispositionFilename(res.headers.get('Content-Disposition'), fallback)
+  return { blob, filename }
 }
 
 // --- Portfolio Roll-Up (OH-11) -----------------------------------------------
